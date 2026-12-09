@@ -8,13 +8,14 @@ the secret key. The client uses its secret key to decrypt the result.
 ## Install
 
 Use Python 3.10 or later and an NVIDIA GPU with a driver compatible with the
-CUDA 12 libraries in the `nvidia` extra. From the repository root, run:
+CUDA 12 libraries in the `nvidia` extra:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install '.[nvidia]'
+python -m pip install 'veyl-tfhe[nvidia]'
 ```
+
+For a source checkout, run `python -m pip install '.[nvidia]'` from the
+repository root.
 
 ## Evaluate encrypted Boolean gates
 
