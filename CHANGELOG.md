@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.1.1
+
+- Import `veyl_tfhe` without the CUDA extras. The NVIDIA backend loads on first
+  use, so the CPU reference code works with NumPy alone.
+- Document installing from PyPI with `pip install 'veyl-tfhe[nvidia]'`.
+
 ## 0.1.0
 
 - Evaluate Boolean gates on encrypted arrays with NumPy-style broadcasting.
