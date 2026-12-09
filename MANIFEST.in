@@ -1,0 +1,19 @@
+recursive-include docs *.md *.rst
+recursive-include docs/evidence *.json
+recursive-include test *.py
+recursive-include examples *.py *.md
+recursive-include benchmarks *.py *.md
+recursive-include benchmarks/tfhe_rs_cpu *.toml *.lock *.rs
+recursive-include constraints *.txt
+
+include docs/Makefile
+include docs/make.bat
+include docs/source/conf.py
+include CONTRIBUTING.md
+include .bumpversion.cfg
+include LICENSE.md
+include MANIFEST.in
+include pytest.ini
+include .github/workflows/ci.yml
+include README.md
+include CHANGELOG.md

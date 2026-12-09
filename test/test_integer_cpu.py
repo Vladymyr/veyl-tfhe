@@ -1,0 +1,503 @@
+"""CPU unit and exhaustive 8-bit functional tests for veyl_tfhe.integer."""
+
+from types import SimpleNamespace
+
+import numpy
+import pytest
+
+import veyl_tfhe
+from veyl_tfhe.api_low_level import VeylParameters
+from veyl_tfhe.experimental.multibit import cpu_pbs_lut_reference
+from veyl_tfhe.integer import (
+    ALL_TWO_INPUT_GATES,
+    BOOLEAN_MU,
+    BitArray,
+    Encoding,
+    NoiseBudgetExceededError,
+    PlaintextSignedEvaluator,
+    QUARTER_T32,
+    SIGNED_THETA,
+    SignedIntegerEvaluator,
+    _LinearExpr,
+    add_uint,
+    bitwise_and3,
+    bitwise_gate,
+    bitwise_not,
+    bitwise_or3,
+    combine_bits_to_uint,
+    decode_bits_t32,
+    encode_bits_t32,
+    eq_uint,
+    le_uint,
+    lt_uint,
+    mul_uint,
+    phase_error_signed_torus,
+    signed_input_radius,
+    signed_parity_lut,
+    signed_sign_lut,
+    split_uint_to_bits,
+    sub_uint,
+    to_encoding,
+    )
+from veyl_tfhe.numeric_functions import Torus32
+
+
+_Q = 1 << 32
+
+_GATE_REFS = {
+    'false': lambda a, b: numpy.zeros_like(a, dtype=numpy.bool_),
+    'true': lambda a, b: numpy.ones_like(a, dtype=numpy.bool_),
+    'a': lambda a, b: a.copy(),
+    'not_a': lambda a, b: ~a,
+    'b': lambda a, b: b.copy(),
+    'not_b': lambda a, b: ~b,
+    'and': lambda a, b: a & b,
+    'nand': lambda a, b: ~(a & b),
+    'or': lambda a, b: a | b,
+    'nor': lambda a, b: ~(a | b),
+    'andny': lambda a, b: (~a) & b,
+    'andyn': lambda a, b: a & (~b),
+    'orny': lambda a, b: (~a) | b,
+    'oryn': lambda a, b: a | (~b),
+    'xor': lambda a, b: a ^ b,
+    'xnor': lambda a, b: ~(a ^ b),
+}
+
+
+@pytest.mark.parametrize('N,out_enc', [(64, Encoding.SIGNED), (2048, Encoding.BOOLEAN), (8192, Encoding.SIGNED)])
+def test_signed_lut_geometry_all_safe_bins(N, out_enc):
+    amp = BOOLEAN_MU if out_enc is Encoding.BOOLEAN else SIGNED_THETA
+    parity, sign = signed_parity_lut(N, out_enc), signed_sign_lut(N, out_enc)
+    assert parity.shape == sign.shape == (N,) and parity.dtype == sign.dtype == Torus32
+
+    bins = numpy.arange(2 * N, dtype=numpy.int64)
+    interval = _Q // (2 * N)
+    safe_radius = ((2 * N) // 12) * interval
+    for j in range(4):
+        center = (2 * j - 3) * SIGNED_THETA
+        distance = (bins * interval - center + _Q // 2) % _Q - _Q // 2
+        safe = numpy.abs(distance) < safe_radius
+        for lut, expected_bit in ((parity, j % 2), (sign, j // 2)):
+            table = numpy.concatenate([lut.astype(numpy.int64), -lut.astype(numpy.int64)])
+            numpy.testing.assert_array_equal(table[safe], amp if expected_bit else -amp)
+
+
+def test_small_ring_cpu_pbs_lut_signed_and_free_signed_to_boolean():
+    N = 64
+    params = VeylParameters(
+        transform_type='NTT', security_profile=None, lwe_dimension=16, tlwe_mask_size=1,
+        tlwe_polynomial_degree=N, lwe_noise_stddev=2.0 ** -18, tlwe_noise_stddev=2.0 ** -24,
+        bootstrap_decomp_length=4, bootstrap_log2_base=6, keyswitch_decomp_length=16,
+    )
+    centers = numpy.array([(-3 + 2 * j) * SIGNED_THETA for j in range(4)], dtype=Torus32)
+    for out_enc in (Encoding.SIGNED, Encoding.BOOLEAN):
+        table = numpy.stack([signed_parity_lut(N, out_enc), signed_sign_lut(N, out_enc)], axis=0)
+        batched_in = numpy.concatenate([centers, centers])
+        batched_idx = numpy.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=numpy.int32)
+        phases, _ = cpu_pbs_lut_reference(
+            params, batched_in, table, lut_indices=batched_idx, seed=707 + (1 if out_enc is Encoding.BOOLEAN else 0))
+        want = numpy.array([False, True, False, True, False, False, True, True])
+        numpy.testing.assert_array_equal(decode_bits_t32(phases), want)
+        assert float(numpy.max(numpy.abs(phase_error_signed_torus(phases, want, out_enc)))) < 0.02
+
+
+def test_split_and_combine_bits_validation():
+    rng = numpy.random.default_rng(19)
+    for width in (1, 7, 8, 16, 32):
+        vals = rng.integers(0, 1 << width, size=(32,), dtype=numpy.int64)
+        bits = split_uint_to_bits(vals, width)
+        assert bits.shape == (32, width) and bits.dtype == numpy.bool_
+        numpy.testing.assert_array_equal(combine_bits_to_uint(bits, width), vals)
+    values = [0, 2**63 + 1, 2**64 - 1]
+    assert combine_bits_to_uint(split_uint_to_bits(values, 64), 64).tolist() == values
+
+    with pytest.raises(ValueError):
+        split_uint_to_bits(numpy.array([1]), 0)
+    with pytest.raises(ValueError):
+        combine_bits_to_uint(numpy.zeros((4, 8), dtype=numpy.bool_), bit_width=7)
+    with pytest.raises(ValueError, match='integers'):
+        split_uint_to_bits([0.5, 2**63], 64)
+
+
+def test_all_16_two_input_and_3input_gates_all_encodings():
+    ev = PlaintextSignedEvaluator(2048)
+    a_raw = numpy.array([False, False, True, True])
+    b_raw = numpy.array([False, True, False, True])
+    assert len(ALL_TWO_INPUT_GATES) == 16
+    for enc_a in (Encoding.SIGNED, Encoding.BOOLEAN):
+        for enc_b in (Encoding.SIGNED, Encoding.BOOLEAN):
+            a, b = ev.encrypt_bits(a_raw, encoding=enc_a), ev.encrypt_bits(b_raw, encoding=enc_b)
+            for out_enc in (Encoding.SIGNED, Encoding.BOOLEAN):
+                for gate in ALL_TWO_INPUT_GATES:
+                    ev.reset_stats()
+                    res = bitwise_gate(ev, gate, a, b, output_encoding=out_enc)
+                    assert res.encoding is out_enc
+                    numpy.testing.assert_array_equal(ev.decrypt_bits(res), _GATE_REFS[gate](a_raw, b_raw))
+                    if gate in ('false', 'true'):
+                        assert ev.stats['pbs_per_lane'] == 0
+                    elif gate in ('a', 'not_a'):
+                        assert ev.stats['pbs_per_lane'] == (0 if enc_a is out_enc else 1)
+                    elif gate in ('b', 'not_b'):
+                        assert ev.stats['pbs_per_lane'] == (0 if enc_b is out_enc else 1)
+                    else:
+                        assert ev.stats['pbs_calls'] == 1 and ev.stats['pbs_per_lane'] == 1
+
+    triples = numpy.array([[(i >> 2) & 1, (i >> 1) & 1, i & 1] for i in range(8)], dtype=numpy.bool_)
+    a3, b3, c3 = (ev.encrypt_bits(triples[:, k], encoding=Encoding.SIGNED) for k in range(3))
+    ev.reset_stats()
+    na = bitwise_not(ev, a3)
+    assert ev.stats['pbs_per_lane'] == 0 and na.encoding is Encoding.SIGNED
+    numpy.testing.assert_array_equal(ev.decrypt_bits(na), ~triples[:, 0])
+
+    for fn, out_enc, ref in ((bitwise_and3, Encoding.BOOLEAN, triples[:, 0] & triples[:, 1] & triples[:, 2]),
+                             (bitwise_or3, Encoding.SIGNED, triples[:, 0] | triples[:, 1] | triples[:, 2])):
+        ev.reset_stats()
+        out = fn(ev, a3, b3, c3, output_encoding=out_enc)
+        assert ev.stats['pbs_calls'] == 1 and ev.stats['pbs_per_lane'] == 1 and out.encoding is out_enc
+        numpy.testing.assert_array_equal(ev.decrypt_bits(out), ref)
+
+
+def test_exhaustive_8bit_arithmetic_and_comparisons():
+    ev = PlaintextSignedEvaluator(2048)
+    vals = numpy.arange(256, dtype=numpy.int64)
+    x, y = numpy.meshgrid(vals, vals, indexing='ij')
+    a_s, b_s = ev.encrypt_uint(x, 8, encoding=Encoding.SIGNED), ev.encrypt_uint(y, 8, encoding=Encoding.SIGNED)
+    a_b, b_b = ev.encrypt_uint(x, 8, encoding=Encoding.BOOLEAN), ev.encrypt_uint(y, 8, encoding=Encoding.BOOLEAN)
+
+    for out_enc in (Encoding.SIGNED, Encoding.BOOLEAN):
+        for op, want in ((add_uint, (x + y) & 0xFF), (sub_uint, (x - y) & 0xFF)):
+            ev.reset_stats()
+            res = op(ev, a_s, b_s, output_encoding=out_enc)
+            assert res.encoding is out_enc and ev.stats['pbs_per_lane'] == 15
+            numpy.testing.assert_array_equal(ev.decrypt_uint(res), want)
+        for mode, want_pbs in (('ripple', 8), ('tree', 26)):
+            for op, want in ((lt_uint, x < y), (le_uint, x <= y)):
+                ev.reset_stats()
+                res = op(ev, a_s, b_s, mode=mode, output_encoding=out_enc)
+                assert res.encoding is out_enc and ev.stats['pbs_per_lane'] == want_pbs
+                numpy.testing.assert_array_equal(ev.decrypt_bits(res), want)
+        ev.reset_stats()
+        res_eq = eq_uint(ev, a_s, b_s, output_encoding=out_enc)
+        assert res_eq.encoding is out_enc and ev.stats['pbs_per_lane'] == 12
+        numpy.testing.assert_array_equal(ev.decrypt_bits(res_eq), x == y)
+
+    # Direct Boolean and mixed-encoding inputs (zero input conversion).
+    for op, lhs, rhs, kw, want_pbs, dec, want in (
+        (add_uint, a_b, b_b, {'output_encoding': Encoding.BOOLEAN}, 15, ev.decrypt_uint, (x + y) & 0xFF),
+        (sub_uint, a_b, b_b, {'output_encoding': Encoding.BOOLEAN}, 15, ev.decrypt_uint, (x - y) & 0xFF),
+        (lt_uint, a_b, b_b, {'mode': 'ripple', 'output_encoding': Encoding.BOOLEAN}, 8, ev.decrypt_bits, x < y),
+        (add_uint, a_s, b_b, {}, 15, ev.decrypt_uint, (x + y) & 0xFF),
+        (lt_uint, a_s, b_b, {'mode': 'tree'}, 26, ev.decrypt_bits, x < y),
+        (eq_uint, a_s, b_b, {'output_encoding': Encoding.BOOLEAN}, 12, ev.decrypt_bits, x == y),
+    ):
+        ev.reset_stats()
+        res = op(ev, lhs, rhs, **kw)
+        assert ev.stats['pbs_per_lane'] == want_pbs
+        numpy.testing.assert_array_equal(dec(res), want)
+
+
+@pytest.mark.parametrize('mode,full,want_pbs,want_waves', [
+    ('dadda', False, 85, 8),
+    ('dadda', True, 176, 15),
+    ('ripple', False, 92, 8),
+    ('ripple', True, 206, 16),
+])
+def test_exhaustive_8bit_mul_dadda_and_ripple(mode, full, want_pbs, want_waves):
+    ev = PlaintextSignedEvaluator(2048)
+    vals = numpy.arange(256, dtype=numpy.int64)
+    x, y = numpy.meshgrid(vals, vals, indexing='ij')
+    a, b = ev.encrypt_uint(x, 8, encoding=Encoding.SIGNED), ev.encrypt_uint(y, 8, encoding=Encoding.SIGNED)
+
+    ev.reset_stats()
+    res = mul_uint(ev, a, b, full=full, mode=mode, output_encoding=Encoding.BOOLEAN)
+    snap = ev.stats_snapshot()
+    assert res.encoding is Encoding.BOOLEAN and res.bit_width == (16 if full else 8)
+    assert snap['pbs_per_lane'] == want_pbs and snap['pbs_calls'] == want_waves
+    numpy.testing.assert_array_equal(ev.decrypt_uint(res), (x * y) if full else ((x * y) & 0xFF))
+
+
+def test_mul_mixed_and_boolean_zero_conversion():
+    ev = PlaintextSignedEvaluator(2048)
+    rng = numpy.random.default_rng(123)
+    x, y = rng.integers(0, 256, size=(2, 64), dtype=numpy.int64)
+    for enc_a, enc_b in ((Encoding.BOOLEAN, Encoding.BOOLEAN), (Encoding.SIGNED, Encoding.BOOLEAN)):
+        a, b = ev.encrypt_uint(x, 8, encoding=enc_a), ev.encrypt_uint(y, 8, encoding=enc_b)
+        ev.reset_stats()
+        res = mul_uint(ev, a, b, full=True, mode='dadda', output_encoding=Encoding.BOOLEAN)
+        assert ev.stats['pbs_per_lane'] == 176 and res.encoding is Encoding.BOOLEAN
+        numpy.testing.assert_array_equal(ev.decrypt_uint(res), x * y)
+
+
+@pytest.mark.parametrize('width', [1, 7, 16])
+def test_arbitrary_bit_widths(width):
+    ev = PlaintextSignedEvaluator(2048)
+    rng = numpy.random.default_rng(200 + width)
+    mod = 1 << width
+    x, y = rng.integers(0, mod, size=(2, 32), dtype=numpy.int64)
+    x[:3], y[:3] = [0, mod - 1, mod - 1], [0, 1, mod - 1]
+    a, b = ev.encrypt_uint(x, width), ev.encrypt_uint(y, width)
+
+    numpy.testing.assert_array_equal(ev.decrypt_uint(add_uint(ev, a, b)), (x + y) % mod)
+    numpy.testing.assert_array_equal(ev.decrypt_uint(sub_uint(ev, a, b)), (x - y) % mod)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(lt_uint(ev, a, b, mode='ripple')), x < y)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(lt_uint(ev, a, b, mode='tree')), x < y)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(le_uint(ev, a, b, mode='tree')), x <= y)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(eq_uint(ev, a, b)), x == y)
+    numpy.testing.assert_array_equal(ev.decrypt_uint(mul_uint(ev, a, b, full=False, mode='dadda')), (x * y) % mod)
+    numpy.testing.assert_array_equal(ev.decrypt_uint(mul_uint(ev, a, b, full=True, mode='dadda')), x * y)
+
+
+def test_compare_auto_dispatch_and_16bit_wave_counts():
+    ev = PlaintextSignedEvaluator(2048)
+    for bits, tree_waves, ripple_waves in ((8, [15, 7, 3, 1], [1] * 8), (16, [31, 15, 7, 3, 1], [1] * 16)):
+        ev.reset_stats()
+        lt_uint(ev, ev.encrypt_uint(numpy.array([12]), bits), ev.encrypt_uint(numpy.array([34]), bits), mode='auto')
+        assert ev.stats['waves'] == tree_waves
+        ev.reset_stats()
+        lt_uint(ev, ev.encrypt_uint(numpy.arange(4), bits), ev.encrypt_uint(numpy.arange(4) + 1, bits), mode='auto')
+        assert ev.stats['waves'] == ripple_waves
+
+    a16, b16 = ev.encrypt_uint(numpy.array([0x1234]), 16), ev.encrypt_uint(numpy.array([0x5678]), 16)
+    ev.reset_stats()
+    prod = mul_uint(ev, a16, b16, full=True, mode='dadda')
+    snap = ev.stats_snapshot()
+    assert snap['pbs_per_lane'] == 736 and snap['pbs_calls'] == 31
+    assert int(ev.decrypt_uint(prod)[0]) == 0x1234 * 0x5678
+    ev.reset_stats()
+    add_uint(ev, a16, b16)
+    assert snap['pbs_per_lane'] == 736 and len(snap['waves']) == 31
+
+
+def test_noise_budget_and_api_guards():
+    ev = PlaintextSignedEvaluator(2048)
+    a, b, c, d = (ev.encrypt_bits(numpy.array(bits), encoding=Encoding.SIGNED)
+                  for bits in ([True, False], [False, True], [True, True], [False, False]))
+
+    ok_expr = ev.linear_comb([(1, a), (1, b), (1, c)])
+    assert ok_expr.noise_gain == 9
+    ev.pbs_wave([(ok_expr, 'sign_s')])
+
+    for bad_terms, lut in (([(1, a), (1, b), (1, c), (1, d)], 'sign_s'), ([(2, a), (2, b)], 'parity_s')):
+        with pytest.raises(NoiseBudgetExceededError, match='gain=16'):
+            ev.pbs_wave([(ev.linear_comb(bad_terms), lut)])
+
+    a_b, b_b = (ev.encrypt_bits(numpy.array(bits), encoding=Encoding.BOOLEAN)
+                for bits in ([True, False], [False, True]))
+    mixed_sum = ev.linear_comb([(-2, a_b), (-2, b_b), (-3, c)], decision_radius=0.25)
+    assert mixed_sum.noise_gain == 49
+    ev.pbs_wave([(mixed_sum, 'sign_s')])
+    with pytest.raises(NoiseBudgetExceededError, match='parity_s'):
+        ev.pbs_wave([(mixed_sum, 'parity_s')])
+    too_big = ev.linear_comb([(5, a_b), (5, b_b)], constant_t32=QUARTER_T32, decision_radius=0.25)
+    assert too_big.noise_gain == 100
+    with pytest.raises(NoiseBudgetExceededError, match='gain=100'):
+        ev.pbs_wave([(too_big, 'sign_s')])
+
+    for radius in (float('nan'), float('inf'), 0.0, -0.1, 0.3):
+        with pytest.raises(NoiseBudgetExceededError, match='not in'):
+            ev.pbs_wave([(ev.linear_comb([(1, a)], decision_radius=radius), 'sign_s')])
+    with pytest.raises(NoiseBudgetExceededError, match='gain=9'):
+        ev.pbs_wave([(ev.linear_comb([(3, a)], decision_radius=ev.signed_radius / 2), 'sign_s')])
+
+    # GPU evaluator guard, public exports, and parameter checks.
+    gpu_stub = SignedIntegerEvaluator.__new__(SignedIntegerEvaluator)
+    gpu_stub.signed_radius, gpu_stub.max_gain = signed_input_radius(2048), 9
+    gpu_stub.reset_stats()
+    with pytest.raises(NoiseBudgetExceededError, match='gain=16'):
+        gpu_stub.pbs_wave([(_LinearExpr(object(), l1_norm=4, decision_radius=gpu_stub.signed_radius), 'sign_s')])
+
+    assert veyl_tfhe.integer.SignedIntegerEvaluator is SignedIntegerEvaluator and veyl_tfhe.integer.to_encoding is to_encoding
+    with pytest.raises(ValueError, match='64-bit'):
+        mul_uint(ev, ev.encrypt_uint(numpy.array([1]), 33), ev.encrypt_uint(numpy.array([1]), 33), full=True)
+    with pytest.raises(TypeError):
+        BitArray.from_boolean_ciphertext(object())
+    with pytest.raises(ValueError, match="integer-128"):
+        SignedIntegerEvaluator(None, SimpleNamespace(params=VeylParameters()))
+    mutated = VeylParameters(security_profile='integer-128')
+    mutated.ks_decomp_length = 2
+    assert mutated != VeylParameters(security_profile='integer-128')
+    with pytest.raises(ValueError, match="integer-128"):
+        SignedIntegerEvaluator(None, SimpleNamespace(params=mutated))
+
+
+@pytest.mark.parametrize('width', [None, 8])
+def test_threshold_conversion_waves(width):
+    ev = PlaintextSignedEvaluator()
+    rng = numpy.random.default_rng(705)
+    values = [rng.integers(0, 2, size=(2, 4, width or 1)).astype(bool) for _ in range(3)]
+    for i, bits in enumerate(values):
+        bits[0, :, 0] = [(j >> i) & 1 for j in range(4)]
+        bits[1, :, 0] = [(j >> i) & 1 for j in range(4, 8)]
+    for mask in range(8):
+        args = []
+        for i, bits in enumerate(values):
+            enc = Encoding.BOOLEAN if mask & (1 << i) else Encoding.SIGNED
+            args.append(ev.encrypt_bits(bits[..., 0], encoding=enc) if width is None
+                        else ev.encrypt_uint(combine_bits_to_uint(bits), width, encoding=enc))
+        size = width or 1
+        expected_waves = ([mask.bit_count() * size] if mask else []) + [size]
+        for gate, reference in ((bitwise_and3, numpy.bitwise_and), (bitwise_or3, numpy.bitwise_or)):
+            ev.reset_stats()
+            out = gate(ev, *args, output_encoding=Encoding.BOOLEAN)
+            assert out.bit_width == width and out.encoding is Encoding.BOOLEAN
+            assert ev.stats['waves'] == expected_waves and ev.stats['max_gain_seen'] == 9
+            expected = reference.reduce(values)
+            numpy.testing.assert_array_equal(ev.decrypt_bits(out), expected if width else expected[..., 0])
+
+
+@pytest.mark.parametrize('width', [1, 8])
+def test_mixed_ripple_depth_and_budget(width):
+    ev = PlaintextSignedEvaluator()
+    mask = (1 << width) - 1
+    rng = numpy.random.default_rng(406)
+    x, y = rng.integers(0, mask + 1, (2, 24), dtype=numpy.int64)
+    x[:5], y[:5] = [0, mask, mask, 0, mask >> 1], [0, mask, 1, mask, 1]
+    for a_enc, b_enc in ((Encoding.BOOLEAN, Encoding.SIGNED), (Encoding.SIGNED, Encoding.BOOLEAN)):
+        a, b = ev.encrypt_uint(x, width, encoding=a_enc), ev.encrypt_uint(y, width, encoding=b_enc)
+        for op, expected in ((add_uint, (x + y) & mask), (sub_uint, (x - y) & mask),
+                             (lt_uint, x < y), (le_uint, x <= y)):
+            compare = op in (lt_uint, le_uint)
+            for ingress_l1 in (1, 2):
+                (a if a_enc is Encoding.BOOLEAN else b).l1_norm = ingress_l1
+                ev.reset_stats()
+                out = op(ev, a, b, output_encoding=Encoding.BOOLEAN, **({'mode': 'ripple'} if compare else {}))
+                assert out.encoding is Encoding.BOOLEAN and out.l1_norm == 1
+                assert ev.stats['pbs_calls'] == width + (ingress_l1 > 1)
+                work = width if compare else 2 * width - 1
+                assert ev.stats['pbs_per_lane'] == work + (width if ingress_l1 > 1 else 0)
+                expected_gain = (4 if width == 1 else 9) if (compare or ingress_l1 > 1) else (25 if width == 1 else 49)
+                assert ev.stats['max_gain_seen'] == expected_gain
+                numpy.testing.assert_array_equal((ev.decrypt_bits if compare else ev.decrypt_uint)(out), expected)
+
+
+@pytest.mark.parametrize('width', [8, 32])
+def test_dadda_low_and_full_product_depth(width):
+    ev = PlaintextSignedEvaluator()
+    rng = numpy.random.default_rng(1701)
+    mask = (1 << width) - 1
+    x, y = rng.integers(0, mask + 1, (2, 12), dtype=numpy.uint64)
+    x[:4], y[:4] = [0, mask, mask, mask // 3], [mask, mask, 1, mask]
+    a, b = ev.encrypt_uint(x, width, encoding=Encoding.BOOLEAN), ev.encrypt_uint(y, width, encoding=Encoding.SIGNED)
+    for full in (False, True):
+        ev.reset_stats()
+        out = mul_uint(ev, a, b, full=full, output_encoding=Encoding.BOOLEAN)
+        assert out.encoding is Encoding.BOOLEAN and ev.stats['max_gain_seen'] <= 9
+        assert ev.stats['pbs_calls'] == (2 * width - 1 if full else width)
+        numpy.testing.assert_array_equal(ev.decrypt_uint(out), x * y if full else (x * y) & mask)
+
+
+@pytest.mark.parametrize('width', [1, 8])
+def test_gate_uint_min_wave_depth(monkeypatch, width):
+    from veyl_tfhe import operators_integer
+
+    waves = []
+
+    def mock_gate(func):
+        def gate(thread, key, dest, *inputs, memory_pool=None):
+            waves.append(dest.shape[-1])
+            dest[...] = func(*inputs)
+        return gate
+
+    monkeypatch.setattr(operators_integer, 'empty_ciphertext', lambda thr, params, shape, memory_pool: numpy.empty(shape, bool))
+    monkeypatch.setattr(operators_integer, 'gate_mux', mock_gate(numpy.where))
+    monkeypatch.setattr(operators_integer, 'gate_xnor', mock_gate(numpy.equal))
+    monkeypatch.setattr(operators_integer, 'gate_and', mock_gate(numpy.bitwise_and))
+    mask = (1 << width) - 1
+    rng = numpy.random.default_rng(510)
+    x, y = rng.integers(0, mask + 1, (2, 2, 12), dtype=numpy.uint64)
+    x[0, :4], y[0, :4] = [mask, 0, mask, 1], [mask, mask, 0, 0]
+    a, b = (split_uint_to_bits(vals, width)[..., ::-1] for vals in (x, y))
+    dest = numpy.empty_like(a)
+    operators_integer.uint_min(None, SimpleNamespace(params=None), dest, a, b)
+    assert waves == ([1] if width == 1 else [width - 1] + [1] * (width - 1) + [width])
+    numpy.testing.assert_array_equal(combine_bits_to_uint(dest[..., ::-1]), numpy.minimum(x, y))
+
+
+def test_forced_subwaves_mixed_luts_cpu_production_path(monkeypatch):
+    import math
+    import veyl_tfhe.integer as integer_mod
+    import veyl_tfhe.lwe as lwe_mod
+    from veyl_tfhe.lwe import LweSampleArray
+    from veyl_tfhe.nvidia import planner
+
+    params = VeylParameters(security_profile='integer-128')
+    degree = params.tgsw_params.tlwe_params.polynomial_degree
+    bk = SimpleNamespace(
+        in_out_params=params.in_out_params, bk_params=params.tgsw_params,
+        accum_params=params.tgsw_params.tlwe_params, tgsw=None,
+    )
+    ks = SimpleNamespace(input_size=degree, output_size=params.in_out_params.size)
+    thr = SimpleNamespace(array=numpy.empty, nvidia_backend=False, device_id=0)
+
+    ev = object.__new__(SignedIntegerEvaluator)
+    ev.thr, ev.params, ev.polynomial_degree, ev.memory_pool = thr, params, degree, None
+    ev.cloud_key = SimpleNamespace(params=params, bootstrap_key=bk, keyswitch_key=ks)
+    ev.signed_radius, ev.max_gain = signed_input_radius(degree), 9
+    ev._cupy = SimpleNamespace(asarray=numpy.asarray, int32=numpy.int32, stack=numpy.stack)
+    luts = integer_mod._standard_signed_luts(degree)
+    ev._lut_names = tuple(luts.keys())
+    ev._lut_index = {name: idx for idx, name in enumerate(ev._lut_names)}
+    ev._upload_luts(numpy.ascontiguousarray(numpy.stack([luts[n] for n in ev._lut_names], axis=0), dtype=Torus32))
+    ev.reset_stats()
+
+    calls = []
+    interval = _Q // (2 * degree)
+    half = interval // 2
+
+    def mock_bootstrap_lut(thread, out, bkey, kkey, tv, src, *, lut_indices=None, memory_pool=None):
+        assert thread is thr and bkey is bk and kkey is ks
+        calls.append((out.shape, None if lut_indices is None else lut_indices.copy()))
+        bins = ((src.b.view(numpy.uint32).astype(numpy.int64) + half) % _Q) // interval
+        signs = numpy.where(bins < degree, 1, -1).reshape(-1)
+        flat_bins = (bins % degree).reshape(-1)
+        if lut_indices is None:
+            vals = tv[flat_bins]
+        else:
+            assert tv is ev._device_lut_table and lut_indices.shape == (src.b.size,)
+            vals = tv[lut_indices, flat_bins]
+        out.a.fill(0)
+        out.b[...] = (signs * vals.astype(numpy.int64)).astype(Torus32).reshape(out.shape)
+        out.current_variances.fill(0)
+
+    def make_uint(values, width, encoding):
+        bits = split_uint_to_bits(values, width)
+        ct = LweSampleArray.empty(thr, params.in_out_params, bits.shape)
+        ct.a.fill(0)
+        ct.b[...] = encode_bits_t32(bits, encoding)
+        ct.current_variances.fill(0)
+        return BitArray(ct, encoding, l1_norm=1, bit_width=width)
+
+    monkeypatch.setattr(lwe_mod, 'cupy', numpy)
+    monkeypatch.setattr(planner, 'MAX_GATE_LANES', 12)
+    monkeypatch.setattr(integer_mod, 'bootstrap_lut', mock_bootstrap_lut)
+
+    x = numpy.array([[7, 0, 9], [255, 128, 255]], dtype=numpy.int64)
+    y = numpy.array([[8, 255, 1], [255, 128, 1]], dtype=numpy.int64)
+    lanes = x.size
+    a_s, b_s, b_b = make_uint(x, 8, Encoding.SIGNED), make_uint(y, 8, Encoding.SIGNED), make_uint(y, 8, Encoding.BOOLEAN)
+
+    prod = mul_uint(ev, a_s, b_s, full=True, mode='dadda', output_encoding=Encoding.BOOLEAN)
+    assert prod.encoding is Encoding.BOOLEAN and prod.bit_width == 16 and prod.l1_norm == 1
+    numpy.testing.assert_array_equal(combine_bits_to_uint(decode_bits_t32(prod.to_lwe().b), 16), x * y)
+    assert ev.stats['pbs_calls'] == len(ev.stats['waves']) == 15
+    assert ev.stats['pbs_per_lane'] == sum(ev.stats['waves']) == 176
+    assert len(calls) == 88 and all(math.prod(shape) <= 12 for shape, _ in calls)
+    assert sum(math.prod(shape) for shape, _ in calls) == ev.stats['pbs_per_lane'] * lanes
+    mixed_calls = [(shape, idx) for shape, idx in calls if idx is not None]
+    assert mixed_calls
+    for shape, idx in mixed_calls:
+        per_item = idx.reshape(shape[0], lanes)
+        assert len(shape) == 3 and shape[1:] == x.shape
+        assert len(set(per_item[:, 0].tolist())) > 1 and numpy.all(per_item == per_item[:, :1])
+
+    calls.clear()
+    ev.reset_stats()
+    total = add_uint(ev, a_s, b_b, output_encoding=Encoding.SIGNED)
+    assert total.encoding is Encoding.SIGNED and total.bit_width == 8 and total.l1_norm == 1
+    numpy.testing.assert_array_equal(combine_bits_to_uint(decode_bits_t32(total.to_lwe().b), 8), (x + y) & 0xFF)
+    assert ev.stats['pbs_calls'] == len(ev.stats['waves']) == 8 and ev.stats['pbs_per_lane'] == 15
+    assert len(calls) == 8 and all(math.prod(shape) <= 12 for shape, _ in calls)
+    want_mixed_idx = numpy.repeat([ev._lut_index['sign_s'], ev._lut_index['sign_b']], lanes)
+    for shape, idx in calls[:-1]:
+        assert shape == (2,) + x.shape and numpy.array_equal(idx, want_mixed_idx)
+    assert calls[-1][0] == x.shape and calls[-1][1] is None

@@ -1,0 +1,11 @@
+[package]
+name = "veyl-tfhe-cpu-comparison"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tfhe = { version = "=1.8.1", default-features = false, features = ["boolean"] }
+serde_json = "1"
+rayon = "1"
+

@@ -1,0 +1,206 @@
+# Development workflow
+
+## Set up for development
+
+From the repository root, activate a Python 3.10+ virtual environment and install
+the CUDA runtime dependencies and development tools. Then check device discovery
+and run a gate.
+
+```bash
+python -m pip install -e '.[nvidia,dev]'
+python -c 'import veyl_tfhe; print([str(d) for d in veyl_tfhe.find_devices()])'
+python examples/quick_start.py
+```
+
+For the Python 3.12 package versions used in validation, pass
+`-c constraints/nvidia-py312.txt` to the install command. For CPU reference
+tests and documentation builds, install `.[dev]`.
+
+## Tests
+
+The [test fixtures](../test/conftest.py) select NVIDIA for GPU tests. These
+tests skip when CUDA is unavailable, so report both passes and skips.
+
+For a quick CPU check of ring parameters, memory planning, and the pool, run
+
+```bash
+python -m pytest -q \
+  test/test_nvidia_config.py test/test_nvidia_planner.py \
+  test/test_memory_pool.py::TestGPUMemoryPool
+```
+
+Focused NVIDIA regression:
+
+```bash
+python -m pytest -q \
+  test/test_nvidia_primitives.py test/test_nvidia_context.py \
+  test/test_nvidia_tgsw.py test/test_nvidia_ntt.py test/test_nvidia_planner.py
+```
+
+For changes across the public API and transform layers, also run:
+
+```bash
+python -m pytest -q \
+  test/test_nvidia_fft.py test/test_api_high_level.py \
+  test/test_broadcast_regression.py test/test_transform_batch.py \
+  test/test_transform_choice.py
+```
+
+`test_nvidia_context.py` includes large-ring cases. Select individual tests for
+small changes. Use `test/test_nvidia_large_rings.py` for deliberate large-ring
+validation. Exclude tests marked `perf` from routine correctness checks.
+
+For a wider gate regression, run the [NVIDIA context tests](../test/test_nvidia_context.py)
+with the default settings and with `VEYL_NVIDIA_FUSED_GATE_PHASES=0`. Run GPU
+jobs in sequence so they have access to the same memory budget.
+
+## Plan before large-ring key generation
+
+Call `ctx.plan_cuda_fullstack(batch_size=...)` to check the default profile
+against the selected GPU. Inspect `can_build_keys` and `fits_requested_batch`
+before starting key generation. The planner estimates memory without reserving
+it. Pass the actual parameters for a custom workload, as in this degree-4096
+example.
+
+```python
+import veyl_tfhe
+
+with veyl_tfhe.Context() as ctx:
+    params = veyl_tfhe.VeylParameters(security_profile=None, tlwe_polynomial_degree=4096)
+    plan = ctx.plan_cuda_fullstack(
+        parameters=params, batch_size=32, reserved_memory_mb=512)
+    print(plan.can_build_keys, plan.fits_requested_batch,
+          plan.recommended_max_batch_size)
+```
+
+Use `ctx.supported_cuda_fullstack_ring_degrees(candidate_degrees=(2048, 4096, 8192))`
+to compare research parameter plans. Larger rings need their own noise and
+security analysis. [Parameter evidence](security.md)
+
+## Resource lifetime
+
+Use `with Context(...) as ctx:` or call `ctx.close()`. Closing a context clears
+its pool and releases its retained NVIDIA backends.
+A shared backend stays alive until its last owner releases it.
+A thread supplied by the caller stays open. Do not use a VM after its context closes.
+
+```python
+import veyl_tfhe
+
+print(veyl_tfhe.nvidia_cache_diagnostics())
+veyl_tfhe.clear_nvidia_caches()
+```
+
+Cache clearing closes unowned backends and destroys their graphs.
+It clears shared NTT tables when no backend owners remain.
+It also frees available CuPy pool blocks.
+Owned backends and live key/ciphertext allocations remain.
+
+`Context.memory_pool` and `get_memory_pool_statistics()` describe the optional
+library buffer pool. They do not show all CuPy allocations or total device use.
+CuPy has its own pool. Changing `enable_memory_pool` alone does not optimize
+NVIDIA gate speed.
+
+Caller-captured CUDA graphs around gates are unsupported. Workspace eviction
+can release their buffers, and replay bypasses the key layout check.
+
+Host threads can submit independent gates and integer PBS waves to shared or
+separate CUDA streams. Rotation holds its workspace through extraction submission. Each stream reuses
+its own workspaces, graphs, and library-pool buffers, keyed by device and a
+lifetime-scoped stream token (including borrowed `ExternalStream` wrappers and
+per-thread default streams). Context, VM, pool, and explicit-device backend
+calls scope allocations and launches to their owning device and restore the
+caller's current device on exit. When passing keys or ciphertexts between
+streams, order the producer and consumer with a CUDA event or stream
+synchronization. veyl-tfhe tracks pooled operands through submission, including copies,
+gathers and integer stacks. Keep keys, unpooled inputs and owners of raw CuPy
+arrays used outside veyl-tfhe alive until their last consumer finishes. Pooled operands retire behind completion events, and idle per-stream pool buckets and slabs are reclaimed
+once their completion events finish under the pool's retained stream and byte
+caps.
+
+### Concurrency contract
+
+- Finish host submissions and explicit context or backend closes before calling
+  `GPUMemoryPool.clear()` or `clear_nvidia_caches()`, and start none until it
+  returns. Garbage collection may continue; a contended buffer return can wait
+  for the next pool operation, clear, or pool destruction. Clear synchronizes
+  the affected device(s) outside the registry, workspace, and pool locks before
+  freeing, keeps live pool allocations tracked so later foreign-stream uses stay
+  fenced, and leaves storage owned if the barrier fails. External streams
+  require a live owning CUDA context, and a device barrier can wait for
+  unrelated work in that context.
+- A `KeyboardInterrupt` or other asynchronous `BaseException` during GPU
+  submission or teardown is not recoverable; exit the process instead of calling
+  clear. Applications that need cancellation should check a stop flag between
+  complete calls.
+- Each `GPUMemoryPool` binds to one CUDA device at construction; all
+  allocations, raw accesses, and external-stream uses on that pool belong to
+  that device.
+- `nvidia_cache_diagnostics()` returns a point-in-time snapshot of the active
+  backend registry without draining deferred cleanup.
+
+The workspace budget covers cached buffers across streams, including retired
+workspaces waiting for their last use to finish. A single operation can require
+more memory than the retention budget.
+
+## CUDA controls
+
+Set initialization controls before importing `veyl_tfhe` and creating backends.
+Use the benchmark's `--ab-env` option only for controls read on each call.
+On import, `veyl_tfhe/cuda_env.py` reads `CUDA_PATH` first, falls back to `CUDA_HOME`, and then probes `/usr/local/cuda` and `/usr` to populate `CUDA_PATH`.
+
+| Variable | Default / effect | Read timing |
+| --- | --- | --- |
+| `VEYL_NVIDIA_LOG` | Unset: quiet; `info`/`debug`: diagnostics | Cached on first logging check |
+| `VEYL_NVIDIA_PROFILE` | Off; `1`: CUDA-event stage profiling | Import; adjustable through `profiling.set_enabled()` |
+| `VEYL_NVIDIA_FUSED_GATE_PHASES` | On; `0`: separate gate expression/phase generation | Per call |
+| `VEYL_NVIDIA_DIRECT_ACCUMULATOR` | On; `0`: materialized accumulator path | Per call |
+| `VEYL_NVIDIA_COOP_BLIND_ROTATE` | On when eligible; `0`: disable small-batch degree-1024 cooperative dispatch | Per call |
+| `VEYL_NVIDIA_FUSED_1024` | On; `0`: classic degree-1024 NTT core in both kernels | Per call |
+| `VEYL_NVIDIA_FUSED_COOP_1024`, `VEYL_NVIDIA_FUSED_CHUNK_1024` | Unset: follow `VEYL_NVIDIA_FUSED_1024`; `0`/`1` per kernel | Per call |
+| `VEYL_NVIDIA_GROUPED_2048` | On when eligible; `0`: use the non-grouped degree-2048 64 KiB kernel (Goldilocks keys only) | Once per blind rotation |
+| `VEYL_NVIDIA_NTT2048_FIELD` | Unset: two-prime `crt28` when the decomposition fits, else `goldilocks`; set `crt28` or `goldilocks` to force one | Key transform |
+| `VEYL_NVIDIA_FUSED_2048` | On; `0`: classic degree-2048 NTT core in both kernels (Goldilocks keys only) | Per call |
+| `VEYL_NVIDIA_FUSED_COOP_2048`, `VEYL_NVIDIA_FUSED_GROUPED_2048` | Unset: follow `VEYL_NVIDIA_FUSED_2048`; `0`/`1` per kernel | Per call |
+| `VEYL_NVIDIA_COOP_2048` | On when eligible; `0`: disable two-block degree-2048 dispatch; internal batch cap is 8 | Once per blind rotation |
+| `VEYL_NVIDIA_FUSED_LARGE_NTT` | On; `0`: per-stage NTT kernels at degrees 4096 and 8192 | Per call |
+| `VEYL_NVIDIA_COOP_LARGE` | On; `0`: two-kernel fused path at small batches for degrees 4096 and 8192 | Per call |
+| `VEYL_SEEDED_KEYSWITCH` | `1` creates an experimental ChaCha20-seeded key-switch key. The default creates the expanded key. The loader selects the representation stored in the file. | Key generation and memory planning |
+| `VEYL_NVIDIA_KEYSWITCH_BATCH_TILED` | On; `0`: flat key switch instead of the batch-tiled kernels | Per call |
+| `VEYL_MONOLITHIC_CHUNK_SIZE` | `4` at degree 1024, `16` at 2048, else `1`; positive integer override | Import |
+| `VEYL_WORKSPACE_CACHE_MB` | Retention budget defaults to total VRAM / 64, clamped to 64-512 MiB. A nonnegative integer sets the budget in MiB | Backend creation and lane planning |
+| `VEYL_MAX_GATE_LANES` | A positive integer replaces [automatic lane sizing](architecture.md#batch-chunking) for rotation, key switching, and linear LWE within signed 32-bit kernel and grid bounds | Per call |
+| `VEYL_WORKSPACE_CACHE_GROUPS` | `8` workspace groups; secondary cap | Backend creation |
+| `VEYL_POOL_MAX_STREAMS` | `8` idle streams retained by `GPUMemoryPool` before LRU reclamation | Pool creation |
+| `VEYL_BATCH_SIZE` | `32` for transform batch helpers | Helper call |
+| `VEYL_BENCH_WARMUP` | Off; truthy value warms up transform-selection benchmarks | Benchmark call |
+
+Large-ring defaults use three bootstrap decomposition levels.
+Do not select two levels only to activate a specialized kernel.
+First establish correctness and suitable noise bounds.
+
+## Documentation and package checks
+
+Install the checkout with the `dev` extra before building the API and mathematics
+reference. Run the same strict build as CI after documentation changes.
+
+```bash
+python -m sphinx -b html -n -W --keep-going docs/source /tmp/veyl-tfhe-docs
+```
+
+For packaging changes, build the wheel and source distribution. Check that the
+source distribution includes the guides, tests, examples, and benchmark tools.
+
+```bash
+python -m pip install build
+python -m build --outdir /tmp/veyl-tfhe-dist
+```
+
+## Release validation
+
+The [CPU workflow](../.github/workflows/ci.yml) runs CPU reference and API
+tests on Python 3.10 and 3.12, builds the documentation, and checks distribution
+metadata. Before a release, also run the focused NVIDIA suite at 1024 and 2048,
+the noise checks, the eligibility example at both research degrees, and the
+[gate benchmarks](../benchmarks/README.md). Record the GPU, driver, parameters,
+and batch size with each result. Keep local reports under `artifacts/`.

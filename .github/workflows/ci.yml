@@ -1,0 +1,48 @@
+name: CPU checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -e '.[dev]' build twine
+      - name: CPU reference and API tests
+        run: >-
+          python -m pytest -q
+          test/test_context_rng.py
+          test/test_backend_selection.py
+          test/test_parameter_profiles.py
+          test/test_lwe_metadata.py
+          test/test_tgsw_rounding.py
+          test/test_gaussian_rounding.py
+          test/test_keyswitch_noise.py
+          test/test_noise_budget.py
+          test/test_comparison.py
+          test/test_security_parameters.py
+          test/test_cuda_report.py
+          test/test_transform/test_ntt_cpu.py
+          test/test_transform_choice.py
+          test/test_memory_pool.py::TestGPUMemoryPool
+      - name: Strict API documentation
+        run: python -m sphinx -b html -n -W --keep-going docs/source /tmp/veyl-tfhe-docs
+      - name: Build distributions
+        run: python -m build --outdir dist
+      - name: Check package metadata
+        run: python -m twine check --strict dist/*

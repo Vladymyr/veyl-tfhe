@@ -1,0 +1,376 @@
+import contextlib
+import io
+import pickle
+
+import numpy
+
+from .numeric_functions import phase_to_t32
+from .parameter_tuning import recommended_decomposition_parameters, SECURITY_PROFILES
+from .lwe import LweParams, LweKey, LweSampleArray, lwe_encrypt, lwe_decrypt, LweKeyswitchKey
+from .tgsw import TGswParams, TGswKey
+from .tlwe import TLweParams
+from .bootstrap import BootstrapKey
+
+
+def _check_keygen_backend(thr, params):
+    if not getattr(thr, 'nvidia_backend', False):
+        raise ValueError("Only NVIDIA threads are supported; use api='NVIDIA'")
+    if params.tgsw_params.tlwe_params.transform_type != 'NTT':
+        raise ValueError(
+            "Full FHE key generation requires transform_type='NTT'; "
+            "FFT is available only for polynomial primitives and CPU references")
+
+
+class VeylParameters:
+    """
+    Parameters of the FHE scheme.
+
+    :param transform_type: Internal ``'NTT'`` or ``'FFT'`` arithmetic. The default
+        security profile requires NTT.
+    :param security_profile: Use the default ``'balanced-128'`` for Boolean gates,
+        ``'conservative-128'`` for Boolean gates with a larger LWE dimension, or
+        ``'integer-128'`` for integer arithmetic and Boolean gates on the same keys.
+        All three profiles use NTT at degree 2048. Set this argument to ``None``
+        for research or custom parameters. Conflicting profile overrides raise
+        :py:class:`ValueError`. FHE key generation requires NTT.
+
+    .. note::
+
+        Security estimates depend on the attack model and estimator version.
+        See ``docs/security.md`` for parameter evidence and current limits.
+    """
+
+    def __init__(
+            self,
+            transform_type='NTT',
+            tlwe_mask_size=None,
+            tlwe_polynomial_degree=None,
+            bootstrap_decomp_length=None,
+            bootstrap_log2_base=None,
+            keyswitch_decomp_length=None,
+            *,
+            security_profile='balanced-128',
+            lwe_dimension=None,
+            lwe_noise_stddev=None,
+            tlwe_noise_stddev=None):
+
+        values = dict(
+            lwe_dimension=lwe_dimension, tlwe_mask_size=tlwe_mask_size,
+            tlwe_polynomial_degree=tlwe_polynomial_degree,
+            lwe_noise_stddev=lwe_noise_stddev, tlwe_noise_stddev=tlwe_noise_stddev,
+            bootstrap_decomp_length=bootstrap_decomp_length,
+            bootstrap_log2_base=bootstrap_log2_base,
+            keyswitch_decomp_length=keyswitch_decomp_length)
+        if security_profile is not None:
+            if not isinstance(security_profile, str) or security_profile not in SECURITY_PROFILES:
+                expected_profiles = ', '.join(repr(name) for name in SECURITY_PROFILES)
+                raise ValueError(
+                    f'Unknown security_profile {security_profile!r}; '
+                    f'expected {expected_profiles}, or None')
+            if transform_type != 'NTT':
+                raise ValueError(
+                    f"security_profile={security_profile!r} requires transform_type='NTT'; "
+                    'use security_profile=None for FFT parameter metadata only; '
+                    'FFT FHE key generation is unsupported')
+            profile = SECURITY_PROFILES[security_profile]
+            for name, expected in profile.items():
+                if values[name] is not None and values[name] != expected:
+                    raise ValueError(
+                        f'{name}={values[name]!r} conflicts with '
+                        f'security_profile={security_profile!r} (requires {expected!r}); '
+                        'use security_profile=None for research/custom parameters')
+            values.update(profile)
+        tlwe_mask_size = values['tlwe_mask_size'] if values['tlwe_mask_size'] is not None else 1
+        tlwe_polynomial_degree = (values['tlwe_polynomial_degree']
+                                  if values['tlwe_polynomial_degree'] is not None else 1024)
+        lwe_dimension = values['lwe_dimension'] if values['lwe_dimension'] is not None else 500
+        bootstrap_decomp_length = values['bootstrap_decomp_length']
+        bootstrap_log2_base = values['bootstrap_log2_base']
+        keyswitch_decomp_length = values['keyswitch_decomp_length']
+
+        assert transform_type in ('FFT', 'NTT')
+        assert tlwe_mask_size >= 1
+        assert tlwe_polynomial_degree >= 2
+        assert tlwe_polynomial_degree & (tlwe_polynomial_degree - 1) == 0
+
+        if not isinstance(lwe_dimension, int) or isinstance(lwe_dimension, bool) or lwe_dimension < 1:
+            raise ValueError(f'lwe_dimension must be a positive integer, got {lwe_dimension!r}')
+
+        recommended = recommended_decomposition_parameters(tlwe_polynomial_degree)
+        if bootstrap_decomp_length is None:
+            bootstrap_decomp_length = recommended.bootstrap_decomp_length
+        if bootstrap_log2_base is None:
+            bootstrap_log2_base = recommended.bootstrap_log2_base
+        if keyswitch_decomp_length is None:
+            keyswitch_decomp_length = recommended.keyswitch_decomp_length
+
+        coeff = (2 / numpy.pi)**0.5
+        ks_stdev = 1/2**15 * coeff # keyswitch minimal standard deviation
+        bs_stdev = 9e-9 * coeff # bootstrap minimal standard deviation
+        max_stdev = 1/2**4 / 4 * coeff # max standard deviation for a 1/4 msg space
+
+        ks_stdev = values['lwe_noise_stddev'] if values['lwe_noise_stddev'] is not None else ks_stdev
+        bs_stdev = values['tlwe_noise_stddev'] if values['tlwe_noise_stddev'] is not None else bs_stdev
+        if not (numpy.isfinite(ks_stdev) and 0 < ks_stdev <= max_stdev
+                and numpy.isfinite(bs_stdev) and 0 < bs_stdev <= max_stdev):
+            raise ValueError(
+                f'Noise standard deviations must be finite, positive, and within max_noise ({max_stdev}), '
+                f'got lwe={ks_stdev!r}, tlwe={bs_stdev!r}')
+        if not (isinstance(bootstrap_decomp_length, int) and not isinstance(bootstrap_decomp_length, bool)
+                and isinstance(bootstrap_log2_base, int) and not isinstance(bootstrap_log2_base, bool)
+                and bootstrap_decomp_length > 0 and bootstrap_log2_base > 0
+                and bootstrap_decomp_length * bootstrap_log2_base <= 32):
+            raise ValueError(
+                'Decomposition length and base log must be positive with product at most 32, '
+                f'got decomp_length={bootstrap_decomp_length!r}, log2_base={bootstrap_log2_base!r}')
+        if not (isinstance(keyswitch_decomp_length, int) and not isinstance(keyswitch_decomp_length, bool)
+                and 1 <= keyswitch_decomp_length <= 31):
+            raise ValueError(
+                f'keyswitch_decomp_length must be an integer in [1, 31], got {keyswitch_decomp_length!r}')
+
+        params_in = LweParams(lwe_dimension, ks_stdev, max_stdev)
+        params_accum = TLweParams(
+            tlwe_polynomial_degree, tlwe_mask_size, bs_stdev, max_stdev, transform_type)
+        params_bs = TGswParams(params_accum, bootstrap_decomp_length, bootstrap_log2_base)
+
+        self.ks_decomp_length = keyswitch_decomp_length
+        self.in_out_params = params_in
+        self.tgsw_params = params_bs
+
+    def _effective_values(self):
+        # Compare the parameters key generation actually reads, so mutating a
+        # public attribute cannot keep an object equal to a named profile.
+        tgsw = self.tgsw_params
+        tlwe = tgsw.tlwe_params
+        return (
+            tlwe.transform_type, tlwe.mask_size, tlwe.polynomial_degree,
+            tgsw.decomp_length, tgsw.bs_log2_base, self.ks_decomp_length,
+            self.in_out_params.size, self.in_out_params.min_noise, tlwe.min_noise)
+
+    def __hash__(self):
+        return hash((self.__class__, self._effective_values()))
+
+    def __eq__(self, other: 'VeylParameters'):
+        return (
+            self.__class__ == other.__class__
+            and self._effective_values() == other._effective_values())
+
+
+class VeylSecretKey:
+    """
+    A secret key for the FHE scheme.
+
+        .. py:attribute:: params
+
+            A :py:class:`~veyl_tfhe.VeylParameters` object.
+    """
+
+    def __init__(self, params: VeylParameters, lwe_key: LweKey):
+        """__init__()""" # hide the signature from Sphinx
+        self.params = params
+        self.lwe_key = lwe_key
+
+    @classmethod
+    def from_rng(cls, thr, params: VeylParameters, rng):
+        """
+        Generate a new secret key.
+
+        :param thr: an NVIDIA ``NvidiaThread`` object.
+        :param params: FHE scheme parameters.
+        :param rng: an RNG object, one of :ref:`random-number-generators`.
+        """
+        _check_keygen_backend(thr, params)
+        lwe_key = LweKey.from_rng(thr, params.in_out_params, rng)
+        return cls(params, lwe_key)
+
+    def dump(self, file_obj):
+        """
+        Serialize into the given ``file_obj``, a writeable file-like object.
+        """
+        pickle.dump(self.params, file_obj)
+        self.lwe_key.dump(file_obj)
+
+    def dumps(self):
+        """
+        Serialize into a bytestring.
+        """
+        file_obj = io.BytesIO()
+        self.dump(file_obj)
+        return file_obj.getvalue()
+
+    @classmethod
+    def load(cls, file_obj, thr):
+        """
+        Deserialize from the given ``file_obj``, a readable file-like object,
+        using the NVIDIA thread ``thr`` to store arrays.
+        """
+        params = pickle.load(file_obj)
+        lwe_key = LweKey.load(file_obj, thr)
+        return cls(params, lwe_key)
+
+    @classmethod
+    def loads(cls, s: bytes, thr):
+        """
+        Deserialize from the given bytestring
+        using the NVIDIA thread ``thr`` to store arrays.
+        """
+        file_obj = io.BytesIO(s)
+        return cls.load(file_obj, thr)
+
+    def __eq__(self, other: 'VeylSecretKey'):
+        return (
+            self.__class__ == other.__class__
+            and self.params == other.params
+            and self.lwe_key == other.lwe_key)
+
+
+class VeylCloudKey:
+    """
+    A cloud key for the FHE scheme.
+
+        .. py:attribute:: params
+
+            A :py:class:`~veyl_tfhe.VeylParameters` object.
+    """
+
+    def __init__(
+            self, params: VeylParameters,
+            bootstrap_key: BootstrapKey, keyswitch_key: LweKeyswitchKey):
+        """__init__()""" # hide the signature from Sphinx
+        self.params = params
+        self.bootstrap_key = bootstrap_key
+        self.keyswitch_key = keyswitch_key
+
+    @classmethod
+    def from_rng(
+            cls, thr, params: VeylParameters, rng, secret_key: VeylSecretKey):
+        """
+        Generate a new cloud key based on the given secret key.
+
+        :param thr: an NVIDIA ``NvidiaThread`` object.
+        :param params: FHE scheme parameters.
+        :param rng: an RNG object, one of :ref:`random-number-generators`.
+        :param secret_key: the secret key object.
+        """
+
+        _check_keygen_backend(thr, params)
+
+        tgsw_key = TGswKey.from_rng(thr, params.tgsw_params, rng)
+        bk = BootstrapKey.from_rng(thr, rng, secret_key.lwe_key, tgsw_key)
+        ks = LweKeyswitchKey.from_tgsw_key(
+            thr, rng, params.ks_decomp_length,
+            secret_key.lwe_key, tgsw_key)
+        return cls(params, bk, ks)
+
+    def dump(self, file_obj):
+        """
+        Serialize into the given ``file_obj``, a writeable file-like object.
+        """
+        pickle.dump(self.params, file_obj)
+        self.bootstrap_key.dump(file_obj)
+        self.keyswitch_key.dump(file_obj)
+
+    def dumps(self):
+        """
+        Serialize into a bytestring.
+        """
+        file_obj = io.BytesIO()
+        self.dump(file_obj)
+        return file_obj.getvalue()
+
+    @classmethod
+    def load(cls, file_obj, thr):
+        """
+        Deserialize from the given ``file_obj``, a readable file-like object,
+        using the NVIDIA thread ``thr`` to store arrays.
+        """
+        params = pickle.load(file_obj)
+        device_id = getattr(thr, 'device_id', None)
+        if device_id is None:
+            device = contextlib.nullcontext()
+        else:
+            import cupy
+            device = cupy.cuda.Device(device_id)
+        with device:  # allocate both halves on the thread's device, not the current one
+            bootstrap_key = BootstrapKey.load(file_obj, thr)
+            keyswitch_key = LweKeyswitchKey.load(file_obj, thr)
+        return cls(params, bootstrap_key, keyswitch_key)
+
+    @classmethod
+    def loads(cls, s: bytes, thr):
+        """
+        Deserialize from the given bytestring
+        using the NVIDIA thread ``thr`` to store arrays.
+        """
+        file_obj = io.BytesIO(s)
+        return cls.load(file_obj, thr)
+
+    def __eq__(self, other: 'VeylCloudKey'):
+        return (
+            self.__class__ == other.__class__
+            and self.params == other.params
+            and self.bootstrap_key == other.bootstrap_key
+            and self.keyswitch_key == other.keyswitch_key)
+
+
+def make_key_pair(thr, rng, **params):
+    """
+    Creates a pair of :py:class:`VeylSecretKey` and :py:class:`VeylCloudKey`
+    corresponding to :py:class:`~veyl_tfhe.VeylParameters` created with keywords ``params``.
+    """
+    veyl_params = VeylParameters(**params)
+    secret_key = VeylSecretKey.from_rng(thr, veyl_params, rng)
+    cloud_key = VeylCloudKey.from_rng(thr, veyl_params, rng, secret_key)
+    return secret_key, cloud_key
+
+
+_1s8 = phase_to_t32(1, 8)
+
+
+@numpy.vectorize
+def bool_to_t32(bit):
+    return _1s8 if bit else -_1s8
+
+
+@numpy.vectorize
+def t32_to_bool(mu):
+    return mu > 0
+
+
+def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):
+    """
+    Encrypts a message.
+
+    :param rng: an RNG object, one of :ref:`random-number-generators`.
+    :param key: the secret key.
+    :param message: a ``numpy`` array of bit values to encrypt;
+        if the ``dtype`` is not ``numpy.bool``, it will be converted to ``numpy.bool``.
+    :returns: an :py:class:`LweSampleArray` object with the same `shape` as the given array.
+    """
+    message = numpy.asarray(message)
+    result = empty_ciphertext(thr, key.params, message.shape, memory_pool=memory_pool)
+    mus = thr.to_device(bool_to_t32(message))
+    noise = key.params.in_out_params.min_noise
+    lwe_encrypt(thr, rng, result, mus, noise, key.lwe_key)
+    return result
+
+
+def decrypt(thr, key: VeylSecretKey, ciphertext: LweSampleArray):
+    """
+    Decrypts a message.
+
+    :param key: the secret key.
+    :param ciphertext: an encrypted message.
+    :returns: a ``numpy.ndarray`` object of the type ``numpy.bool``
+        and the same `shape` as ``ciphertext``.
+    """
+
+    mus = lwe_decrypt(thr, ciphertext, key.lwe_key)
+    return t32_to_bool(mus)
+
+
+def empty_ciphertext(thr, params: VeylParameters, shape, memory_pool=None):
+    """
+    Creates an uninitialized :py:class:`LweSampleArray` with the shape ``shape``.
+    """
+    return LweSampleArray.empty(thr, params.in_out_params, shape, memory_pool=memory_pool)

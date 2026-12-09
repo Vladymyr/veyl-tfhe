@@ -1,0 +1,1630 @@
+"""Signed-bit encrypted integer arithmetic and bitwise operations on Torus32.
+
+Each bit ``b in {0, 1}`` is encoded symmetrically around zero as:
+
+- :py:attr:`Encoding.SIGNED`: ``(2*b - 1) * SIGNED_THETA`` where
+  ``SIGNED_THETA = round(2**32 / 12)`` (approximately ``+/- 1/12`` on the torus).
+- :py:attr:`Encoding.BOOLEAN`: ``(2*b - 1) * BOOLEAN_MU`` where
+  ``BOOLEAN_MU = phase_to_t32(1, 8)`` (``+/- 1/8``, identical to standard
+  ``veyl_tfhe.encrypt`` / ``VirtualMachine.gate_*`` ciphertexts).
+
+In signed-bit mode, 3-input linear combinations (full-adder sum/carry, borrow
+propagation, 3-input AND3/OR3, majority) land on ``(-3, -1, +1, +3) * theta``
+with input decision radius ``floor(2*N / 12) / (2*N)`` (``341/4096`` at
+``N = 2048``) and squared-L1 noise gain at most ``9``, running on the existing
+specialized ``N = 2048`` CUDA blind-rotation kernels with batched PBS waves.
+
+Converting signed outputs back to ``Encoding.BOOLEAN`` is free: pass
+``output_encoding=Encoding.BOOLEAN`` to emit ``+/- 1/8`` directly from the final
+LUT. Mixed-amplitude rules avoid conversions where valid (all 16 two-input
+gates, add, subtract, compare, and multiply on fresh bits of either encoding).
+
+``LweSampleArray.current_variances`` is key-switch-only metadata that
+omits PBS ring noise and shared-key covariance. :py:class:`BitArray` tracks
+the compositional L1 norm separately and refuses linear combinations that exceed
+the configured noise budget before bootstrapping.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from functools import lru_cache
+import threading
+from typing import Sequence
+
+import math
+
+import numpy
+
+from .api_low_level import VeylCloudKey, VeylParameters, VeylSecretKey, empty_ciphertext
+from .bootstrap import bootstrap_lut
+from .cuda_env import thread_device as _thread_device
+from .lwe import (
+    LweSampleArray,
+    _planner,
+    lwe_add_mul_to,
+    lwe_add_to,
+    lwe_copy,
+    lwe_decrypt,
+    lwe_encrypt,
+    lwe_negate,
+    lwe_noiseless_trivial_constant,
+    lwe_sub_mul_to,
+    lwe_sub_to,
+    stack as lwe_stack,
+    )
+from .numeric_functions import Torus32, phase_to_t32
+
+
+_Q = 1 << 32
+
+BOOLEAN_MU: int = int(phase_to_t32(1, 8))          # 2^29 = 536870912 (+1/8)
+QUARTER_T32: int = int(phase_to_t32(1, 4))         # 2^30 = 1073741824 (+1/4)
+SIGNED_THETA: int = round(_Q / 12)                 # 357913941 (~+1/12)
+# Forms that scale a signed bit by 3 reach 3 * SIGNED_THETA = 2^30 - 1, one unit short of 1/4.
+MIXED_QUARTER_RADIUS: float = (QUARTER_T32 - 1) / _Q
+DEFAULT_MAX_SIGNED_GAIN: int = 9
+
+
+class Encoding(str, Enum):
+    """Ciphertext bit-amplitude encoding on Torus32."""
+
+    BOOLEAN = 'boolean'
+    SIGNED = 'signed'
+
+
+class NoiseBudgetExceededError(ValueError):
+    """Raised when a pre-PBS linear combination exceeds the allowed noise budget."""
+
+
+def _as_encoding(encoding: Encoding | str) -> Encoding:
+    if isinstance(encoding, Encoding):
+        return encoding
+    try:
+        return Encoding(encoding)
+    except ValueError as exc:
+        raise ValueError(
+            f"Unknown encoding {encoding!r}; expected 'signed' or 'boolean'") from exc
+
+
+def encoding_amplitude(encoding: Encoding | str) -> int:
+    """Return the positive Torus32 amplitude for ``encoding``."""
+    enc = _as_encoding(encoding)
+    return BOOLEAN_MU if enc is Encoding.BOOLEAN else SIGNED_THETA
+
+
+def signed_input_radius(polynomial_degree: int) -> float:
+    """Exact torus decision radius for signed-bit LUTs at ``polynomial_degree``."""
+    if polynomial_degree < 12 or (polynomial_degree & (polynomial_degree - 1)) != 0:
+        raise ValueError(
+            f"polynomial_degree must be a power of two >= 16, got {polynomial_degree}")
+    return ((2 * polynomial_degree) // 12) / float(2 * polynomial_degree)
+
+
+def _wrap_i32(value: int) -> Torus32:
+    return numpy.uint32(int(value) & 0xFFFFFFFF).view(Torus32)
+
+
+def encode_bits_t32(bits, encoding: Encoding | str = Encoding.SIGNED) -> numpy.ndarray:
+    """Encode boolean/0-1 array into Torus32 phases ``+/- amplitude``."""
+    amp = numpy.int64(encoding_amplitude(encoding))
+    arr = numpy.asarray(bits, dtype=numpy.bool_)
+    return numpy.where(arr, amp, -amp).astype(Torus32)
+
+
+def decode_bits_t32(phases) -> numpy.ndarray:
+    """Decode symmetric Torus32 phases (boolean or signed) into a boolean array."""
+    return numpy.asarray(phases, dtype=Torus32) > 0
+
+
+def split_uint_to_bits(values, bit_width: int) -> numpy.ndarray:
+    """Split unsigned integers into LSB-first boolean arrays of shape ``(..., bit_width)``."""
+    if isinstance(bit_width, bool) or not isinstance(bit_width, (int, numpy.integer)):
+        raise ValueError(f"bit_width must be a positive integer, got {bit_width!r}")
+    width = int(bit_width)
+    if width < 1 or width > 64:
+        raise ValueError(f"bit_width must be in [1, 64], got {width}")
+    vals = numpy.asarray(values)
+    if vals.dtype.kind not in 'iu':
+        # Python sequences mixing magnitudes can infer float64 and lose low bits.
+        exact = numpy.asarray(values, dtype=object)
+        flat = exact.ravel()
+        if not all(isinstance(v, (int, numpy.integer)) and not isinstance(v, bool) for v in flat):
+            raise ValueError("values must be integers")
+        if any(int(v) < 0 or int(v) >= (1 << width) for v in flat):
+            raise ValueError(f"values must be in [0, 2**{width})")
+        vals = numpy.asarray([int(v) for v in flat], dtype=numpy.uint64).reshape(exact.shape)
+    if vals.dtype == numpy.uint64:
+        shifts = numpy.arange(width, dtype=numpy.uint64)
+        return (((vals[..., None] >> shifts) & numpy.uint64(1)) != 0)
+    vals64 = numpy.asarray(vals, dtype=numpy.int64)
+    shifts = numpy.arange(width, dtype=numpy.int64)
+    return (((vals64[..., None] >> shifts) & numpy.int64(1)) != 0)
+
+
+def combine_bits_to_uint(bits, bit_width: int | None = None) -> numpy.ndarray:
+    """Recombine LSB-first bit arrays of shape ``(..., bit_width)`` into unsigned integers."""
+    arr = numpy.asarray(bits, dtype=numpy.bool_)
+    if arr.ndim < 1:
+        raise ValueError(f"Expected bit array with ndim >= 1, got shape {arr.shape}")
+    width = arr.shape[-1]
+    if bit_width is not None:
+        if isinstance(bit_width, bool) or not isinstance(bit_width, (int, numpy.integer)):
+            raise ValueError(f"bit_width must be a positive integer, got {bit_width!r}")
+        if int(bit_width) != width:
+            raise ValueError(f"Expected bit_width={int(bit_width)}, got shape {arr.shape}")
+    if width < 1 or width > 64:
+        raise ValueError(f"bit_width must be in [1, 64], got {width}")
+    if width == 64:
+        shifts = numpy.arange(width, dtype=numpy.uint64)
+        return (arr.astype(numpy.uint64) << shifts).sum(axis=-1, dtype=numpy.uint64)
+    shifts = numpy.arange(width, dtype=numpy.int64)
+    return (arr.astype(numpy.int64) << shifts).sum(axis=-1, dtype=numpy.int64)
+
+
+# ---------------------------------------------------------------------------
+# Signed-bit negacyclic LUT test polynomials
+# ---------------------------------------------------------------------------
+
+
+def signed_sign_lut(
+        polynomial_degree: int,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> numpy.ndarray:
+    """Sign/majority negacyclic test polynomial emitting ``+/- amp(output_encoding)``."""
+    signed_input_radius(polynomial_degree)
+    amp = encoding_amplitude(output_encoding)
+    return numpy.full(polynomial_degree, amp, dtype=Torus32)
+
+
+def signed_parity_lut(
+        polynomial_degree: int,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> numpy.ndarray:
+    """Parity negacyclic test polynomial with boundaries at multiples of ``1/6``."""
+    signed_input_radius(polynomial_degree)
+    amp = encoding_amplitude(output_encoding)
+    first_half = numpy.arange(polynomial_degree, dtype=numpy.int64)
+    return numpy.where((first_half * 3 // polynomial_degree) == 1, amp, -amp).astype(Torus32)
+
+
+def _standard_signed_luts(polynomial_degree: int) -> dict[str, numpy.ndarray]:
+    return {
+        'sign_s': signed_sign_lut(polynomial_degree, Encoding.SIGNED),
+        'sign_b': signed_sign_lut(polynomial_degree, Encoding.BOOLEAN),
+        'parity_s': signed_parity_lut(polynomial_degree, Encoding.SIGNED),
+        'parity_b': signed_parity_lut(polynomial_degree, Encoding.BOOLEAN),
+    }
+
+
+def _lut_name(kind: str, output_encoding: Encoding) -> str:
+    return f"{kind}_{'b' if output_encoding is Encoding.BOOLEAN else 's'}"
+
+
+# ---------------------------------------------------------------------------
+# Typed ciphertext container and pre-PBS linear expression
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class BitArray:
+    """Encrypted (or CPU plaintext-phase) bit array with explicit encoding and L1 budget.
+
+    ``bit_width is None`` marks a scalar bit array of shape ``batch_shape``
+    (e.g. a comparison result). A positive ``bit_width`` marks an LSB-first
+    unsigned integer of shape ``batch_shape + (bit_width,)``.
+
+    ``l1_norm`` tracks the compositional L1 noise multiplier separately from
+    ``LweSampleArray.current_variances`` (which only records key-switch noise).
+    """
+
+    data: object
+    encoding: Encoding
+    l1_norm: int = 1
+    bit_width: int | None = None
+
+    def __post_init__(self):
+        self.encoding = _as_encoding(self.encoding)
+        self.l1_norm = int(self.l1_norm)
+        if self.l1_norm < 0:
+            raise ValueError(f"l1_norm must be >= 0, got {self.l1_norm}")
+        if self.bit_width is not None:
+            if isinstance(self.bit_width, bool) or not isinstance(self.bit_width, (int, numpy.integer)):
+                raise ValueError(f"bit_width must be a positive integer or None, got {self.bit_width!r}")
+            self.bit_width = int(self.bit_width)
+            if self.bit_width < 1:
+                raise ValueError(f"bit_width must be >= 1, got {self.bit_width}")
+            if len(self.shape) < 1 or self.shape[-1] != self.bit_width:
+                raise ValueError(
+                    f"data shape {self.shape} does not match bit_width={self.bit_width}")
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return tuple(self.data.shape)
+
+    @property
+    def batch_shape(self) -> tuple[int, ...]:
+        return self.shape[:-1] if self.bit_width is not None else self.shape
+
+    @property
+    def lanes(self) -> int:
+        bs = self.batch_shape
+        return int(numpy.prod(bs, dtype=numpy.int64)) if bs else 1
+
+    @property
+    def noise_gain(self) -> int:
+        return self.l1_norm * self.l1_norm
+
+    @classmethod
+    def from_boolean_ciphertext(
+            cls,
+            ciphertext: LweSampleArray,
+            *,
+            l1_norm: int,
+            bit_width: int | None = None) -> 'BitArray':
+        """Wrap an existing ``+/- 1/8`` Boolean ``LweSampleArray`` without copying.
+
+        ``l1_norm`` states the input noise relative to one bootstrap output:
+        ``1`` for fresh encryptions and single-bootstrap gates, ``2`` for
+        ``gate_mux`` outputs (two bootstraps before one key switch).
+        """
+        return cls(ciphertext, Encoding.BOOLEAN, l1_norm=l1_norm, bit_width=bit_width)
+
+    def to_lwe(self) -> LweSampleArray:
+        """Return the underlying GPU ``LweSampleArray``."""
+        if not isinstance(self.data, LweSampleArray):
+            raise TypeError(f"Expected LweSampleArray backing data, got {type(self.data).__name__}")
+        return self.data
+
+
+@dataclass
+class _LinearExpr:
+    data: object
+    l1_norm: int
+    decision_radius: float
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return tuple(self.data.shape)
+
+    @property
+    def noise_gain(self) -> int:
+        return self.l1_norm * self.l1_norm
+
+
+# ---------------------------------------------------------------------------
+# GPU encrypt / decrypt helpers
+# ---------------------------------------------------------------------------
+
+
+def encrypt_signed_bits(
+        thr,
+        rng,
+        secret_key: VeylSecretKey,
+        bits,
+        *,
+        encoding: Encoding | str = Encoding.SIGNED,
+        memory_pool=None) -> BitArray:
+    """Encrypt a boolean/0-1 array under ``encoding`` (default ``Encoding.SIGNED``)."""
+    enc = _as_encoding(encoding)
+    encoded = encode_bits_t32(bits, enc)
+    with _thread_device(thr):
+        ct = empty_ciphertext(thr, secret_key.params, encoded.shape, memory_pool=memory_pool)
+        lwe_encrypt(
+            thr, rng, ct, thr.to_device(encoded),
+            secret_key.params.in_out_params.min_noise, secret_key.lwe_key)
+    return BitArray(ct, enc, l1_norm=1, bit_width=None)
+
+
+def decrypt_signed_bits(thr, secret_key: VeylSecretKey, bit_array: BitArray) -> numpy.ndarray:
+    """Decrypt a :py:class:`BitArray` into a boolean NumPy array."""
+    with _thread_device(thr):
+        phases = lwe_decrypt(thr, bit_array.to_lwe(), secret_key.lwe_key)
+    return decode_bits_t32(phases)
+
+
+def encrypt_signed_uint(
+        thr,
+        rng,
+        secret_key: VeylSecretKey,
+        values,
+        bit_width: int,
+        *,
+        encoding: Encoding | str = Encoding.SIGNED,
+        memory_pool=None) -> BitArray:
+    """Encrypt unsigned integers as LSB-first bits under ``encoding``."""
+    enc = _as_encoding(encoding)
+    bits = split_uint_to_bits(values, bit_width)
+    encoded = encode_bits_t32(bits, enc)
+    with _thread_device(thr):
+        ct = empty_ciphertext(thr, secret_key.params, encoded.shape, memory_pool=memory_pool)
+        lwe_encrypt(
+            thr, rng, ct, thr.to_device(encoded),
+            secret_key.params.in_out_params.min_noise, secret_key.lwe_key)
+    return BitArray(ct, enc, l1_norm=1, bit_width=int(bit_width))
+
+
+def decrypt_signed_uint(
+        thr,
+        secret_key: VeylSecretKey,
+        ciphertext: BitArray,
+        bit_width: int | None = None) -> numpy.ndarray:
+    """Decrypt a :py:class:`BitArray` integer into unsigned NumPy integers."""
+    width = ciphertext.bit_width if bit_width is None else int(bit_width)
+    if width is None:
+        raise ValueError("bit_width is required when decrypting an untyped BitArray")
+    bits = decrypt_signed_bits(thr, secret_key, ciphertext)
+    return combine_bits_to_uint(bits, width)
+
+
+def decrypt_signed_phases(thr, secret_key: VeylSecretKey, bit_array: BitArray) -> numpy.ndarray:
+    """Return raw decrypted Torus32 phases for diagnostics and noise measurement."""
+    with _thread_device(thr):
+        return lwe_decrypt(thr, bit_array.to_lwe(), secret_key.lwe_key)
+
+
+def phase_error_signed_torus(
+        phases,
+        expected_bits,
+        encoding: Encoding | str = Encoding.SIGNED) -> numpy.ndarray:
+    """Signed torus phase error in ``[-0.5, 0.5)`` against ``+/- amp(encoding)``."""
+    expected_t32 = encode_bits_t32(expected_bits, encoding)
+    raw = numpy.asarray(phases, dtype=Torus32).view(numpy.uint32)
+    exp = numpy.asarray(expected_t32, dtype=Torus32).view(numpy.uint32)
+    with numpy.errstate(over='ignore'):
+        diff = (raw - exp).view(numpy.int32)
+    return diff.astype(numpy.float64) / float(_Q)
+
+
+# ---------------------------------------------------------------------------
+# Budget validation shared by CPU and GPU evaluators
+# ---------------------------------------------------------------------------
+
+
+def _validate_pre_pbs_budget(
+        expr: _LinearExpr,
+        lut_name: str,
+        *,
+        signed_radius: float,
+        max_gain: int) -> tuple[int, float]:
+    gain = expr.noise_gain
+    # Parity LUT always has decision radius `signed_radius` (boundaries at multiples of 1/6).
+    effective_radius = (
+        min(expr.decision_radius, signed_radius)
+        if lut_name.startswith('parity') else expr.decision_radius)
+    if not (math.isfinite(effective_radius) and 0.0 < effective_radius <= 0.25):
+        raise NoiseBudgetExceededError(
+            f"Decision radius {effective_radius!r} before PBS ({lut_name}) is not in (0, 1/4]")
+    # Allowed gain scales with radius^2; at the signed radius it is exactly max_gain.
+    ratio = gain / (effective_radius * effective_radius)
+    limit = max_gain / (signed_radius * signed_radius)
+    if ratio > limit * (1.0 + 1e-9):
+        raise NoiseBudgetExceededError(
+            f"Noise budget exceeded before PBS ({lut_name}): "
+            f"gain={gain} (l1={expr.l1_norm}) at radius={effective_radius:.6f} "
+            f"exceeds max_gain={max_gain} at radius={signed_radius:.6f}")
+    return gain, gain / (effective_radius * effective_radius)
+
+
+# ---------------------------------------------------------------------------
+# CPU exact-phase LUT evaluator (for exhaustive CPU testing without GPU)
+# ---------------------------------------------------------------------------
+
+
+class PlaintextSignedEvaluator:
+    """Exact Torus32-phase & negacyclic-LUT CPU evaluator with noise-budget enforcement."""
+
+    def __init__(
+            self,
+            polynomial_degree: int = 2048,
+            *,
+            max_gain: int = DEFAULT_MAX_SIGNED_GAIN):
+        self.polynomial_degree = int(polynomial_degree)
+        self.signed_radius = signed_input_radius(self.polynomial_degree)
+        self.max_gain = int(max_gain)
+        if self.max_gain < 1:
+            raise ValueError(f"max_gain must be >= 1, got {self.max_gain}")
+        self._luts = _standard_signed_luts(self.polynomial_degree)
+        self.reset_stats()
+
+    def reset_stats(self):
+        self.stats = {
+            'pbs_calls': 0,
+            'pbs_per_lane': 0,
+            'waves': [],
+            'max_gain_seen': 0,
+            'max_effective_ratio_seen': 0.0,
+        }
+
+    def stats_snapshot(self) -> dict[str, object]:
+        return {
+            'pbs_calls': self.stats['pbs_calls'],
+            'pbs_per_lane': self.stats['pbs_per_lane'],
+            'waves': list(self.stats['waves']),
+            'max_gain_seen': self.stats['max_gain_seen'],
+            'max_effective_ratio_seen': self.stats['max_effective_ratio_seen'],
+        }
+
+    def encrypt_bits(self, bits, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+        enc = _as_encoding(encoding)
+        return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=None)
+
+    def decrypt_bits(self, arr: BitArray) -> numpy.ndarray:
+        return decode_bits_t32(arr.data)
+
+    def encrypt_uint(
+            self, values, bit_width: int, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+        enc = _as_encoding(encoding)
+        bits = split_uint_to_bits(values, bit_width)
+        return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=int(bit_width))
+
+    def decrypt_uint(self, arr: BitArray, bit_width: int | None = None) -> numpy.ndarray:
+        width = arr.bit_width if bit_width is None else int(bit_width)
+        if width is None:
+            raise ValueError("bit_width is required when decrypting an untyped BitArray")
+        return combine_bits_to_uint(self.decrypt_bits(arr), width)
+
+    def unpack_bits(self, arr: BitArray) -> list[BitArray]:
+        if arr.bit_width is None:
+            raise ValueError("Cannot unpack a scalar BitArray without bit_width")
+        return [
+            BitArray(arr.data[..., k].copy(), arr.encoding, l1_norm=arr.l1_norm, bit_width=None)
+            for k in range(arr.bit_width)
+        ]
+
+    def pack_bits(self, bits: Sequence[BitArray]) -> BitArray:
+        if not bits:
+            raise ValueError("Cannot pack an empty sequence of bits")
+        enc = bits[0].encoding
+        if any(b.encoding is not enc for b in bits):
+            raise ValueError("All bits packed into an integer must share one encoding")
+        stacked = numpy.stack([b.data for b in bits], axis=-1)
+        return BitArray(
+            stacked, enc, l1_norm=max(b.l1_norm for b in bits), bit_width=len(bits))
+
+    def copy_bit(self, arr: BitArray) -> BitArray:
+        return BitArray(arr.data.copy(), arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
+
+    def negate_bit(self, arr: BitArray) -> BitArray:
+        neg = (numpy.uint32(0) - arr.data.view(numpy.uint32)).view(Torus32)
+        return BitArray(neg, arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
+
+    def trivial_constant(
+            self,
+            value: bool,
+            shape: tuple[int, ...],
+            *,
+            encoding: Encoding | str = Encoding.SIGNED,
+            bit_width: int | None = None) -> BitArray:
+        enc = _as_encoding(encoding)
+        amp = encoding_amplitude(enc)
+        val = Torus32(amp if value else -amp)
+        return BitArray(numpy.full(shape, val, dtype=Torus32), enc, l1_norm=0, bit_width=bit_width)
+
+    def linear_comb(
+            self,
+            terms: Sequence[tuple[int, BitArray]],
+            *,
+            constant_t32: int = 0,
+            decision_radius: float | None = None) -> _LinearExpr:
+        if not terms:
+            raise ValueError("linear_comb requires at least one term")
+        shape = numpy.broadcast_shapes(*(t.shape for _, t in terms))
+        acc = numpy.full(shape, int(constant_t32), dtype=numpy.int64)
+        l1 = 0
+        for coeff, src in terms:
+            c = int(coeff)
+            if c != 0:
+                acc = acc + c * src.data.astype(numpy.int64)
+                l1 += abs(c) * src.l1_norm
+        phases = (acc & numpy.int64(0xFFFFFFFF)).astype(numpy.uint32).view(Torus32)
+        radius = self.signed_radius if decision_radius is None else float(decision_radius)
+        return _LinearExpr(phases, l1_norm=l1, decision_radius=radius)
+
+    def pbs_wave(self, items: Sequence[tuple[_LinearExpr, str]]) -> list[BitArray]:
+        if not items:
+            return []
+        interval = _Q // (2 * self.polynomial_degree)
+        half = interval // 2
+        out = []
+        for expr, lut_name in items:
+            gain, ratio = _validate_pre_pbs_budget(
+                expr, lut_name, signed_radius=self.signed_radius, max_gain=self.max_gain)
+            self.stats['max_gain_seen'] = max(self.stats['max_gain_seen'], gain)
+            self.stats['max_effective_ratio_seen'] = max(
+                self.stats['max_effective_ratio_seen'], ratio)
+
+            lut = self._luts[lut_name]
+            phases_u = expr.data.view(numpy.uint32).astype(numpy.int64)
+            bins = ((phases_u + half) % _Q) // interval
+            signs = numpy.where(bins < self.polynomial_degree, 1, -1)
+            res = (signs * lut[bins % self.polynomial_degree].astype(numpy.int64)).astype(Torus32)
+            out_enc = Encoding.BOOLEAN if lut_name.endswith('_b') else Encoding.SIGNED
+            out.append(BitArray(res, out_enc, l1_norm=1, bit_width=None))
+
+        self.stats['pbs_calls'] += 1
+        self.stats['pbs_per_lane'] += len(items)
+        self.stats['waves'].append(len(items))
+        return out
+
+
+# ---------------------------------------------------------------------------
+# GPU evaluator using existing fast N=2048 blind-rotation kernels
+# ---------------------------------------------------------------------------
+
+
+class _LutCacheEntry:
+    __slots__ = ('array', 'writer_key', 'ready_event')
+
+    def __init__(self, array, writer_key=None, ready_event=None):
+        self.array = array
+        self.writer_key = writer_key
+        self.ready_event = ready_event
+
+
+class _EvaluatorLuts:
+    """Immutable device LUTs shared by all submission streams of one evaluator."""
+
+    def _bootstrap_wave(self, items):
+        """Submit consecutive groups of ciphertext/LUT pairs and preserve logical wave stats."""
+        bk, ks = self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key
+        shape = items[0][0].shape
+        lanes = math.prod(shape)
+        limit = _planner().bootstrap_lane_limit(bk, ks, getattr(self.thr, 'device_id', None))
+        width = max(1, limit // lanes) if lanes else len(items)
+        results = []
+        with _thread_device(self.thr):
+            self._ensure_lut_ready(getattr(self, '_lut_table_entry', None))
+            for start in range(0, len(items), width):
+                group = items[start:start + width]
+                names = tuple(name for _, name in group)
+                if len(group) == 1:
+                    src = group[0][0]
+                else:
+                    src = lwe_stack([ct for ct, _ in group], axis=0, xp=self._cupy)
+                out = empty_ciphertext(self.thr, self.params, src.shape, memory_pool=self.memory_pool)
+                if len(set(names)) == 1:
+                    tv, indices = self._device_luts[names[0]], None
+                else:
+                    tv, indices = self._device_lut_table, self._get_lut_indices(names, lanes)
+                bootstrap_lut(self.thr, out, bk, ks, tv, src, lut_indices=indices,
+                              memory_pool=self.memory_pool)
+                if len(group) == 1:
+                    results.append(out)
+                else:
+                    results.extend(out[i] for i in range(len(group)))
+        self.stats['pbs_calls'] += 1
+        self.stats['pbs_per_lane'] += len(items)
+        self.stats['waves'].append(len(items))
+        return results
+
+    def _lut_device_id(self):
+        return (
+            getattr(self.thr, 'device_id', None)
+            if getattr(self.thr, 'nvidia_backend', False) else None)
+
+    def _lut_record_ready(self, device_array):
+        ndarray_type = getattr(self._cupy, 'ndarray', None)
+        if ndarray_type is None or not isinstance(device_array, ndarray_type):
+            return None, None
+        from .nvidia.streams import current_stream_and_key, record_stream_event
+        stream, writer_key = current_stream_and_key(self._lut_device_id())
+        return writer_key, record_stream_event(stream)
+
+    def _ensure_lut_ready(self, entry):
+        if entry is None:
+            return
+        ready_event = entry.ready_event
+        if ready_event is None:
+            return
+        from .nvidia.streams import current_stream_and_key, event_status
+        status = event_status(ready_event)
+        if status == 'done':
+            entry.ready_event = None
+            return
+        if status == 'failed':
+            raise RuntimeError("Cached integer LUT upload failed")
+        stream, current_key = current_stream_and_key(self._lut_device_id())
+        if current_key != entry.writer_key:
+            stream.wait_event(ready_event)
+
+    def _upload_luts(self, table):
+        self._lut_lock = threading.Lock()
+        self._lut_idx_cache = {}
+        with _thread_device(self.thr):
+            self._device_lut_table = self._cupy.asarray(table, dtype=self._cupy.int32)
+            writer_key, ready_event = self._lut_record_ready(self._device_lut_table)
+            self._lut_table_entry = _LutCacheEntry(
+                self._device_lut_table, writer_key, ready_event)
+            self._device_luts = {
+                name: self._device_lut_table[i] for i, name in enumerate(self._lut_names)
+            }
+
+    def _get_lut_indices(self, lut_names, lane_count):
+        key = (lut_names, lane_count)
+        with self._lut_lock:
+            entry = self._lut_idx_cache.get(key)
+        if entry is not None:
+            if isinstance(entry, _LutCacheEntry):
+                with _thread_device(self.thr):
+                    self._ensure_lut_ready(entry)
+                return entry.array
+            return entry
+
+        indices = numpy.repeat([self._lut_index[name] for name in lut_names], lane_count)
+        with _thread_device(self.thr):
+            uploaded = self._cupy.asarray(indices, dtype=self._cupy.int32)
+            writer_key, ready_event = self._lut_record_ready(uploaded)
+        new_entry = _LutCacheEntry(uploaded, writer_key, ready_event)
+        with self._lut_lock:
+            existing = self._lut_idx_cache.get(key)
+            if existing is None:
+                self._lut_idx_cache[key] = new_entry
+                return uploaded
+        if isinstance(existing, _LutCacheEntry):
+            with _thread_device(self.thr):
+                self._ensure_lut_ready(existing)
+            return existing.array
+        return existing
+
+
+class SignedIntegerEvaluator(_EvaluatorLuts):
+    """GPU evaluator executing signed-bit integer waves via batched ``bootstrap_lut``.
+
+    Enforces the compositional L1 / radius noise budget before every PBS wave.
+    """
+
+    def __init__(
+            self,
+            thr,
+            cloud_key: VeylCloudKey,
+            *,
+            max_gain: int = DEFAULT_MAX_SIGNED_GAIN,
+            memory_pool=None,
+            allow_unaudited_params: bool = False):
+        if not allow_unaudited_params and cloud_key.params != VeylParameters(
+                security_profile='integer-128'):
+            raise ValueError(
+                "The signed-bit noise budget is audited only for security_profile='integer-128' "
+                "keys; pass allow_unaudited_params=True for research parameters")
+        import cupy
+
+        self.thr = thr
+        self.cloud_key = cloud_key
+        self.params = cloud_key.params
+        self.polynomial_degree = self.params.tgsw_params.tlwe_params.polynomial_degree
+        self.signed_radius = signed_input_radius(self.polynomial_degree)
+        self.max_gain = int(max_gain)
+        if self.max_gain < 1:
+            raise ValueError(f"max_gain must be >= 1, got {self.max_gain}")
+        self.memory_pool = memory_pool
+        self._cupy = cupy
+
+        luts = _standard_signed_luts(self.polynomial_degree)
+        self._lut_names = tuple(luts.keys())
+        self._lut_index = {name: idx for idx, name in enumerate(self._lut_names)}
+        host_table = numpy.ascontiguousarray(
+            numpy.stack([luts[name] for name in self._lut_names], axis=0), dtype=Torus32)
+        self._upload_luts(host_table)
+        self.reset_stats()
+
+    def reset_stats(self):
+        self.stats = {
+            'pbs_calls': 0,
+            'pbs_per_lane': 0,
+            'waves': [],
+            'max_gain_seen': 0,
+            'max_effective_ratio_seen': 0.0,
+        }
+
+    def stats_snapshot(self) -> dict[str, object]:
+        return {
+            'pbs_calls': self.stats['pbs_calls'],
+            'pbs_per_lane': self.stats['pbs_per_lane'],
+            'waves': list(self.stats['waves']),
+            'max_gain_seen': self.stats['max_gain_seen'],
+            'max_effective_ratio_seen': self.stats['max_effective_ratio_seen'],
+        }
+
+    def unpack_bits(self, arr: BitArray) -> list[BitArray]:
+        if arr.bit_width is None:
+            raise ValueError("Cannot unpack a scalar BitArray without bit_width")
+        ct = arr.to_lwe()
+        lead = (slice(None),) * (len(ct.shape) - 1)
+        return [
+            BitArray(ct[lead + (k,)], arr.encoding, l1_norm=arr.l1_norm, bit_width=None)
+            for k in range(arr.bit_width)
+        ]
+
+    def pack_bits(self, bits: Sequence[BitArray]) -> BitArray:
+        if not bits:
+            raise ValueError("Cannot pack an empty sequence of bits")
+        enc = bits[0].encoding
+        if any(b.encoding is not enc for b in bits):
+            raise ValueError("All bits packed into an integer must share one encoding")
+        lwes = [b.to_lwe() for b in bits]
+        with _thread_device(self.thr):
+            ct = lwe_stack(lwes, axis=-1, xp=self._cupy)
+        return BitArray(ct, enc, l1_norm=max(b.l1_norm for b in bits), bit_width=len(bits))
+
+    def copy_bit(self, arr: BitArray) -> BitArray:
+        src = arr.to_lwe()
+        with _thread_device(self.thr):
+            out = empty_ciphertext(self.thr, self.params, src.shape, memory_pool=self.memory_pool)
+            lwe_copy(self.thr, out, src)
+        return BitArray(out, arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
+
+    def negate_bit(self, arr: BitArray) -> BitArray:
+        src = arr.to_lwe()
+        with _thread_device(self.thr):
+            out = empty_ciphertext(self.thr, self.params, src.shape, memory_pool=self.memory_pool)
+            lwe_negate(self.thr, out, src)
+        return BitArray(out, arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
+
+    def trivial_constant(
+            self,
+            value: bool,
+            shape: tuple[int, ...],
+            *,
+            encoding: Encoding | str = Encoding.SIGNED,
+            bit_width: int | None = None) -> BitArray:
+        enc = _as_encoding(encoding)
+        amp = encoding_amplitude(enc)
+        val = Torus32(amp if value else -amp)
+        with _thread_device(self.thr):
+            out = empty_ciphertext(self.thr, self.params, shape, memory_pool=self.memory_pool)
+            lwe_noiseless_trivial_constant(self.thr, out, val)
+        return BitArray(out, enc, l1_norm=0, bit_width=bit_width)
+
+    def linear_comb(
+            self,
+            terms: Sequence[tuple[int, BitArray]],
+            *,
+            constant_t32: int = 0,
+            decision_radius: float | None = None) -> _LinearExpr:
+        if not terms:
+            raise ValueError("linear_comb requires at least one term")
+        shape = numpy.broadcast_shapes(*(t.shape for _, t in terms))
+        with _thread_device(self.thr):
+            out = empty_ciphertext(self.thr, self.params, shape, memory_pool=self.memory_pool)
+            const_val = _wrap_i32(constant_t32)
+            start_idx = 0
+            if constant_t32 != 0:
+                lwe_noiseless_trivial_constant(self.thr, out, const_val)
+            else:
+                coeff0, src0 = terms[0]
+                if coeff0 == 1 and src0.shape == shape:
+                    lwe_copy(self.thr, out, src0.to_lwe())
+                    start_idx = 1
+                elif coeff0 == -1 and src0.shape == shape:
+                    lwe_negate(self.thr, out, src0.to_lwe())
+                    start_idx = 1
+                else:
+                    lwe_noiseless_trivial_constant(self.thr, out, Torus32(0))
+
+            for coeff, src in terms[start_idx:]:
+                c = int(coeff)
+                lwe = src.to_lwe()
+                if c == 1:
+                    lwe_add_to(self.thr, out, lwe)
+                elif c == -1:
+                    lwe_sub_to(self.thr, out, lwe)
+                elif c > 0:
+                    lwe_add_mul_to(self.thr, out, c, lwe)
+                elif c < 0:
+                    lwe_sub_mul_to(self.thr, out, -c, lwe)
+
+        l1 = sum(abs(int(coeff)) * src.l1_norm for coeff, src in terms if int(coeff) != 0)
+        radius = self.signed_radius if decision_radius is None else float(decision_radius)
+        return _LinearExpr(out, l1_norm=l1, decision_radius=radius)
+
+    def pbs_wave(self, items: Sequence[tuple[_LinearExpr, str]]) -> list[BitArray]:
+        if not items:
+            return []
+        for expr, lut_name in items:
+            gain, ratio = _validate_pre_pbs_budget(
+                expr, lut_name, signed_radius=self.signed_radius, max_gain=self.max_gain)
+            self.stats['max_gain_seen'] = max(self.stats['max_gain_seen'], gain)
+            self.stats['max_effective_ratio_seen'] = max(
+                self.stats['max_effective_ratio_seen'], ratio)
+
+        outputs = self._bootstrap_wave([(expr.data, name) for expr, name in items])
+        return [
+            BitArray(out, Encoding.BOOLEAN if name.endswith('_b') else Encoding.SIGNED,
+                     l1_norm=1, bit_width=None)
+            for out, (_, name) in zip(outputs, items)]
+
+
+# ---------------------------------------------------------------------------
+# Encoding conversion & bitwise gates (all 16 2-input + NOT + 3-input AND3/OR3)
+# ---------------------------------------------------------------------------
+
+
+def to_encoding(ev, arr: BitArray, encoding: Encoding | str) -> BitArray:
+    """Convert ``arr`` to ``encoding`` via a single batched sign PBS (no-op if unchanged)."""
+    enc = _as_encoding(encoding)
+    if arr.encoding is enc:
+        return arr
+    radius = 0.125 if arr.encoding is Encoding.BOOLEAN else ev.signed_radius
+    lut = _lut_name('sign', enc)
+    if arr.bit_width is None:
+        expr = ev.linear_comb([(1, arr)], decision_radius=radius)
+        (res,) = ev.pbs_wave([(expr, lut)])
+        return res
+    bits = ev.unpack_bits(arr)
+    items = [(ev.linear_comb([(1, b)], decision_radius=radius), lut) for b in bits]
+    return ev.pack_bits(ev.pbs_wave(items))
+
+
+def bitwise_not(ev, a: BitArray, *, output_encoding: Encoding | str | None = None) -> BitArray:
+    """Bitwise NOT. Zero PBS when ``output_encoding`` matches ``a.encoding``."""
+    out_enc = a.encoding if output_encoding is None else _as_encoding(output_encoding)
+    neg = ev.negate_bit(a)
+    if out_enc is a.encoding:
+        return neg
+    return to_encoding(ev, neg, out_enc)
+
+
+# 8 bootstrapped threshold gates: (coeff_a, coeff_b, sign_of_threshold_constant)
+# For (S, S): constant = sign * SIGNED_THETA (radius 341/4096, gain 4).
+# For (B, B): constant = sign * BOOLEAN_MU (radius 1/8, gain 4).
+# For (B, S) or (S, B): constant = sign * BOOLEAN_MU (radius 341/4096, gain 4).
+_THRESHOLD_GATES: dict[str, tuple[int, int, int]] = {
+    'and': (1, 1, -1),
+    'nand': (-1, -1, 1),
+    'or': (1, 1, 1),
+    'nor': (-1, -1, -1),
+    'andny': (-1, 1, -1),
+    'andyn': (1, -1, -1),
+    'orny': (-1, 1, 1),
+    'oryn': (1, -1, 1),
+}
+
+_ZERO_PBS_GATES = ('false', 'true', 'a', 'not_a', 'b', 'not_b')
+_PARITY_GATES = ('xor', 'xnor')
+
+ALL_TWO_INPUT_GATES: tuple[str, ...] = (
+    _ZERO_PBS_GATES + tuple(_THRESHOLD_GATES.keys()) + _PARITY_GATES
+)
+
+
+def _two_input_expr_and_lut(
+        ev, gate: str, a: BitArray, b: BitArray, out_enc: Encoding) -> tuple[_LinearExpr, str]:
+    """Build the zero-conversion pre-PBS expression and LUT name for any bootstrapped 2-input gate."""
+    ea, eb = a.encoding, b.encoding
+    if gate in _THRESHOLD_GATES:
+        ca, cb, csign = _THRESHOLD_GATES[gate]
+        if ea is Encoding.SIGNED and eb is Encoding.SIGNED:
+            const = csign * SIGNED_THETA
+            radius = ev.signed_radius
+        elif ea is Encoding.BOOLEAN and eb is Encoding.BOOLEAN:
+            const = csign * BOOLEAN_MU
+            radius = 0.125
+        else:
+            # Mixed (B, S) or (S, B): shifting by +/- 1/8 centers the two boundary
+            # states at +/- 1/12 (distance 1/12 from 0, outer state at +/- 1/3).
+            const = csign * BOOLEAN_MU
+            radius = ev.signed_radius
+        expr = ev.linear_comb([(ca, a), (cb, b)], constant_t32=const, decision_radius=radius)
+        return expr, _lut_name('sign', out_enc)
+
+    if gate in _PARITY_GATES:
+        is_xnor = (gate == 'xnor')
+        if ea is Encoding.SIGNED and eb is Encoding.SIGNED:
+            const = SIGNED_THETA if is_xnor else -SIGNED_THETA
+            expr = ev.linear_comb([(1, a), (1, b)], constant_t32=const, decision_radius=ev.signed_radius)
+            return expr, _lut_name('parity', out_enc)
+        if ea is Encoding.BOOLEAN and eb is Encoding.BOOLEAN:
+            if is_xnor:
+                expr = ev.linear_comb(
+                    [(-2, a), (-2, b)], constant_t32=-QUARTER_T32, decision_radius=0.25)
+            else:
+                expr = ev.linear_comb(
+                    [(2, a), (2, b)], constant_t32=QUARTER_T32, decision_radius=0.25)
+            return expr, _lut_name('sign', out_enc)
+        # Mixed (B, S) or (S, B): 2*B + 3*S aligns both amplitudes to +/- 1/4!
+        # Adding +1/4 gives XOR; adding -1/4 gives XNOR (radius 1/4, gain 25).
+        ca = 2 if ea is Encoding.BOOLEAN else 3
+        cb = 2 if eb is Encoding.BOOLEAN else 3
+        const = -QUARTER_T32 if is_xnor else QUARTER_T32
+        expr = ev.linear_comb(
+            [(ca, a), (cb, b)], constant_t32=const, decision_radius=MIXED_QUARTER_RADIUS)
+        return expr, _lut_name('sign', out_enc)
+
+    raise ValueError(f"Unsupported bootstrapped gate {gate!r}")
+
+
+def _check_matching_operands(a: BitArray, b: BitArray) -> None:
+    if a.bit_width != b.bit_width:
+        raise ValueError(f"Mismatched bit_width: {a.bit_width} vs {b.bit_width}")
+    if a.shape != b.shape:
+        raise ValueError(f"Mismatched shapes: {a.shape} vs {b.shape}")
+
+
+def bitwise_gate(
+        ev,
+        gate: str,
+        a: BitArray,
+        b: BitArray,
+        *,
+        output_encoding: Encoding | str | None = None) -> BitArray:
+    """Evaluate any of the 16 two-input bitwise Boolean gates with zero input conversion."""
+    _check_matching_operands(a, b)
+    name = gate.lower()
+    if name not in ALL_TWO_INPUT_GATES:
+        raise ValueError(
+            f"Unknown two-input gate {gate!r}; expected one of {ALL_TWO_INPUT_GATES}")
+
+    if output_encoding is None:
+        out_enc = (
+            Encoding.BOOLEAN
+            if (a.encoding is Encoding.BOOLEAN and b.encoding is Encoding.BOOLEAN)
+            else Encoding.SIGNED)
+    else:
+        out_enc = _as_encoding(output_encoding)
+
+    if name == 'false':
+        return ev.trivial_constant(False, a.shape, encoding=out_enc, bit_width=a.bit_width)
+    if name == 'true':
+        return ev.trivial_constant(True, a.shape, encoding=out_enc, bit_width=a.bit_width)
+    if name == 'a':
+        return ev.copy_bit(a) if a.encoding is out_enc else to_encoding(ev, a, out_enc)
+    if name == 'not_a':
+        return bitwise_not(ev, a, output_encoding=out_enc)
+    if name == 'b':
+        return ev.copy_bit(b) if b.encoding is out_enc else to_encoding(ev, b, out_enc)
+    if name == 'not_b':
+        return bitwise_not(ev, b, output_encoding=out_enc)
+
+    if a.bit_width is None:
+        expr, lut = _two_input_expr_and_lut(ev, name, a, b, out_enc)
+        (res,) = ev.pbs_wave([(expr, lut)])
+        return res
+
+    a_bits = ev.unpack_bits(a)
+    b_bits = ev.unpack_bits(b)
+    wave_items = [_two_input_expr_and_lut(ev, name, ai, bi, out_enc) for ai, bi in zip(a_bits, b_bits)]
+    return ev.pack_bits(ev.pbs_wave(wave_items))
+
+
+def bitwise_and(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'and', a, b, output_encoding=output_encoding)
+
+
+def bitwise_nand(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'nand', a, b, output_encoding=output_encoding)
+
+
+def bitwise_or(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'or', a, b, output_encoding=output_encoding)
+
+
+def bitwise_nor(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'nor', a, b, output_encoding=output_encoding)
+
+
+def bitwise_xor(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'xor', a, b, output_encoding=output_encoding)
+
+
+def bitwise_xnor(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'xnor', a, b, output_encoding=output_encoding)
+
+
+def bitwise_andny(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'andny', a, b, output_encoding=output_encoding)
+
+
+def bitwise_andyn(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'andyn', a, b, output_encoding=output_encoding)
+
+
+def bitwise_orny(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'orny', a, b, output_encoding=output_encoding)
+
+
+def bitwise_oryn(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
+    return bitwise_gate(ev, 'oryn', a, b, output_encoding=output_encoding)
+
+
+def _three_input_threshold(
+        ev,
+        a: BitArray,
+        b: BitArray,
+        c: BitArray,
+        *,
+        const_theta_mult: int,
+        output_encoding: Encoding | str) -> BitArray:
+    _check_matching_operands(a, b)
+    _check_matching_operands(a, c)
+    out_enc = _as_encoding(output_encoding)
+    # All operands have the same batch shape, including when each is a scalar bit.
+    columns = [[x] if x.bit_width is None else ev.unpack_bits(x) for x in (a, b, c)]
+    conversions = [bits for bits in columns if bits[0].encoding is Encoding.BOOLEAN]
+    if conversions:
+        converted = iter(ev.pbs_wave([
+            (ev.linear_comb([(1, bit)], decision_radius=0.125), 'sign_s')
+            for bits in conversions for bit in bits]))
+        for bits in conversions:
+            bits[:] = [next(converted) for _ in bits]
+
+    const = const_theta_mult * SIGNED_THETA
+    lut = _lut_name('sign', out_enc)
+    results = ev.pbs_wave([
+        (ev.linear_comb([(1, ai), (1, bi), (1, ci)], constant_t32=const), lut)
+        for ai, bi, ci in zip(*columns)])
+    return results[0] if a.bit_width is None else ev.pack_bits(results)
+
+
+def bitwise_and3(
+        ev, a: BitArray, b: BitArray, c: BitArray, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """3-input AND in 1 PBS (gain 9, radius 341/4096) on signed-bit operands."""
+    return _three_input_threshold(ev, a, b, c, const_theta_mult=-2, output_encoding=output_encoding)
+
+
+def bitwise_or3(
+        ev, a: BitArray, b: BitArray, c: BitArray, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """3-input OR in 1 PBS (gain 9, radius 341/4096) on signed-bit operands."""
+    return _three_input_threshold(ev, a, b, c, const_theta_mult=2, output_encoding=output_encoding)
+
+
+# ---------------------------------------------------------------------------
+# Signed-bit integer circuits: add, sub, lt, le, eq, mul (Dadda & ripple CSA)
+# ---------------------------------------------------------------------------
+
+
+def _require_uint_operands(a: BitArray, b: BitArray) -> int:
+    _check_matching_operands(a, b)
+    if a.bit_width is None:
+        raise ValueError("Integer operations require BitArray operands with bit_width >= 1")
+    return a.bit_width
+
+
+def _ripple_operands(ev, a, b):
+    # A Boolean MUX output can carry more noise than a fresh PBS. Preserve
+    # the refresh on mixed ingress for such operands before adding a carry.
+    if a.encoding is not b.encoding:
+        if a.encoding is Encoding.BOOLEAN and a.l1_norm > 1:
+            a = to_encoding(ev, a, Encoding.SIGNED)
+        if b.encoding is Encoding.BOOLEAN and b.l1_norm > 1:
+            b = to_encoding(ev, b, Encoding.SIGNED)
+    return a, b
+
+
+def _add_sub_core(
+        ev,
+        a: BitArray,
+        b: BitArray,
+        *,
+        subtract: bool,
+        output_encoding: Encoding | str) -> BitArray:
+    K = _require_uint_operands(a, b)
+    out_enc = _as_encoding(output_encoding)
+
+    a, b = _ripple_operands(ev, a, b)
+    a_bits, b_bits = ev.unpack_bits(a), ev.unpack_bits(b)
+    b_sign = -1 if subtract else 1
+    if K == 1:
+        expr, lut = _two_input_expr_and_lut(ev, 'xor', a_bits[0], b_bits[0], out_enc)
+        return ev.pack_bits(ev.pbs_wave([(expr, lut)]))
+
+    out_bits: list[BitArray] = []
+    if Encoding.BOOLEAN in (a.encoding, b.encoding):
+        # Every three-input stage uses two Boolean amplitudes and one signed.
+        # Their majority has signed radius. Scaling B by 2 and S by 3
+        # aligns parity at +/-1/4 (within one Torus32 unit), with L1 <= 7
+        # on fresh inputs. Both sum and carry still pass the per-LUT guard.
+        carry_enc = Encoding.SIGNED if a.encoding is b.encoding else Encoding.BOOLEAN
+        sum0 = _two_input_expr_and_lut(ev, 'xor', a_bits[0], b_bits[0], out_enc)
+        carry0 = _two_input_expr_and_lut(
+            ev, 'oryn' if subtract else 'and', a_bits[0], b_bits[0], carry_enc)
+        r0, carry = ev.pbs_wave([sum0, carry0])
+        out_bits.append(r0)
+        ca, cb, cc = (2 if enc is Encoding.BOOLEAN else 3
+                      for enc in (a.encoding, b.encoding, carry_enc))
+        for i in range(1, K):
+            s_expr = ev.linear_comb(
+                [(-ca, a_bits[i]), (-cb * b_sign, b_bits[i]), (-cc, carry)],
+                decision_radius=MIXED_QUARTER_RADIUS)
+            items = [(s_expr, _lut_name('sign', out_enc))]
+            if i < K - 1:
+                c_expr = ev.linear_comb([(1, a_bits[i]), (b_sign, b_bits[i]), (1, carry)])
+                items.append((c_expr, _lut_name('sign', carry_enc)))
+            result = ev.pbs_wave(items)
+            out_bits.append(result[0])
+            if i < K - 1:
+                carry = result[1]
+        return ev.pack_bits(out_bits)
+
+    # Pure signed-bit path: a + b (cin=-theta) or a + (~b) + 1 (cin=+theta).
+    c0_const = SIGNED_THETA if subtract else -SIGNED_THETA
+    t0 = ev.linear_comb([(1, a_bits[0]), (b_sign, b_bits[0])], constant_t32=c0_const)
+    sum_lut = _lut_name('parity', out_enc)
+    carry_lut = _lut_name('sign', Encoding.SIGNED)
+    r0, carry = ev.pbs_wave([(t0, sum_lut), (t0, carry_lut)])
+    out_bits.append(r0)
+
+    for i in range(1, K - 1):
+        ti = ev.linear_comb([(1, a_bits[i]), (b_sign, b_bits[i]), (1, carry)])
+        ri, carry = ev.pbs_wave([(ti, sum_lut), (ti, carry_lut)])
+        out_bits.append(ri)
+
+    t_last = ev.linear_comb([(1, a_bits[K - 1]), (b_sign, b_bits[K - 1]), (1, carry)])
+    (r_last,) = ev.pbs_wave([(t_last, sum_lut)])
+    out_bits.append(r_last)
+    return ev.pack_bits(out_bits)
+
+
+def add_uint(
+        ev,
+        a: BitArray,
+        b: BitArray,
+        *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Modular unsigned addition ``(a + b) mod 2^K``."""
+    return _add_sub_core(ev, a, b, subtract=False, output_encoding=output_encoding)
+
+
+def sub_uint(
+        ev,
+        a: BitArray,
+        b: BitArray,
+        *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Modular unsigned subtraction ``(a - b) mod 2^K`` via ``a + (~b) + 1``."""
+    return _add_sub_core(ev, a, b, subtract=True, output_encoding=output_encoding)
+
+
+def _compare_should_use_tree(bit_width: int, lanes: int, mode: str) -> bool:
+    if mode == 'tree':
+        return True
+    if mode == 'ripple':
+        return False
+    if mode == 'auto':
+        # Measured on a GTX 1650 Ti at degree 2048: at 1 lane, 8- and 16-bit tree
+        # waves [15,7,3,1] / [31,15,7,3,1] beat ripple [1]*8 / [1]*16 by
+        # 1.44-1.66x. At >= 3 lanes, the extra PBS
+        # rotations push tree waves into the linear grouped regime while ripple
+        # stays on the small-batch coop2 path.
+        return bit_width >= 4 and lanes == 1
+    raise ValueError(f"Unknown compare mode {mode!r}; expected 'auto', 'ripple', or 'tree'")
+
+
+def _compare_ripple(
+        ev, a: BitArray, b: BitArray, *, inclusive: bool, out_enc: Encoding) -> BitArray:
+    K = a.bit_width
+    a, b = _ripple_operands(ev, a, b)
+    # Equal input amplitudes can use signed borrow. For mixed inputs a
+    # Boolean borrow gives the same B+B+S majority used by addition.
+    borrow_enc = Encoding.SIGNED if a.encoding is b.encoding else Encoding.BOOLEAN
+    a_bits = ev.unpack_bits(a)
+    b_bits = ev.unpack_bits(b)
+    bit0_gate = 'orny' if inclusive else 'andny'
+
+    if K == 1:
+        expr, lut = _two_input_expr_and_lut(ev, bit0_gate, a_bits[0], b_bits[0], out_enc)
+        (r,) = ev.pbs_wave([(expr, lut)])
+        return r
+
+    expr0, lut0 = _two_input_expr_and_lut(ev, bit0_gate, a_bits[0], b_bits[0], borrow_enc)
+    (bor,) = ev.pbs_wave([(expr0, lut0)])
+    mid_lut = _lut_name('sign', borrow_enc)
+    for i in range(1, K - 1):
+        expr = ev.linear_comb([(1, b_bits[i]), (-1, a_bits[i]), (1, bor)])
+        (bor,) = ev.pbs_wave([(expr, mid_lut)])
+    last_expr = ev.linear_comb([(1, b_bits[K - 1]), (-1, a_bits[K - 1]), (1, bor)])
+    (res,) = ev.pbs_wave([(last_expr, _lut_name('sign', out_enc))])
+    return res
+
+
+def _compare_tree(
+        ev, a: BitArray, b: BitArray, *, inclusive: bool, out_enc: Encoding) -> BitArray:
+    K = a.bit_width
+    a_bits = ev.unpack_bits(a)
+    b_bits = ev.unpack_bits(b)
+    bit0_gate = 'orny' if inclusive else 'andny'
+
+    if K == 1:
+        expr, lut = _two_input_expr_and_lut(ev, bit0_gate, a_bits[0], b_bits[0], out_enc)
+        (r,) = ev.pbs_wave([(expr, lut)])
+        return r
+
+    # Wave 1: bit 0 produces scalar r0 = f_0(c_0); bits 1..K-1 each produce the
+    # monotone carry-transfer pair (f_i(0), f_i(1)) = (ANDNY, ORNY).
+    # Zero input conversion for all four encoding combinations (S/B x S/B)!
+    wave1 = [_two_input_expr_and_lut(ev, bit0_gate, a_bits[0], b_bits[0], Encoding.SIGNED)]
+    for i in range(1, K):
+        wave1.append(_two_input_expr_and_lut(ev, 'andny', a_bits[i], b_bits[i], Encoding.SIGNED))
+        wave1.append(_two_input_expr_and_lut(ev, 'orny', a_bits[i], b_bits[i], Encoding.SIGNED))
+    res1 = ev.pbs_wave(wave1)
+    scalar = res1[0]
+    pairs: list[tuple[BitArray, BitArray]] = [
+        (res1[1 + 2 * j], res1[2 + 2 * j]) for j in range(K - 1)
+    ]
+
+    mid_lut = _lut_name('sign', Encoding.SIGNED)
+    final_lut = _lut_name('sign', out_enc)
+
+    # Each wave reduces 1 scalar + M pairs to 1 scalar + ceil((M - 1) / 2) pairs
+    # using maj(hi_0, hi_1, x) = sign(hi_0 + hi_1 + x).
+    while pairs:
+        if len(pairs) == 1:
+            hi0, hi1 = pairs[0]
+            (scalar,) = ev.pbs_wave([(ev.linear_comb([(1, hi0), (1, hi1), (1, scalar)]), final_lut)])
+            break
+
+        hi0, hi1 = pairs[0]
+        wave_items = [(ev.linear_comb([(1, hi0), (1, hi1), (1, scalar)]), mid_lut)]
+        rest = pairs[1:]
+        pair_count = len(rest) // 2
+        for p_idx in range(pair_count):
+            lo0, lo1 = rest[2 * p_idx]
+            h0, h1 = rest[2 * p_idx + 1]
+            wave_items.append((ev.linear_comb([(1, h0), (1, h1), (1, lo0)]), mid_lut))
+            wave_items.append((ev.linear_comb([(1, h0), (1, h1), (1, lo1)]), mid_lut))
+
+        wave_out = ev.pbs_wave(wave_items)
+        scalar = wave_out[0]
+        next_pairs = [
+            (wave_out[1 + 2 * p_idx], wave_out[2 + 2 * p_idx]) for p_idx in range(pair_count)
+        ]
+        if len(rest) % 2 == 1:
+            next_pairs.append(rest[-1])
+        pairs = next_pairs
+
+    return scalar
+
+
+def lt_uint(
+        ev,
+        a: BitArray,
+        b: BitArray,
+        *,
+        mode: str = 'auto',
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Unsigned strict less-than ``a < b``, returning a scalar :py:class:`BitArray`."""
+    K = _require_uint_operands(a, b)
+    out_enc = _as_encoding(output_encoding)
+    if _compare_should_use_tree(K, a.lanes, mode):
+        return _compare_tree(ev, a, b, inclusive=False, out_enc=out_enc)
+    return _compare_ripple(ev, a, b, inclusive=False, out_enc=out_enc)
+
+
+def le_uint(
+        ev,
+        a: BitArray,
+        b: BitArray,
+        *,
+        mode: str = 'auto',
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Unsigned less-than-or-equal ``a <= b``, returning a scalar :py:class:`BitArray`."""
+    K = _require_uint_operands(a, b)
+    out_enc = _as_encoding(output_encoding)
+    if _compare_should_use_tree(K, a.lanes, mode):
+        return _compare_tree(ev, a, b, inclusive=True, out_enc=out_enc)
+    return _compare_ripple(ev, a, b, inclusive=True, out_enc=out_enc)
+
+
+def eq_uint(
+        ev,
+        a: BitArray,
+        b: BitArray,
+        *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Unsigned equality ``a == b`` via XNOR + 3-input AND3 reduction tree."""
+    K = _require_uint_operands(a, b)
+    out_enc = _as_encoding(output_encoding)
+    a_bits = ev.unpack_bits(a)
+    b_bits = ev.unpack_bits(b)
+    if K == 1:
+        expr, lut = _two_input_expr_and_lut(ev, 'xnor', a_bits[0], b_bits[0], out_enc)
+        (res,) = ev.pbs_wave([(expr, lut)])
+        return res
+
+    # Wave 1: per-bit XNOR emitting SIGNED (zero conversion for any input encodings).
+    bits = ev.pbs_wave([
+        _two_input_expr_and_lut(ev, 'xnor', ai, bi, Encoding.SIGNED)
+        for ai, bi in zip(a_bits, b_bits)
+    ])
+    while len(bits) > 1:
+        is_final = len(bits) <= 3
+        lut = _lut_name('sign', out_enc if is_final else Encoding.SIGNED)
+        wave_items = []
+        carry_over = []
+        pos = 0
+        n_bits = len(bits)
+        while pos < n_bits:
+            rem = n_bits - pos
+            if rem >= 3:
+                expr = ev.linear_comb(
+                    [(1, bits[pos]), (1, bits[pos + 1]), (1, bits[pos + 2])],
+                    constant_t32=-2 * SIGNED_THETA)
+                wave_items.append((expr, lut))
+                pos += 3
+            elif rem == 2:
+                expr = ev.linear_comb(
+                    [(1, bits[pos]), (1, bits[pos + 1])],
+                    constant_t32=-SIGNED_THETA)
+                wave_items.append((expr, lut))
+                pos += 2
+            else:
+                carry_over.append(bits[pos])
+                pos += 1
+        bits = ev.pbs_wave(wave_items) + carry_over
+    return bits[0]
+
+
+@lru_cache(maxsize=64)
+def _dadda_plan(heights):
+    """Group the Dadda compressors and final ripple by their earliest ready wave.
+
+    Wire numbers start with the partial products in column order. Each
+    compressor consumes its input wires once and emits a sum and optional carry.
+    Only the width-dependent wiring is cached.
+    """
+    width = len(heights)
+    cols = []
+    depths = []
+    for height in heights:
+        start = len(depths)
+        cols.append(list(range(start, start + height)))
+        depths.extend([0] * height)
+    waves = []
+
+    def compress(inputs, need_carry):
+        level = max(depths[wire] for wire in inputs)
+        if level == len(waves):
+            waves.append([])
+        outputs = (len(depths), len(depths) + 1) if need_carry else (len(depths),)
+        waves[level].append((inputs, outputs))
+        depths.extend([level + 1] * len(outputs))
+        return outputs
+
+    targets = [2]
+    while targets[-1] < max(heights):
+        targets.append(targets[-1] * 3 // 2)
+    for target in reversed(targets[:-1]):
+        incoming = []
+        for c, col in enumerate(cols):
+            full, half = divmod(max(0, len(col) + len(incoming) - target), 2)
+            pos = 0
+            sums, carries = [], []
+            for size in [3] * full + [2] * half:
+                outputs = compress(col[pos:pos + size], c + 1 < width)
+                sums.append(outputs[0])
+                carries.extend(outputs[1:])
+                pos += size
+            cols[c] = col[pos:] + incoming + sums
+            incoming = carries
+
+    result, carry = [], []
+    for c, col in enumerate(cols):
+        inputs = col + carry
+        if len(inputs) > 1:
+            outputs = compress(inputs, c + 1 < width)
+            result.append(outputs[0])
+            carry = list(outputs[1:])
+        else:
+            result.append(inputs[0] if inputs else None)
+            carry = []
+    return waves, result
+
+
+def _dadda_product(ev, cols, batch_shape, out_enc):
+    waves, result = _dadda_plan(tuple(map(len, cols)))
+    final = set(result)
+    wires = dict(enumerate(bit for col in cols for bit in col))
+    for wave in waves:
+        items, destinations = [], []
+        for inputs, outputs in wave:
+            expr = ev.linear_comb(
+                [(1, wires.pop(wire)) for wire in inputs],
+                constant_t32=-SIGNED_THETA if len(inputs) == 2 else 0)
+            for kind, wire in zip(('parity', 'sign'), outputs):
+                enc = out_enc if wire in final else Encoding.SIGNED
+                items.append((expr, _lut_name(kind, enc)))
+                destinations.append(wire)
+        wires.update(zip(destinations, ev.pbs_wave(items)))
+    return ev.pack_bits([
+        wires[wire] if wire is not None else ev.trivial_constant(False, batch_shape, encoding=out_enc)
+        for wire in result])
+
+
+def _reduce_columns_ripple_csa(
+        ev, cols: list[list[BitArray]], width: int, out_enc: Encoding) -> list[list[BitArray]]:
+    sum_mid_lut = _lut_name('parity', Encoding.SIGNED)
+    sum_out_lut = _lut_name('parity', out_enc)
+    carry_lut = _lut_name('sign', Encoding.SIGNED)
+
+    while any(len(col) > 2 for col in cols):
+        first_active = next((i for i, col in enumerate(cols) if len(col) > 1), width)
+        next_cols: list[list[BitArray]] = [[] for _ in range(width)]
+        wave_items: list[tuple[_LinearExpr, str]] = []
+        wave_targets: list[int] = []
+
+        for col_idx, col in enumerate(cols):
+            n_items = len(col)
+            if n_items <= 1:
+                next_cols[col_idx].extend(col)
+                continue
+            # If this is the lowest active column and collapses to 1 bit in this wave,
+            # no future carry can enter it, so emit out_enc directly (free signed->boolean).
+            col_is_final = (col_idx == first_active and n_items in (2, 3))
+            s_lut = sum_out_lut if col_is_final else sum_mid_lut
+            pos = 0
+            while pos < n_items:
+                rem = n_items - pos
+                if rem >= 3:
+                    expr = ev.linear_comb([(1, col[pos]), (1, col[pos + 1]), (1, col[pos + 2])])
+                    wave_items.append((expr, s_lut))
+                    wave_targets.append(col_idx)
+                    if col_idx + 1 < width:
+                        wave_items.append((expr, carry_lut))
+                        wave_targets.append(col_idx + 1)
+                    pos += 3
+                elif rem == 2:
+                    expr = ev.linear_comb(
+                        [(1, col[pos]), (1, col[pos + 1])], constant_t32=-SIGNED_THETA)
+                    wave_items.append((expr, s_lut))
+                    wave_targets.append(col_idx)
+                    if col_idx + 1 < width:
+                        wave_items.append((expr, carry_lut))
+                        wave_targets.append(col_idx + 1)
+                    pos += 2
+                else:
+                    next_cols[col_idx].append(col[pos])
+                    pos += 1
+
+        wave_out = ev.pbs_wave(wave_items)
+        for bit, dest_col in zip(wave_out, wave_targets):
+            next_cols[dest_col].append(bit)
+        cols = next_cols
+    return cols
+
+
+def _final_column_add(
+        ev,
+        cols: list[list[BitArray]],
+        batch_shape: tuple[int, ...],
+        out_enc: Encoding) -> BitArray:
+    """Ripple-add reduced columns of height <= 2, emitting ``out_enc`` directly."""
+    width = len(cols)
+    sum_lut = _lut_name('parity', out_enc)
+    carry_mid_lut = _lut_name('sign', Encoding.SIGNED)
+    carry_out_lut = _lut_name('sign', out_enc)
+
+    out_bits: list[BitArray] = []
+    carry: BitArray | None = None
+
+    for c in range(width):
+        items = list(cols[c])
+        if carry is not None:
+            items.append(carry)
+        n_items = len(items)
+        if n_items == 0:
+            out_bits.append(ev.trivial_constant(False, batch_shape, encoding=out_enc))
+            carry = None
+            continue
+        if n_items == 1:
+            bit = items[0]
+            out_bits.append(bit if bit.encoding is out_enc else to_encoding(ev, bit, out_enc))
+            carry = None
+            continue
+
+        need_carry = (c + 1 < width)
+        # If the next column is the last column and has 0 bits, this carry IS the final MSB!
+        carry_is_final_msb = need_carry and (c + 1 == width - 1) and (len(cols[c + 1]) == 0)
+        c_lut = carry_out_lut if carry_is_final_msb else carry_mid_lut
+
+        if n_items == 2:
+            expr = ev.linear_comb([(1, items[0]), (1, items[1])], constant_t32=-SIGNED_THETA)
+        else:
+            expr = ev.linear_comb([(1, items[0]), (1, items[1]), (1, items[2])])
+
+        if need_carry:
+            s_bit, carry = ev.pbs_wave([(expr, sum_lut), (expr, c_lut)])
+            out_bits.append(s_bit)
+        else:
+            (s_bit,) = ev.pbs_wave([(expr, sum_lut)])
+            out_bits.append(s_bit)
+            carry = None
+
+    return ev.pack_bits(out_bits)
+
+
+def mul_uint(
+        ev,
+        a: BitArray,
+        b: BitArray,
+        *,
+        full: bool = False,
+        mode: str = 'dadda',
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Unsigned multiplication: low ``K`` bits (``full=False``) or full ``2*K`` bits (``full=True``).
+
+    ``mode='dadda'`` (default) uses Dadda column reduction (176 PBS in 15 waves
+    for full 8x8 -> 16); ``mode='ripple'`` uses greedy carry-save reduction (206
+    PBS in 16 waves for full 8x8 -> 16). Works with zero input conversion for any
+    combination of ``Encoding.SIGNED`` and ``Encoding.BOOLEAN`` inputs.
+    """
+    K = _require_uint_operands(a, b)
+    if mode not in ('dadda', 'ripple'):
+        raise ValueError(f"Unknown mul mode {mode!r}; expected 'dadda' or 'ripple'")
+    out_enc = _as_encoding(output_encoding)
+    width = 2 * K if full else K
+    if width > 64:
+        raise ValueError(f"Product width {width} exceeds the 64-bit integer decoding limit")
+    a_bits = ev.unpack_bits(a)
+    b_bits = ev.unpack_bits(b)
+
+    # Wave 1: all partial products a[i] & b[j] with i + j < width.
+    # Column 0 always has height 1 and never enters reduction, so emit out_enc directly.
+    wave1_items: list[tuple[_LinearExpr, str]] = []
+    wave1_cols: list[int] = []
+    for i in range(K):
+        for j in range(K):
+            col_idx = i + j
+            if col_idx >= width:
+                continue
+            target_enc = out_enc if col_idx == 0 else Encoding.SIGNED
+            wave1_items.append(_two_input_expr_and_lut(ev, 'and', a_bits[i], b_bits[j], target_enc))
+            wave1_cols.append(col_idx)
+
+    wave1_out = ev.pbs_wave(wave1_items)
+    cols: list[list[BitArray]] = [[] for _ in range(width)]
+    for bit, col_idx in zip(wave1_out, wave1_cols):
+        cols[col_idx].append(bit)
+
+    if mode == 'dadda':
+        return _dadda_product(ev, cols, a.batch_shape, out_enc)
+    cols = _reduce_columns_ripple_csa(ev, cols, width, out_enc)
+    return _final_column_add(ev, cols, a.batch_shape, out_enc)
+
+
+__all__ = [
+    'ALL_TWO_INPUT_GATES',
+    'BOOLEAN_MU',
+    'BitArray',
+    'DEFAULT_MAX_SIGNED_GAIN',
+    'Encoding',
+    'NoiseBudgetExceededError',
+    'PlaintextSignedEvaluator',
+    'SIGNED_THETA',
+    'SignedIntegerEvaluator',
+    'add_uint',
+    'bitwise_and',
+    'bitwise_and3',
+    'bitwise_andny',
+    'bitwise_andyn',
+    'bitwise_gate',
+    'bitwise_nand',
+    'bitwise_nor',
+    'bitwise_not',
+    'bitwise_or',
+    'bitwise_or3',
+    'bitwise_orny',
+    'bitwise_oryn',
+    'bitwise_xnor',
+    'bitwise_xor',
+    'combine_bits_to_uint',
+    'decode_bits_t32',
+    'decrypt_signed_bits',
+    'decrypt_signed_phases',
+    'decrypt_signed_uint',
+    'encode_bits_t32',
+    'encoding_amplitude',
+    'encrypt_signed_bits',
+    'encrypt_signed_uint',
+    'eq_uint',
+    'le_uint',
+    'lt_uint',
+    'mul_uint',
+    'phase_error_signed_torus',
+    'signed_input_radius',
+    'signed_parity_lut',
+    'signed_sign_lut',
+    'split_uint_to_bits',
+    'sub_uint',
+    'to_encoding',
+]

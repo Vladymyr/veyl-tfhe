@@ -1,0 +1,537 @@
+import sys
+from threading import Lock
+
+from .cuda_env import thread_device as _thread_device
+from .lwe import LweSampleArray
+from .api_low_level import (
+    VeylParameters, VeylSecretKey, VeylCloudKey, encrypt, decrypt, empty_ciphertext)
+from . import gates
+from .random_numbers import SecureRNG
+from .memory_management import GPUMemoryPool
+from .gates import get_shape, result_shape
+from .tgsw import (
+    _run_cleanup_jobs, _take_backend_cleanup, finalize_nvidia_tgsw_backend,
+)
+
+
+class NvidiaDeviceID:
+    """
+    Device identifier for the CUDA backend.
+
+    Stores the device index and public fields used by examples and benchmarks.
+    Can be passed between processes and used with ``Context(device_id=...)``.
+    """
+
+    api_name = 'NVIDIA'
+    platform_name = 'NVIDIA CUDA'
+
+    def __init__(self, device_id: int, device_name: str):
+        self.api_id = 'nvidia'
+        self.platform_id = 0
+        self.device_id = device_id
+        self.device_name = device_name
+
+    def get_api_and_device(self):
+        from .nvidia import NvidiaAPI
+
+        class _Device:
+            def __init__(self, device_id):
+                self.device_id = device_id
+
+        return NvidiaAPI(), _Device(self.device_id)
+
+    def __str__(self):
+        return "DeviceID({api}, {platform}, {device})".format(
+            api=self.api_name, platform=self.platform_name, device=self.device_name)
+
+
+def _get_nvidia_api_if_available():
+    try:
+        from .nvidia import NvidiaAPI, NvidiaRuntime
+
+        if NvidiaRuntime.device_count() > 0:
+            return NvidiaAPI()
+    except Exception:
+        return None
+    return None
+
+
+def _validate_api_name(api):
+    if api not in (None, 'CUDA', 'NVIDIA'):
+        raise ValueError(f"Unknown GPU API {api!r}; expected None, 'NVIDIA', or 'CUDA'")
+
+
+def _get_api_object(api):
+    _validate_api_name(api)
+    nvidia_api = _get_nvidia_api_if_available()
+    if nvidia_api is None:
+        raise ValueError("No NVIDIA CUDA devices found")
+    return nvidia_api
+
+
+def find_devices(api=None,
+        include_devices=None, exclude_devices=None,
+        include_platforms=None, exclude_platforms=None):
+    """
+    Returns a list of computation device identifiers for the given API and selection criteria.
+    The platform name used by filters is ``"NVIDIA CUDA"``.
+
+    :param api: one of ``None``, ``"NVIDIA"``, or ``"CUDA"``. All select NVIDIA.
+    :param include_devices: a list of strings; only devices with one of the strings
+        present in the name will be included.
+    :param exclude_devices: a list of strings; devices with one of the strings
+        present in the name will be excluded.
+    :param include_platforms: a list of strings; only platforms with one of the strings
+        present in the name will be included.
+    :param exclude_platforms: a list of strings; platforms with one of the strings
+        present in the name will be excluded.
+    :returns: a list of :py:class:`~veyl_tfhe.api_high_level.NvidiaDeviceID` objects.
+    """
+
+    _get_api_object(api)
+
+    from .nvidia import NvidiaRuntime
+
+    device_ids = []
+    for nvidia_device_id in range(NvidiaRuntime.device_count()):
+        info = NvidiaRuntime.get_device_info(nvidia_device_id)
+        device_name = info.name
+        if include_devices and not any(mask in device_name for mask in include_devices):
+            continue
+        if exclude_devices and any(mask in device_name for mask in exclude_devices):
+            continue
+        if include_platforms and not any(mask in 'NVIDIA CUDA' for mask in include_platforms):
+            continue
+        if exclude_platforms and any(mask in 'NVIDIA CUDA' for mask in exclude_platforms):
+            continue
+        device_ids.append(NvidiaDeviceID(nvidia_device_id, device_name))
+    if len(device_ids) == 0:
+        raise ValueError("No devices found satisfying the given search criteria")
+    return device_ids
+
+
+class Context:
+    """
+    Manage keys, ciphertexts, and evaluation on one NVIDIA GPU.
+    Use a context manager to release GPU resources when the computation ends.
+    A supplied thread takes precedence over a device identifier. By default,
+    the context selects the first device matching the filters.
+
+    :param rng: a random number generator which will be used wherever randomness is required.
+        Can be an instance of one of the :ref:`random-number-generators`
+        (:py:class:`SecureRNG` by default).
+    :param thread: an NVIDIA ``NvidiaThread`` object to use internally for the context.
+    :param device_id: a GPGPU device (and API) to use for the context.
+    :param interactive: if ``True``, an interactive dialogue will be shown
+        allowing one to choose the GPGPU device to use.
+        If ``False``, the first device satisfying the filters (see below) will be chosen.
+    :param api:
+    :param include_devices:
+    :param exclude_devices:
+    :param include_platforms:
+    :param exclude_platforms: see :py:func:`~veyl_tfhe.find_devices`.
+    :param memory_pool_size_mb: advisory size of the GPU memory pool in megabytes
+        (default 256MB).
+    :param enable_memory_pool: whether to manage library buffers with an optional
+        pool in addition to CuPy pooling.
+    """
+
+    def __init__(
+            self, rng=None,
+            thread=None,
+            device_id: NvidiaDeviceID=None,
+            api=None, interactive=False,
+            include_devices=None, exclude_devices=None,
+            include_platforms=None, exclude_platforms=None,
+            memory_pool_size_mb=256,
+            enable_memory_pool=True):
+
+        _validate_api_name(api)
+        owns_thread = thread is None
+        if rng is None:
+            rng = SecureRNG()
+
+        if thread is not None:
+            if not getattr(thread, 'nvidia_backend', False):
+                raise ValueError("Only NVIDIA threads are supported; use api='NVIDIA'")
+        elif device_id is not None:
+            if not isinstance(device_id, NvidiaDeviceID):
+                raise ValueError(
+                    f"Only NVIDIA device identifiers are supported, got {type(device_id).__name__}")
+            api_obj, device = device_id.get_api_and_device()
+            thread = api_obj.Thread(device)
+        else:
+            api_obj = _get_api_object(api)
+            thread = api_obj.Thread.create(
+                interactive=interactive,
+                device_filters=dict(
+                    include_devices=include_devices,
+                    exclude_devices=exclude_devices,
+                    include_platforms=include_platforms,
+                    exclude_platforms=exclude_platforms))
+
+        self.rng = rng
+        self.thread = thread
+        self._owns_thread = owns_thread
+        self._close_lock = Lock()
+        self._nvidia_backend_tokens = set()
+        self._is_finalizing = sys.is_finalizing
+        self._finalize_nvidia_tgsw_backend = finalize_nvidia_tgsw_backend
+
+        self.memory_pool = GPUMemoryPool(
+            thread, pool_size_mb=memory_pool_size_mb,
+            alignment=256, enable_prealloc=False) if enable_memory_pool else None
+
+    def close(self):
+        """
+        Release the memory pool and retained NVIDIA backends. Safe to call more than once.
+
+        Garbage collection defers CUDA cleanup to a worker. For deterministic cleanup, prefer
+        calling ``close()`` explicitly or using the context manager form::
+
+            with Context(...) as ctx:
+                ...
+        """
+        with self._close_lock:
+            self._close()
+
+    def _close(self):
+        memory_pool = getattr(self, 'memory_pool', None)
+        if memory_pool is not None:
+            memory_pool.clear()
+            self.memory_pool = None
+
+        thread = getattr(self, 'thread', None)
+        tokens = getattr(self, '_nvidia_backend_tokens', None)
+        if tokens:
+            _run_cleanup_jobs(_take_backend_cleanup(tokens))
+        if thread is not None and getattr(self, '_owns_thread', False):
+            close = getattr(thread, 'close', None)
+            if close is not None:
+                close()
+            self.thread = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            is_finalizing = getattr(self, '_is_finalizing', None)
+            if is_finalizing is not None and is_finalizing():
+                return
+            if sys is not None and sys.is_finalizing():
+                return
+            # Avoid acquiring pool, global backend, or workspace locks in a GC
+            # finalizer; defer backend token release to the lock-free queue.
+            self.memory_pool = None
+            tokens = getattr(self, '_nvidia_backend_tokens', None)
+            if tokens:
+                finalize = getattr(
+                    self, '_finalize_nvidia_tgsw_backend', finalize_nvidia_tgsw_backend)
+                if finalize is not None:
+                    for token in tuple(tokens):
+                        finalize(token)
+                tokens.clear()
+            thread = getattr(self, 'thread', None)
+            if thread is not None and getattr(self, '_owns_thread', False):
+                close = getattr(thread, 'close', None)
+                if close is not None:
+                    close()
+                self.thread = None
+        except Exception:
+            # Never raise from a destructor (e.g. during interpreter shutdown).
+            pass
+
+    def make_secret_key(self, **params):
+        """
+        Creates a secret key, with ``params`` used to
+        initialize a :py:class:`VeylParameters` object.
+
+        The low-level analogue: :py:meth:`VeylSecretKey.from_rng`.
+
+        :returns: a :py:class:`VeylSecretKey` object.
+        """
+        veyl_params = VeylParameters(**params)
+        with _thread_device(self.thread):
+            return VeylSecretKey.from_rng(self.thread, veyl_params, self.rng)
+
+    def make_cloud_key(self, secret_key: VeylSecretKey):
+        """
+        Creates a cloud key matching the given secret key.
+
+        The low-level analogue: :py:meth:`VeylCloudKey.from_rng`.
+
+        :returns: a :py:class:`VeylCloudKey` object.
+        """
+        with _thread_device(self.thread):
+            cloud_key = VeylCloudKey.from_rng(
+                self.thread, secret_key.params, self.rng, secret_key)
+        self._retain_nvidia_backend(cloud_key)
+        return cloud_key
+
+    def make_key_pair(self, **params):
+        """
+        Creates a pair of a secret key and a matching cloud key.
+
+        The low-level analogue: :py:func:`make_key_pair`.
+
+        :returns: a tuple of a :py:class:`VeylSecretKey` and a :py:class:`VeylCloudKey` objects.
+        """
+        secret_key = self.make_secret_key(**params)
+        cloud_key = self.make_cloud_key(secret_key)
+        return secret_key, cloud_key
+
+    def encrypt(self, secret_key: VeylSecretKey, message):
+        """
+        Encrypts a message (a list or a ``numpy`` array treated as an array of booleans).
+
+        The low-level analogue: :py:func:`encrypt`.
+
+        :returns: an :py:class:`LweSampleArray` object with the same `shape` as the given array.
+        """
+        with _thread_device(self.thread):
+            return encrypt(self.thread, self.rng, secret_key, message)
+
+    def decrypt(self, secret_key: VeylSecretKey, ciphertext: LweSampleArray):
+        """
+        Decrypts a message.
+
+        The low-level analogue: :py:func:`decrypt`.
+
+        :returns: a ``numpy.ndarray`` object of the type ``numpy.bool``
+            and the same `shape` as ``ciphertext``.
+        """
+        with _thread_device(self.thread):
+            return decrypt(self.thread, secret_key, ciphertext)
+
+    def make_virtual_machine(
+            self, cloud_key: VeylCloudKey):
+        """
+        Creates an FHE "virtual machine" which can execute logical gates using the given cloud key.
+
+        :returns: a :py:class:`~veyl_tfhe.api_high_level.VirtualMachine` object.
+        """
+        self._retain_nvidia_backend(cloud_key)
+        return VirtualMachine(
+            self.thread, cloud_key, memory_pool=self.memory_pool)
+
+    def make_integer_evaluator(
+            self, cloud_key: VeylCloudKey, *, max_gain: int = 9,
+            allow_unaudited_params: bool = False):
+        """
+        Creates a signed-bit integer evaluator bound to this context and cloud key.
+        The cloud key must use ``security_profile='integer-128'`` unless
+        ``allow_unaudited_params`` is set.
+
+        :returns: a :py:class:`~veyl_tfhe.integer.SignedIntegerEvaluator` object.
+        """
+        from .integer import SignedIntegerEvaluator
+
+        evaluator = SignedIntegerEvaluator(
+            self.thread, cloud_key, max_gain=max_gain, memory_pool=self.memory_pool,
+            allow_unaudited_params=allow_unaudited_params)
+        self._retain_nvidia_backend(cloud_key)
+        return evaluator
+
+    def _retain_nvidia_backend(self, cloud_key):
+        if not getattr(self.thread, 'nvidia_backend', False):
+            return
+        from .tgsw import (
+            is_nvidia_transformed_sample_array,
+            retain_nvidia_tgsw_backend,
+            )
+        tgsw = cloud_key.bootstrap_key.tgsw
+        if not is_nvidia_transformed_sample_array(tgsw):
+            return
+        token = ((tgsw.params, self.thread.device_id), int(tgsw.storage.data.ptr))
+        if token not in self._nvidia_backend_tokens:
+            self._nvidia_backend_tokens.add(retain_nvidia_tgsw_backend(
+                tgsw.params, self.thread.device_id, int(tgsw.storage.data.ptr)))
+
+    def load_ciphertext(self, file_or_bytestring):
+        """
+        Load a ciphertext (a :py:class:`LweSampleArray` object) serialized with
+        :py:meth:`LweSampleArray.dump` or :py:meth:`LweSampleArray.dumps`
+        into the context memory space.
+
+        The low-level analogues: :py:meth:`LweSampleArray.load` and :py:meth:`LweSampleArray.loads`.
+
+        :returns: an :py:class:`LweSampleArray` object
+        """
+        with _thread_device(self.thread):
+            if isinstance(file_or_bytestring, bytes):
+                return LweSampleArray.loads(file_or_bytestring, self.thread)
+            else:
+                return LweSampleArray.load(file_or_bytestring, self.thread)
+
+    def load_secret_key(self, file_or_bytestring):
+        """
+        Load a secret key (a :py:class:`VeylSecretKey` object) serialized with
+        :py:meth:`VeylSecretKey.dump` or :py:meth:`VeylSecretKey.dumps`
+        into the context memory space.
+
+        The low-level analogues: :py:meth:`VeylSecretKey.load` and :py:meth:`VeylSecretKey.loads`.
+
+        :returns: a :py:class:`VeylSecretKey` object
+        """
+        with _thread_device(self.thread):
+            if isinstance(file_or_bytestring, bytes):
+                return VeylSecretKey.loads(file_or_bytestring, self.thread)
+            else:
+                return VeylSecretKey.load(file_or_bytestring, self.thread)
+
+    def load_cloud_key(self, file_or_bytestring):
+        """
+        Load a cloud key (a :py:class:`VeylCloudKey` object) serialized with
+        :py:meth:`VeylCloudKey.dump` or :py:meth:`VeylCloudKey.dumps`
+        into the context memory space.
+
+        The low-level analogues: :py:meth:`VeylCloudKey.load` and :py:meth:`VeylCloudKey.loads`.
+
+        :returns: a :py:class:`VeylCloudKey` object
+        """
+        with _thread_device(self.thread):
+            if isinstance(file_or_bytestring, bytes):
+                cloud_key = VeylCloudKey.loads(file_or_bytestring, self.thread)
+            else:
+                cloud_key = VeylCloudKey.load(file_or_bytestring, self.thread)
+        self._retain_nvidia_backend(cloud_key)
+        return cloud_key
+
+    def get_memory_pool_statistics(self):
+        """
+        Return GPU memory pool statistics.
+
+        :returns: Dictionary with memory pool performance statistics,
+                 or None if memory pooling is disabled.
+        """
+        if self.memory_pool is not None:
+            return self.memory_pool.get_statistics()
+        return None
+
+    def print_memory_pool_statistics(self):
+        """
+        Print GPU memory pool statistics to stdout, or report that pooling is disabled.
+        """
+        if self.memory_pool is not None:
+            self.memory_pool.print_statistics()
+        else:
+            print("GPU memory pool is disabled.")
+
+    def plan_cuda_fullstack(
+            self,
+            tlwe_polynomial_degree: int = None,
+            *,
+            batch_size: int = 1,
+            memory_fraction: float = 0.8,
+            reserved_memory_mb: int = 256,
+            parameters: VeylParameters = None):
+        """
+        Estimate whether a full CUDA key set and gate workspace for the given ring
+        degree can fit on the current NVIDIA device, and recommend a safe batch size.
+        Omitted parameters use :py:class:`VeylParameters` defaults. Supply an
+        explicit ``parameters`` object for research/custom parameters.
+        """
+        if not getattr(self.thread, 'nvidia_backend', False):
+            raise RuntimeError("plan_cuda_fullstack() requires the NVIDIA CUDA backend")
+
+        from .nvidia import plan_cuda_fullstack
+
+        return plan_cuda_fullstack(
+            tlwe_polynomial_degree,
+            batch_size=batch_size,
+            device_id=self.thread.device_id,
+            memory_fraction=memory_fraction,
+            reserved_bytes=reserved_memory_mb * 1024 * 1024,
+            parameters=parameters)
+
+    def supported_cuda_fullstack_ring_degrees(
+            self,
+            *,
+            candidate_degrees=None,
+            memory_fraction: float = 0.8,
+            reserved_memory_mb: int = 256):
+        """
+        Estimate research parameter memory fit for candidate CUDA ring degrees.
+        These plans do not describe the default security profile.
+        """
+        if not getattr(self.thread, 'nvidia_backend', False):
+            raise RuntimeError(
+                "supported_cuda_fullstack_ring_degrees() requires the NVIDIA CUDA backend")
+
+        from .nvidia import supported_fullstack_ring_degrees
+
+        return supported_fullstack_ring_degrees(
+            device_id=self.thread.device_id,
+            candidate_degrees=tuple(candidate_degrees) if candidate_degrees is not None else None,
+            memory_fraction=memory_fraction,
+            reserved_bytes=reserved_memory_mb * 1024 * 1024)
+
+
+class VirtualMachine:
+    """
+    A fully encrypted virtual machine capable of executing gates on ciphertexts
+    (:py:class:`~veyl_tfhe.LweSampleArray` objects) using an encapsulated cloud key.
+
+    .. method:: gate_<operator>(*args, dest: LweSampleArray=None)
+
+        Calls one of :ref:`logical-gates`, using the context, the cloud key,
+        and the cloud key of the virtual machine.
+
+        If ``dest`` is ``None``, creates a new ciphertext and uses it
+        to store the output of the gate;
+        otherwise ``dest`` is used for that purpose.
+
+        :returns: an :py:class:`~veyl_tfhe.LweSampleArray` object
+            with the result of the gate application.
+    """
+
+    def __init__(self, thread, cloud_key: VeylCloudKey, memory_pool=None):
+        "__init__()"
+
+        self.thread = thread
+        self.params = cloud_key.params
+        self.cloud_key = cloud_key
+        self.memory_pool = memory_pool
+
+    def empty_ciphertext(self, shape):
+        """
+        Returns an uninitialized ciphertext (an :py:class:`~veyl_tfhe.LweSampleArray` object).
+
+        The low-level analogue: :py:func:`empty_ciphertext`.
+        """
+        with _thread_device(self.thread):
+            return empty_ciphertext(self.thread, self.params, shape, memory_pool=self.memory_pool)
+
+    def load_ciphertext(self, file):
+        """
+        Load a ciphertext (a :py:class:`~veyl_tfhe.LweSampleArray` object) serialized with
+        :py:meth:`LweSampleArray.dump <veyl_tfhe.LweSampleArray.dump>` into the context memory space.
+
+        The low-level analogue: :py:meth:`LweSampleArray.load <veyl_tfhe.LweSampleArray.load>`.
+
+        :returns: an :py:class:`~veyl_tfhe.LweSampleArray` object
+        """
+        with _thread_device(self.thread):
+            return LweSampleArray.load(file, self.thread)
+
+    def _gate(self, name, *args, dest: LweSampleArray=None):
+        with _thread_device(self.thread):
+            if dest is None:
+                from .nvidia.profiling import stage as profile_stage
+                with profile_stage('output_allocation'):
+                    shapes = [get_shape(arg) for arg in args]
+                    dest = self.empty_ciphertext(result_shape(*shapes))
+            gate_func = getattr(gates, name)
+            gate_func(self.thread, self.cloud_key, dest, *args, memory_pool=self.memory_pool)
+            return dest
+
+    def __getattr__(self, name):
+        if name.startswith('gate_'):
+            return lambda *args, **kwds: self._gate(name, *args, **kwds)
+        else:
+            raise AttributeError(name)

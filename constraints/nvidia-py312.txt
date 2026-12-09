@@ -1,0 +1,8 @@
+# Tested on Python 3.12.3, Linux x86_64, GTX 1650 Ti, CUDA 12.
+numpy==2.5.1
+cuda-python==13.3.1
+cuda-bindings==13.3.1
+cupy-cuda12x==14.1.1
+nvmath-python==1.0.0
+nvidia-cuda-nvrtc-cu12==12.9.86
+nvidia-cufft-cu12==11.4.1.4

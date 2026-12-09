@@ -1,0 +1,2520 @@
+{
+  "generated_at_utc": "2026-12-03T16:21:36.932309+00:00",
+  "source_commit": "v0.1.0",
+  "source_dirty": false,
+  "source_files_sha256": {
+    "benchmarks/bench_gate_quick.py": "5ab90ba38b2d87579a4d8a9412e1f5941a7b38f8c262ec20b8555cd93cd81ccd",
+    "benchmarks/benchmark_cooperative.py": "c4c56996ed0a9d1f400fc224e56229d853a97cb63da63b3fbf7ce54ee8b86270",
+    "benchmarks/benchmark_cuda_gates.py": "c1d6a4b39767e4e56d4e03b7afebfd035966b36b2b2955d36c50b0c41bff2161",
+    "benchmarks/benchmark_integer.py": "8b34c48c2a1ed0f5c3610c45fef68cce8fe9d23824b8a361dde99cd8dca201db",
+    "benchmarks/benchmark_nvidia_negacyclic.py": "155fd8cb9b343aeea4acc213dd8b6dc5b7ef3e829538aa24c554e741006876c2",
+    "benchmarks/benchmark_transforms.py": "b1b918ee82f5e2cca041e841ff410bac93bcdc6cc4eae7f54dce94126021d94c",
+    "benchmarks/check_noise.py": "18e6fb60255408314f47a2cb224c8a4dec5724c9bfb3ba66f444f9c279b52037",
+    "benchmarks/collect_cuda_report.py": "32d47ba8981d12a19a4b66bf13af3ee307595e699a38eddab891666bc37bb5f6",
+    "benchmarks/compare_tfhe_rs.py": "226cd669a8728f2956e01188df0fb59f1ff616b7b7bc4cbdcf5d340fe2455122",
+    "benchmarks/estimate_noise.py": "763b3f84c42379e1a90c11074cba9c513c6dd60c728b5a0bf73dec4ec776759a",
+    "benchmarks/estimate_security.py": "d07f121c0c81526dc9acb1b00ae575d69059295f3bbcf1de34d206539cf9a8cc",
+    "benchmarks/measure_memory.py": "13c6c5a55fe97e9c5da944aaf6510cda18e58b7d793f91e483f36e95eeac17f6",
+    "benchmarks/ncu_phase_split.py": "94966e28c2d945c5ffcb320d794df8c8465a6273bbdc330a9311d46763c4b741",
+    "benchmarks/profile_gate_stages.py": "7796b289542586b7c188d157a6d0b10f18ff1ede2e994cbdeb2b92b2576be4d8",
+    "benchmarks/tfhe_rs_cpu/Cargo.lock": "0206cd510805dda976642be2a9e9e2b811e6d7dac17185627052ec310945d84b",
+    "benchmarks/tfhe_rs_cpu/Cargo.toml": "88518625174c5c93f0f5a5a847e103fbba1cf9675051cbe75fc9a3e7e598a4c1",
+    "benchmarks/tfhe_rs_cpu/src/main.rs": "73a08bb63a1ac51ef9c9d088969e3dc27b0cbdea4276efd4ef9ba4f31b52a8f5",
+    "veyl_tfhe/__init__.py": "d6164c3a66412d25477001c34442d8eff0e29738bd9d8a03f2715bf592efec9d",
+    "veyl_tfhe/_deferred_cleanup.py": "4db9f55bc1908f38474686c376807f1ad689d6dace3248ad32bdf306ef1a12d9",
+    "veyl_tfhe/_env.py": "e2fcf06141f019a081f8c8a6b5decdd46a6b3fc313e35b83dc4f5fbe81af9d23",
+    "veyl_tfhe/_keygen.py": "bb08b5722cdc6ddec2f2db5ea81be19b67612d8978a3f9f90c7ed615182855ec",
+    "veyl_tfhe/api_high_level.py": "6ffe684b7de0cf6b1560caba37396439bc3a2ca0cb1110a0800c0c81a6852876",
+    "veyl_tfhe/api_low_level.py": "3d0bb85e62ab1cb7af312b5438917ddeb1df269f748c1e1f193968eee5731cff",
+    "veyl_tfhe/bootstrap.py": "74b609631cd41651ee289665c1dc271929d5c5a730313f93370184f49f8539ac",
+    "veyl_tfhe/cuda_env.py": "f88b20a4d6c1f6aec944b9577246011ee009c4b06b4eb72670c4566b72e2a10a",
+    "veyl_tfhe/experimental/__init__.py": "376bd93c30bc215cc3143668c797c3f665715feef7cc7222aa19f4d75c79f5e2",
+    "veyl_tfhe/experimental/multibit.py": "6c7f3f3f216be73101c27c01dce5862cb3660f37d8d2868c077af2b045bb5047",
+    "veyl_tfhe/gates.py": "3a048522e8d9e4b4c4eb85b7942528b043181058fc7ad165416bb260ecb21e2a",
+    "veyl_tfhe/integer.py": "afdff284c6e7ce1e828c491405a5bf85e7b6c5819450cee8c3e760096877e014",
+    "veyl_tfhe/lwe.py": "764930334b6e80e2c8df6415d296e0fddfaac43219220c798389172fa1f83762",
+    "veyl_tfhe/lwe_cpu.py": "430c81b0a20b2029e098184cbbaa1c67b05bb8b402a6ff014f75bc162198baef",
+    "veyl_tfhe/memory_management.py": "e56937ff9e402f20a90fa0b8455f8dc7a04df2e8a5145e9f16b7ca0dc4b0b55f",
+    "veyl_tfhe/numeric_functions.py": "689a5f211806d5473b4f950689259e7f8f61c6d33a9f4c1ef749f5a91bdb684d",
+    "veyl_tfhe/numeric_functions_cpu.py": "221f72b7e0b3ab64735e4edea91b37849352ebe45465f4e584ac80f6a721352c",
+    "veyl_tfhe/nvidia/__init__.py": "6049e1da6390f49b8ccd8d975ef17728eda5f51157160320e98cfd1676902462",
+    "veyl_tfhe/nvidia/_driver.py": "70c471dfba113b6e07028a29aabadfd5a81696b023dac0acbdc950a6bf7b654e",
+    "veyl_tfhe/nvidia/_workspace.py": "43daa6da4193b69b1d34fe17410559de95263758dabe7120df72939c80514412",
+    "veyl_tfhe/nvidia/config.py": "b524547b4a2b4e333f2ded5eb61c18a6760e58c3214be8d14610caa91d49fce4",
+    "veyl_tfhe/nvidia/fft.py": "f161e1d1372066e2ba4c75c830be0af179291eee556684c74004764fb31a2bba",
+    "veyl_tfhe/nvidia/field_arithmetic.py": "6dd7179241445935740ce2fe2fa9baf88d0210efc63666a5f71496165fb3086d",
+    "veyl_tfhe/nvidia/key_layout.py": "a3b77abdbddc44e332f5feaf87a0d5cede1306b21b2e2bc642ca5ad69d476e0c",
+    "veyl_tfhe/nvidia/naf.py": "f1337620b79372f82d13ac80791cc0e0d790b9bee637aacc11cf6ae26f4c4cec",
+    "veyl_tfhe/nvidia/ntt.py": "42b054f80416ed772acb6c60e6c1c7bf4085b32835c97e237fcc7388f184db84",
+    "veyl_tfhe/nvidia/ntt1024_core.py": "55679d8569a29ae2d1d9cf3415e41c70086fa3c770b7e665e9f7b8490aada102",
+    "veyl_tfhe/nvidia/ntt2048_core.py": "5a6840cc38b00a5a167e99c89f5f3e9baeb699cc4ecb8e5ee28c2069acd85faa",
+    "veyl_tfhe/nvidia/ntt2048_crt.py": "3adebe0032f954e8cf4d99290fb307d1da692ae4b58430a0f8c8543b9263e545",
+    "veyl_tfhe/nvidia/ntt_large_core.py": "27235e7305b8006db7e08337d887525911d13f4ea7b8f6aee86983491c394ce7",
+    "veyl_tfhe/nvidia/planner.py": "e317c1c42ad58cde8d715e22aced05cff5375924fd328f26849487cfe967ef61",
+    "veyl_tfhe/nvidia/primitives.py": "286dcb55c32daa862d1c25582a62a67e9caf4dc76196423c315bcc34a32e72ea",
+    "veyl_tfhe/nvidia/profiling.py": "3caf2228e8c488243c66764d21967bc61ebeaa010c310df667852324f8d2275b",
+    "veyl_tfhe/nvidia/runtime.py": "bb94bbb852fca66740567ac5459094dc4e841bf965f2a16240c9174eeaddef88",
+    "veyl_tfhe/nvidia/seeded_keyswitch.py": "5b0a75e1a5e60ded60408792475038905f087c67b423abb23c2528880e2a2e97",
+    "veyl_tfhe/nvidia/streams.py": "58fa56bd654918f4c75dae0d4cce1dc78d2ed593d6231934f6e86bf921e43dd8",
+    "veyl_tfhe/nvidia/tgsw.py": "cea7eb87e8a59d385a98df2bf85bc2746556b139c43c9bbe6ec9fd5d427b8bc4",
+    "veyl_tfhe/nvidia/thread.py": "66d08280120254b49821d7be08f2c5864ef0c349bb5992e98233e54f8593caec",
+    "veyl_tfhe/operators_integer.py": "0a39245074aa6a9490a2e0f6d1fc9348049c31883ab45f9f8f862742867ad86a",
+    "veyl_tfhe/parameter_tuning.py": "3903c6d24a21d79cb4313d90cfddd6bcd7060856fb4929528da2491e5ba1a2b2",
+    "veyl_tfhe/performance.py": "c3dad1ff16f9066c391228c6baa7ccd00a30e2843b0861220c667720c56c080b",
+    "veyl_tfhe/polynomial_transform.py": "14e6a0eaf6daeb46f8ca552e0d6147130b7de72e4dbce90c205c0edbce550980",
+    "veyl_tfhe/polynomial_transform_fft.py": "dd170518e362f02aedc92bb8c61a1639e62d1cccb1c7bc649225622292476b0b",
+    "veyl_tfhe/polynomial_transform_ntt.py": "5adf39f1c78446b883c23057b0e677b16e6064c8681c5656d5b47671b860fd43",
+    "veyl_tfhe/polynomials.py": "dfedb58f9f22aad6e9391b0a7ace59e74d454dd050e567832743fb2d53ac6bf8",
+    "veyl_tfhe/polynomials_cpu.py": "732dc424356d7c4bb96f4813c8ce6f8df3d9dc0862b4fc1dc011714a7a858846",
+    "veyl_tfhe/random_numbers.py": "fc922e41825fd689f99419fb30cfd3bad0221c0a32df77b5259aca130ef2fa0c",
+    "veyl_tfhe/tgsw.py": "0eb081bb48fca29e8cdeff7bd7cf54683fe31ad8a6dbc7ae614cfdb894cb5ac5",
+    "veyl_tfhe/tgsw_cpu.py": "5d078a35c12a8a04e5b06c2eb33a2ce11e20fcfba1d26daffab308f8c9b26a03",
+    "veyl_tfhe/tlwe.py": "ffcadc26e1488b981d3195cb8dea87ecaab378f555e75d054bb4551efd1ebf8e",
+    "veyl_tfhe/tlwe_cpu.py": "8a56aa341df0667a7a8375786766337eb2c3658a8cd0934e986f9cd5a2fcd217",
+    "veyl_tfhe/transform/__init__.py": "d33c47d2586cc42e07b2018da577bdcb63e40d1b28a6215992f6fc259052a5fa",
+    "veyl_tfhe/transform/batch.py": "42251f2f66a13425567e40da8405d732f8532dd4fc51024d22dd4dc57b3783bf",
+    "veyl_tfhe/transform/fft.py": "cc291472ac2bafdac4a28cd7c562a8570e9bd54329177157681185183128a611",
+    "veyl_tfhe/transform/ntt.py": "56b472cdf9ee50d79fee8b144eee014ea80c567ba0097d5c91f4cc53f4ea2ab8",
+    "veyl_tfhe/transform/ntt_cpu.py": "5a0add9b5a825b4ddb6ed0b839a4325da92d87b5f549f28a75e89e832356ce35",
+    "veyl_tfhe/transform_bench.py": "f0afc5eed7fcb1bb00278cc5e98aaa3f8bfc687a6fb2a7ea8d4107bad0b9a0f1",
+    "veyl_tfhe/utils.py": "f6059820789ad1a47def4ff978ae243a12e3513f762da24d11229cf986a366bb"
+  },
+  "cpu_binary_sha256": "6932d7d4281c624fe490080909817243b384756aec90a4d4da7f382aae7617ce",
+  "cpu": "{\n   \"lscpu\": [\n      {\n         \"field\": \"Architecture:\",\n         \"data\": \"x86_64\"\n      },{\n         \"field\": \"CPU op-mode(s):\",\n         \"data\": \"32-bit, 64-bit\"\n      },{\n         \"field\": \"Address sizes:\",\n         \"data\": \"39 bits physical, 48 bits virtual\"\n      },{\n         \"field\": \"Byte Order:\",\n         \"data\": \"Little Endian\"\n      },{\n         \"field\": \"CPU(s):\",\n         \"data\": \"8\"\n      },{\n         \"field\": \"On-line CPU(s) list:\",\n         \"data\": \"0-7\"\n      },{\n         \"field\": \"Vendor ID:\",\n         \"data\": \"GenuineIntel\"\n      },{\n         \"field\": \"Model name:\",\n         \"data\": \"Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz\"\n      },{\n         \"field\": \"CPU family:\",\n         \"data\": \"6\"\n      },{\n         \"field\": \"Model:\",\n         \"data\": \"165\"\n      },{\n         \"field\": \"Thread(s) per core:\",\n         \"data\": \"2\"\n      },{\n         \"field\": \"Core(s) per socket:\",\n         \"data\": \"4\"\n      },{\n         \"field\": \"Socket(s):\",\n         \"data\": \"1\"\n      },{\n         \"field\": \"Stepping:\",\n         \"data\": \"2\"\n      },{\n         \"field\": \"CPU(s) scaling MHz:\",\n         \"data\": \"63%\"\n      },{\n         \"field\": \"CPU max MHz:\",\n         \"data\": \"4500,0000\"\n      },{\n         \"field\": \"CPU min MHz:\",\n         \"data\": \"800,0000\"\n      },{\n         \"field\": \"BogoMIPS:\",\n         \"data\": \"4999,90\"\n      },{\n         \"field\": \"Flags:\",\n         \"data\": \"fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow flexpriority ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid mpx rdseed adx smap clflushopt intel_pt xsaveopt xsavec xgetbv1 xsaves dtherm ida arat pln pts hwp hwp_notify hwp_act_window hwp_epp vnmi pku ospke md_clear flush_l1d arch_capabilities\"\n      },{\n         \"field\": \"Virtualization:\",\n         \"data\": \"VT-x\"\n      },{\n         \"field\": \"L1d cache:\",\n         \"data\": \"128 KiB (4 instances)\"\n      },{\n         \"field\": \"L1i cache:\",\n         \"data\": \"128 KiB (4 instances)\"\n      },{\n         \"field\": \"L2 cache:\",\n         \"data\": \"1 MiB (4 instances)\"\n      },{\n         \"field\": \"L3 cache:\",\n         \"data\": \"8 MiB (1 instance)\"\n      },{\n         \"field\": \"NUMA node(s):\",\n         \"data\": \"1\"\n      },{\n         \"field\": \"NUMA node0 CPU(s):\",\n         \"data\": \"0-7\"\n      },{\n         \"field\": \"Vulnerability Gather data sampling:\",\n         \"data\": \"Vulnerable\"\n      },{\n         \"field\": \"Vulnerability Ghostwrite:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Indirect target selection:\",\n         \"data\": \"Mitigation; Aligned branch/return thunks\"\n      },{\n         \"field\": \"Vulnerability Itlb multihit:\",\n         \"data\": \"KVM: Mitigation: Split huge pages\"\n      },{\n         \"field\": \"Vulnerability L1tf:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Mds:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Meltdown:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Mmio stale data:\",\n         \"data\": \"Mitigation; Clear CPU buffers; SMT vulnerable\"\n      },{\n         \"field\": \"Vulnerability Old microcode:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Reg file data sampling:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Retbleed:\",\n         \"data\": \"Mitigation; Enhanced IBRS\"\n      },{\n         \"field\": \"Vulnerability Spec rstack overflow:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Spec store bypass:\",\n         \"data\": \"Mitigation; Speculative Store Bypass disabled via prctl\"\n      },{\n         \"field\": \"Vulnerability Spectre v1:\",\n         \"data\": \"Mitigation; usercopy/swapgs barriers and __user pointer sanitization\"\n      },{\n         \"field\": \"Vulnerability Spectre v2:\",\n         \"data\": \"Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI SW loop, KVM SW loop\"\n      },{\n         \"field\": \"Vulnerability Srbds:\",\n         \"data\": \"Mitigation; Microcode\"\n      },{\n         \"field\": \"Vulnerability Tsa:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Tsx async abort:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Vmscape:\",\n         \"data\": \"Mitigation; IBPB before exit to userspace\"\n      }\n   ]\n}\n",
+  "gpu": {
+    "device_id": 0,
+    "name": "NVIDIA GeForce GTX 1650 Ti",
+    "major": 7,
+    "minor": 5,
+    "multiprocessors": 16,
+    "total_global_mem": 3896180736,
+    "max_threads_per_block": 1024,
+    "warp_size": 32
+  },
+  "python": "3.12.3",
+  "rustc": "rustc 1.93.1 (01f6ddf75 2026-02-11)",
+  "cpu_build": "TFHE-rs =1.8.1; boolean only; --release; -Ctarget-cpu=native; Cargo.lock",
+  "parameters": {
+    "generated_at_utc": "2026-12-03T16:21:37.025761+00:00",
+    "source_commit": "v0.1.0",
+    "estimator_commit": "53da5982597709ba0fdf94ea37a84d822310fd84",
+    "security_profile": "conservative-128",
+    "instances": [
+      {
+        "degree": 2048,
+        "lwe_dimension": 1152,
+        "tlwe_dimension": 2048,
+        "modulus": 4294967296,
+        "secret_distribution": "binary",
+        "lwe_noise_stddev_torus": 3.374714376692653e-06,
+        "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+        "bootstrap_decomp_length": 2,
+        "bootstrap_log2_base": 10,
+        "keyswitch_decomp_length": 14
+      }
+    ]
+  },
+  "iterations": 3,
+  "warmups": 2,
+  "cpu_workers": [
+    1,
+    4,
+    8
+  ],
+  "method": "Persistent CPU process. Rotating CPU-worker/GPU order. Evaluation timings exclude IPC, encryption, and verification. Each output is verified.",
+  "cpu_keyswitch": {
+    "ks_base_log": 3,
+    "ks_level": 5
+  },
+  "limits": "Same LWE/GLWE parameters, encoding, and plaintexts. Independent secure keys. Each library uses its own key-switch decomposition; equal implementation failure rates are not established.",
+  "runs": [
+    {
+      "cpu_setup": {
+        "keygen_ms": 1052.124472,
+        "parameters": {
+          "encryption_key_choice": "Small",
+          "glwe_dimension": 1,
+          "glwe_noise_distribution": {
+            "Gaussian": {
+              "mean": 0.0,
+              "std": 9.313225746198247e-10
+            }
+          },
+          "ks_base_log": 3,
+          "ks_level": 5,
+          "lwe_dimension": 1152,
+          "lwe_noise_distribution": {
+            "Gaussian": {
+              "mean": 0.0,
+              "std": 3.374714376692653e-06
+            }
+          },
+          "pbs_base_log": 10,
+          "pbs_level": 2,
+          "polynomial_size": 2048
+        },
+        "tfhe_rs_version": "1.8.1",
+        "worker_counts": [
+          1,
+          4,
+          8
+        ]
+      },
+      "gpu_keygen_ms": 1369.5086420002553,
+      "gpu_memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 8914,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      },
+      "cpu_peak_rss": "VmHWM:\t  272792 kB",
+      "plan": {
+        "device": {
+          "device_id": 0,
+          "name": "NVIDIA GeForce GTX 1650 Ti",
+          "major": 7,
+          "minor": 5,
+          "multiprocessors": 16,
+          "total_global_mem": 3896180736,
+          "max_threads_per_block": 1024,
+          "warp_size": 32
+        },
+        "memory": {
+          "device_id": 0,
+          "free_bytes": 3828350976,
+          "total_bytes": 3896180736
+        },
+        "estimate": {
+          "tlwe_polynomial_degree": 2048,
+          "lwe_dimension": 1152,
+          "tlwe_mask_size": 1,
+          "bootstrap_decomp_length": 2,
+          "keyswitch_decomp_length": 14,
+          "bootstrap_key_bytes": 150994944,
+          "keyswitch_key_bytes": 132349952,
+          "keyswitch_temp_bytes": 16997376,
+          "bootstrap_temp_bytes": 218122240,
+          "cloud_key_resident_bytes": 283344896,
+          "keygen_peak_bytes": 301543552,
+          "gate_workspace_fixed_bytes": 9216,
+          "gate_workspace_per_sample_bytes": 50180,
+          "ntt_table_bytes": 139904,
+          "expected_graph_runtime_overhead_bytes": 8388608,
+          "workspace_cache_budget_bytes": 67108864
+        },
+        "batch_size": 32,
+        "memory_fraction": 0.8,
+        "reserved_bytes": 536870912,
+        "usable_bytes": 2525809868,
+        "recommended_max_batch_size": 43180,
+        "can_build_keys": true,
+        "fits_requested_batch": true
+      },
+      "results": [
+        {
+          "keyset": 0,
+          "batch": 1,
+          "workload": "nand",
+          "depth": null,
+          "bootstrapped_gates_per_item": 1,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 74.58842300002289,
+              "correctness": "passed",
+              "decryption_ms": 13.16590999977052
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.002703,
+              "elapsed_ms": 29.576218,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.002143,
+              "elapsed_ms": 30.36476,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.002286,
+              "elapsed_ms": 29.374219,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.5995149999289424,
+            "cpu": 0.065551
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 14.195496666616236,
+              "median_ms": 14.218988999346038,
+              "min_ms": 14.094811000177287,
+              "max_ms": 14.272690000325383,
+              "p90_ms": 14.272690000325383,
+              "ms_per_sample": 14.218988999346038,
+              "samples_per_second": 70.32848819603082,
+              "samples_ms": [
+                14.094811000177287,
+                14.218988999346038,
+                14.272690000325383
+              ],
+              "decryption_samples_ms": [
+                0.2924820000771433,
+                0.3650449998531258,
+                0.34556300033727894
+              ],
+              "bootstrapped_gates_per_second": 70.32848819603082
+            },
+            "cpu_1": {
+              "avg_ms": 29.949388666666664,
+              "median_ms": 29.695580999999997,
+              "min_ms": 29.26947,
+              "max_ms": 30.883115,
+              "p90_ms": 30.883115,
+              "ms_per_sample": 29.695580999999997,
+              "samples_per_second": 33.67504410841465,
+              "samples_ms": [
+                29.26947,
+                29.695580999999997,
+                30.883115
+              ],
+              "decryption_samples_ms": [
+                0.002791,
+                0.00217,
+                0.002679
+              ],
+              "bootstrapped_gates_per_second": 33.67504410841465
+            },
+            "cpu_4": {
+              "avg_ms": 32.46860366666667,
+              "median_ms": 32.571699,
+              "min_ms": 32.242674,
+              "max_ms": 32.591438000000004,
+              "p90_ms": 32.591438000000004,
+              "ms_per_sample": 32.571699,
+              "samples_per_second": 30.701499482725783,
+              "samples_ms": [
+                32.571699,
+                32.242674,
+                32.591438000000004
+              ],
+              "decryption_samples_ms": [
+                0.0043749999999999995,
+                0.003515,
+                0.003125
+              ],
+              "bootstrapped_gates_per_second": 30.701499482725783
+            },
+            "cpu_8": {
+              "avg_ms": 30.668097000000003,
+              "median_ms": 31.101162000000002,
+              "min_ms": 29.433098,
+              "max_ms": 31.470031000000002,
+              "p90_ms": 31.470031000000002,
+              "ms_per_sample": 31.101162000000002,
+              "samples_per_second": 32.153139487199866,
+              "samples_ms": [
+                31.101162000000002,
+                31.470031000000002,
+                29.433098
+              ],
+              "decryption_samples_ms": [
+                0.002665,
+                0.003963,
+                0.001997
+              ],
+              "bootstrapped_gates_per_second": 32.153139487199866
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 2.088445317832777,
+          "gpu_speedup_over_cpu_4": 2.2907183486461693,
+          "gpu_speedup_over_cpu_8": 2.1872977045998425,
+          "gpu_speedup_over_best_cpu": 2.088445317832777
+        },
+        {
+          "keyset": 0,
+          "batch": 1,
+          "workload": "eligibility",
+          "depth": null,
+          "bootstrapped_gates_per_item": 2,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 28.07233699968492,
+              "correctness": "passed",
+              "decryption_ms": 0.35459799983073026
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.0024389999999999998,
+              "elapsed_ms": 59.282429,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.002635,
+              "elapsed_ms": 64.404667,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.0023539999999999998,
+              "elapsed_ms": 58.199284,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.5995149999289424,
+            "cpu": 0.065551
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 28.10442500018932,
+              "median_ms": 28.134299000157625,
+              "min_ms": 27.994191000288993,
+              "max_ms": 28.184785000121337,
+              "p90_ms": 28.184785000121337,
+              "ms_per_sample": 28.134299000157625,
+              "samples_per_second": 35.54380366805647,
+              "samples_ms": [
+                27.994191000288993,
+                28.184785000121337,
+                28.134299000157625
+              ],
+              "decryption_samples_ms": [
+                0.4145920001974446,
+                0.3801749999183812,
+                0.3630960000009509
+              ],
+              "bootstrapped_gates_per_second": 71.08760733611294
+            },
+            "cpu_1": {
+              "avg_ms": 60.727244000000006,
+              "median_ms": 60.620551,
+              "min_ms": 59.064031,
+              "max_ms": 62.497150000000005,
+              "p90_ms": 62.497150000000005,
+              "ms_per_sample": 60.620551,
+              "samples_per_second": 16.496055933242836,
+              "samples_ms": [
+                62.497150000000005,
+                60.620551,
+                59.064031
+              ],
+              "decryption_samples_ms": [
+                0.002222,
+                0.002434,
+                0.0020499999999999997
+              ],
+              "bootstrapped_gates_per_second": 32.99211186648567
+            },
+            "cpu_4": {
+              "avg_ms": 66.23074033333334,
+              "median_ms": 67.360076,
+              "min_ms": 63.788987000000006,
+              "max_ms": 67.543158,
+              "p90_ms": 67.543158,
+              "ms_per_sample": 67.360076,
+              "samples_per_second": 14.845588950938831,
+              "samples_ms": [
+                67.543158,
+                63.788987000000006,
+                67.360076
+              ],
+              "decryption_samples_ms": [
+                0.003428,
+                0.002644,
+                0.002526
+              ],
+              "bootstrapped_gates_per_second": 29.691177901877662
+            },
+            "cpu_8": {
+              "avg_ms": 60.29128166666666,
+              "median_ms": 59.285398,
+              "min_ms": 58.651109,
+              "max_ms": 62.937338,
+              "p90_ms": 62.937338,
+              "ms_per_sample": 59.285398,
+              "samples_per_second": 16.867559866933846,
+              "samples_ms": [
+                58.651109,
+                62.937338,
+                59.285398
+              ],
+              "decryption_samples_ms": [
+                0.001882,
+                0.003293,
+                0.0027310000000000004
+              ],
+              "bootstrapped_gates_per_second": 33.73511973386769
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 2.154684962993404,
+          "gpu_speedup_over_cpu_4": 2.3942333164093625,
+          "gpu_speedup_over_cpu_8": 2.1072285468945875,
+          "gpu_speedup_over_best_cpu": 2.1072285468945875
+        },
+        {
+          "keyset": 0,
+          "batch": 1,
+          "workload": "chain",
+          "depth": 4,
+          "bootstrapped_gates_per_item": 4,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 55.92990100012685,
+              "correctness": "passed",
+              "decryption_ms": 0.3825650001090253
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.0024289999999999997,
+              "elapsed_ms": 120.552354,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.002897,
+              "elapsed_ms": 132.839679,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.0033900000000000002,
+              "elapsed_ms": 123.986217,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.5995149999289424,
+            "cpu": 0.065551
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 49.634736999905726,
+              "median_ms": 47.66134300007252,
+              "min_ms": 47.23895999995875,
+              "max_ms": 54.00390799968591,
+              "p90_ms": 54.00390799968591,
+              "ms_per_sample": 47.66134300007252,
+              "samples_per_second": 20.98136428926223,
+              "samples_ms": [
+                54.00390799968591,
+                47.66134300007252,
+                47.23895999995875
+              ],
+              "decryption_samples_ms": [
+                0.29025799994997215,
+                0.48005799999373266,
+                0.44707199958793353
+              ],
+              "bootstrapped_gates_per_second": 83.92545715704892
+            },
+            "cpu_1": {
+              "avg_ms": 119.503393,
+              "median_ms": 118.520848,
+              "min_ms": 118.021986,
+              "max_ms": 121.96734500000001,
+              "p90_ms": 121.96734500000001,
+              "ms_per_sample": 118.520848,
+              "samples_per_second": 8.437334164197003,
+              "samples_ms": [
+                121.96734500000001,
+                118.520848,
+                118.021986
+              ],
+              "decryption_samples_ms": [
+                0.002177,
+                0.002244,
+                0.002215
+              ],
+              "bootstrapped_gates_per_second": 33.74933665678801
+            },
+            "cpu_4": {
+              "avg_ms": 135.134546,
+              "median_ms": 136.425324,
+              "min_ms": 130.567598,
+              "max_ms": 138.41071599999998,
+              "p90_ms": 138.41071599999998,
+              "ms_per_sample": 136.425324,
+              "samples_per_second": 7.330017409377749,
+              "samples_ms": [
+                138.41071599999998,
+                130.567598,
+                136.425324
+              ],
+              "decryption_samples_ms": [
+                0.002913,
+                0.002488,
+                0.003025
+              ],
+              "bootstrapped_gates_per_second": 29.320069637510997
+            },
+            "cpu_8": {
+              "avg_ms": 117.25821266666667,
+              "median_ms": 117.349001,
+              "min_ms": 117.02330099999999,
+              "max_ms": 117.40233599999999,
+              "p90_ms": 117.40233599999999,
+              "ms_per_sample": 117.349001,
+              "samples_per_second": 8.521589374246142,
+              "samples_ms": [
+                117.02330099999999,
+                117.349001,
+                117.40233599999999
+              ],
+              "decryption_samples_ms": [
+                0.003561,
+                0.002665,
+                0.003179
+              ],
+              "bootstrapped_gates_per_second": 34.08635749698457
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 2.486729087760277,
+          "gpu_speedup_over_cpu_4": 2.8623894211246292,
+          "gpu_speedup_over_cpu_8": 2.462142138961998,
+          "gpu_speedup_over_best_cpu": 2.462142138961998
+        },
+        {
+          "keyset": 0,
+          "batch": 4,
+          "workload": "nand",
+          "depth": null,
+          "bootstrapped_gates_per_item": 1,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 17.743925999639032,
+              "correctness": "passed",
+              "decryption_ms": 0.31122000018513063
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.002746,
+              "elapsed_ms": 117.73663099999999,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.0055910000000000005,
+              "elapsed_ms": 33.730544,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.004915,
+              "elapsed_ms": 49.449408,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.7650190002314048,
+            "cpu": 0.282701
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 14.82272333335762,
+              "median_ms": 14.746328999535763,
+              "min_ms": 14.738937000402075,
+              "max_ms": 14.982904000135022,
+              "p90_ms": 14.982904000135022,
+              "ms_per_sample": 3.6865822498839407,
+              "samples_per_second": 271.253950737565,
+              "samples_ms": [
+                14.982904000135022,
+                14.738937000402075,
+                14.746328999535763
+              ],
+              "decryption_samples_ms": [
+                0.29781800003547687,
+                0.34274300014658365,
+                0.33817599978647195
+              ],
+              "bootstrapped_gates_per_second": 271.253950737565
+            },
+            "cpu_1": {
+              "avg_ms": 121.50308666666666,
+              "median_ms": 121.75569899999999,
+              "min_ms": 120.036727,
+              "max_ms": 122.71683399999999,
+              "p90_ms": 122.71683399999999,
+              "ms_per_sample": 30.438924749999998,
+              "samples_per_second": 32.85267164373144,
+              "samples_ms": [
+                121.75569899999999,
+                122.71683399999999,
+                120.036727
+              ],
+              "decryption_samples_ms": [
+                0.003231,
+                0.002746,
+                0.002703
+              ],
+              "bootstrapped_gates_per_second": 32.85267164373144
+            },
+            "cpu_4": {
+              "avg_ms": 37.769205,
+              "median_ms": 37.227892999999995,
+              "min_ms": 33.822571,
+              "max_ms": 42.257151,
+              "p90_ms": 42.257151,
+              "ms_per_sample": 9.306973249999999,
+              "samples_per_second": 107.44631720092245,
+              "samples_ms": [
+                33.822571,
+                42.257151,
+                37.227892999999995
+              ],
+              "decryption_samples_ms": [
+                0.00639,
+                0.005726,
+                0.006908
+              ],
+              "bootstrapped_gates_per_second": 107.44631720092245
+            },
+            "cpu_8": {
+              "avg_ms": 58.55899766666666,
+              "median_ms": 56.339856,
+              "min_ms": 55.820812999999994,
+              "max_ms": 63.516324,
+              "p90_ms": 63.516324,
+              "ms_per_sample": 14.084964,
+              "samples_per_second": 70.99769655073311,
+              "samples_ms": [
+                56.339856,
+                63.516324,
+                55.820812999999994
+              ],
+              "decryption_samples_ms": [
+                0.004553000000000001,
+                0.0056370000000000005,
+                0.005826
+              ],
+              "bootstrapped_gates_per_second": 70.99769655073311
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 8.256678594640947,
+          "gpu_speedup_over_cpu_4": 2.524553263471335,
+          "gpu_speedup_over_cpu_8": 3.8206021309963765,
+          "gpu_speedup_over_best_cpu": 2.524553263471335
+        },
+        {
+          "keyset": 0,
+          "batch": 4,
+          "workload": "eligibility",
+          "depth": null,
+          "bootstrapped_gates_per_item": 2,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 29.05169499990734,
+              "correctness": "passed",
+              "decryption_ms": 0.4787560001204838
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.0030139999999999998,
+              "elapsed_ms": 242.941105,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.006247,
+              "elapsed_ms": 72.47645,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.003822,
+              "elapsed_ms": 104.942139,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.7650190002314048,
+            "cpu": 0.282701
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 29.042193666403666,
+              "median_ms": 29.085292999297963,
+              "min_ms": 28.907021999657445,
+              "max_ms": 29.134266000255593,
+              "p90_ms": 29.134266000255593,
+              "ms_per_sample": 7.271323249824491,
+              "samples_per_second": 137.526549933554,
+              "samples_ms": [
+                28.907021999657445,
+                29.134266000255593,
+                29.085292999297963
+              ],
+              "decryption_samples_ms": [
+                0.2632850000736653,
+                0.33396599974366836,
+                0.3870680002364679
+              ],
+              "bootstrapped_gates_per_second": 275.053099867108
+            },
+            "cpu_1": {
+              "avg_ms": 243.68852433333333,
+              "median_ms": 243.799153,
+              "min_ms": 243.321225,
+              "max_ms": 243.945195,
+              "p90_ms": 243.945195,
+              "ms_per_sample": 60.94978825,
+              "samples_per_second": 16.406947894523654,
+              "samples_ms": [
+                243.945195,
+                243.799153,
+                243.321225
+              ],
+              "decryption_samples_ms": [
+                0.003316,
+                0.002721,
+                0.002631
+              ],
+              "bootstrapped_gates_per_second": 32.81389578904731
+            },
+            "cpu_4": {
+              "avg_ms": 76.41412566666668,
+              "median_ms": 73.524303,
+              "min_ms": 73.29409100000001,
+              "max_ms": 82.423983,
+              "p90_ms": 82.423983,
+              "ms_per_sample": 18.38107575,
+              "samples_per_second": 54.403779931106584,
+              "samples_ms": [
+                73.29409100000001,
+                73.524303,
+                82.423983
+              ],
+              "decryption_samples_ms": [
+                0.006171,
+                0.006339,
+                0.006249
+              ],
+              "bootstrapped_gates_per_second": 108.80755986221317
+            },
+            "cpu_8": {
+              "avg_ms": 97.11184766666668,
+              "median_ms": 101.682663,
+              "min_ms": 84.28831100000001,
+              "max_ms": 105.364569,
+              "p90_ms": 105.364569,
+              "ms_per_sample": 25.42066575,
+              "samples_per_second": 39.3380728040138,
+              "samples_ms": [
+                105.364569,
+                84.28831100000001,
+                101.682663
+              ],
+              "decryption_samples_ms": [
+                0.0054,
+                0.0049099999999999994,
+                0.004751
+              ],
+              "bootstrapped_gates_per_second": 78.6761456080276
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 8.382214097203168,
+          "gpu_speedup_over_cpu_4": 2.5278859319648137,
+          "gpu_speedup_over_cpu_8": 3.496016457611561,
+          "gpu_speedup_over_best_cpu": 2.5278859319648137
+        },
+        {
+          "keyset": 0,
+          "batch": 4,
+          "workload": "chain",
+          "depth": 4,
+          "bootstrapped_gates_per_item": 4,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 57.79739599984168,
+              "correctness": "passed",
+              "decryption_ms": 0.321186000292073
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.002925,
+              "elapsed_ms": 482.27149000000003,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.005536,
+              "elapsed_ms": 156.761698,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.00368,
+              "elapsed_ms": 190.47505,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.7650190002314048,
+            "cpu": 0.282701
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 52.779045333712325,
+              "median_ms": 57.636227999864786,
+              "min_ms": 42.252693000591535,
+              "max_ms": 58.44821500068065,
+              "p90_ms": 58.44821500068065,
+              "ms_per_sample": 14.409056999966197,
+              "samples_per_second": 69.40079423673221,
+              "samples_ms": [
+                57.636227999864786,
+                42.252693000591535,
+                58.44821500068065
+              ],
+              "decryption_samples_ms": [
+                0.44798599992645904,
+                0.3718959997058846,
+                0.3828749995591352
+              ],
+              "bootstrapped_gates_per_second": 277.60317694692884
+            },
+            "cpu_1": {
+              "avg_ms": 482.9525586666667,
+              "median_ms": 480.772043,
+              "min_ms": 480.210741,
+              "max_ms": 487.874892,
+              "p90_ms": 487.874892,
+              "ms_per_sample": 120.19301075,
+              "samples_per_second": 8.319951332943875,
+              "samples_ms": [
+                480.210741,
+                487.874892,
+                480.772043
+              ],
+              "decryption_samples_ms": [
+                0.0032949999999999998,
+                0.002777,
+                0.003238
+              ],
+              "bootstrapped_gates_per_second": 33.2798053317755
+            },
+            "cpu_4": {
+              "avg_ms": 169.00798633333332,
+              "median_ms": 170.960351,
+              "min_ms": 156.567182,
+              "max_ms": 179.49642599999999,
+              "p90_ms": 179.49642599999999,
+              "ms_per_sample": 42.74008775,
+              "samples_per_second": 23.397237877687793,
+              "samples_ms": [
+                179.49642599999999,
+                156.567182,
+                170.960351
+              ],
+              "decryption_samples_ms": [
+                0.0045249999999999995,
+                0.006256,
+                0.0065769999999999995
+              ],
+              "bootstrapped_gates_per_second": 93.58895151075117
+            },
+            "cpu_8": {
+              "avg_ms": 192.02205566666666,
+              "median_ms": 192.801906,
+              "min_ms": 182.795628,
+              "max_ms": 200.468633,
+              "p90_ms": 200.468633,
+              "ms_per_sample": 48.2004765,
+              "samples_per_second": 20.746682867336382,
+              "samples_ms": [
+                192.801906,
+                182.795628,
+                200.468633
+              ],
+              "decryption_samples_ms": [
+                0.005809,
+                0.004991,
+                0.006109000000000001
+              ],
+              "bootstrapped_gates_per_second": 82.98673146934553
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 8.341490407754094,
+          "gpu_speedup_over_cpu_4": 2.9661960355976293,
+          "gpu_speedup_over_cpu_8": 3.345151351688947,
+          "gpu_speedup_over_best_cpu": 2.9661960355976293
+        },
+        {
+          "keyset": 0,
+          "batch": 32,
+          "workload": "nand",
+          "depth": null,
+          "bootstrapped_gates_per_item": 1,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 50.067006000062975,
+              "correctness": "passed",
+              "decryption_ms": 0.5497239999385783
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.009694000000000001,
+              "elapsed_ms": 969.763116,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.021481999999999998,
+              "elapsed_ms": 323.447127,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.025485999999999998,
+              "elapsed_ms": 367.95353,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.964225999676273,
+            "cpu": 2.0747999999999998
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 42.186300333014515,
+              "median_ms": 41.7754589998367,
+              "min_ms": 41.618789999120054,
+              "max_ms": 43.16465200008679,
+              "p90_ms": 43.16465200008679,
+              "ms_per_sample": 1.305483093744897,
+              "samples_per_second": 765.9999618466212,
+              "samples_ms": [
+                41.618789999120054,
+                43.16465200008679,
+                41.7754589998367
+              ],
+              "decryption_samples_ms": [
+                0.4688990002250648,
+                0.3408520005905302,
+                0.3535589994498878
+              ],
+              "bootstrapped_gates_per_second": 765.9999618466212
+            },
+            "cpu_1": {
+              "avg_ms": 962.284075,
+              "median_ms": 961.426318,
+              "min_ms": 960.145935,
+              "max_ms": 965.279972,
+              "p90_ms": 965.279972,
+              "ms_per_sample": 30.0445724375,
+              "samples_per_second": 33.28388187517871,
+              "samples_ms": [
+                960.145935,
+                965.279972,
+                961.426318
+              ],
+              "decryption_samples_ms": [
+                0.009721,
+                0.009414,
+                0.009391
+              ],
+              "bootstrapped_gates_per_second": 33.28388187517871
+            },
+            "cpu_4": {
+              "avg_ms": 345.02393333333333,
+              "median_ms": 346.50497,
+              "min_ms": 341.462666,
+              "max_ms": 347.10416399999997,
+              "p90_ms": 347.10416399999997,
+              "ms_per_sample": 10.8282803125,
+              "samples_per_second": 92.35076772491892,
+              "samples_ms": [
+                346.50497,
+                347.10416399999997,
+                341.462666
+              ],
+              "decryption_samples_ms": [
+                0.016871,
+                0.012666,
+                0.016714999999999997
+              ],
+              "bootstrapped_gates_per_second": 92.35076772491892
+            },
+            "cpu_8": {
+              "avg_ms": 359.873498,
+              "median_ms": 358.74568600000003,
+              "min_ms": 355.089406,
+              "max_ms": 365.785402,
+              "p90_ms": 365.785402,
+              "ms_per_sample": 11.210802687500001,
+              "samples_per_second": 89.19967890568584,
+              "samples_ms": [
+                365.785402,
+                358.74568600000003,
+                355.089406
+              ],
+              "decryption_samples_ms": [
+                0.014587,
+                0.017204999999999998,
+                0.016595
+              ],
+              "bootstrapped_gates_per_second": 89.19967890568584
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 23.01414134082305,
+          "gpu_speedup_over_cpu_4": 8.29446230623952,
+          "gpu_speedup_over_cpu_8": 8.587474430894998,
+          "gpu_speedup_over_best_cpu": 8.29446230623952
+        },
+        {
+          "keyset": 0,
+          "batch": 32,
+          "workload": "eligibility",
+          "depth": null,
+          "bootstrapped_gates_per_item": 2,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 83.07612399948994,
+              "correctness": "passed",
+              "decryption_ms": 0.3962139999202918
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.009937,
+              "elapsed_ms": 1925.890546,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.016866000000000003,
+              "elapsed_ms": 690.844291,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.011704,
+              "elapsed_ms": 714.260572,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.964225999676273,
+            "cpu": 2.0747999999999998
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 83.90725099980045,
+              "median_ms": 83.02679200005514,
+              "min_ms": 82.73908599949209,
+              "max_ms": 85.95587499985413,
+              "p90_ms": 85.95587499985413,
+              "ms_per_sample": 2.594587250001723,
+              "samples_per_second": 385.41775767969875,
+              "samples_ms": [
+                82.73908599949209,
+                85.95587499985413,
+                83.02679200005514
+              ],
+              "decryption_samples_ms": [
+                0.33252499997615814,
+                0.4462810002223705,
+                0.38665500051138224
+              ],
+              "bootstrapped_gates_per_second": 770.8355153593975
+            },
+            "cpu_1": {
+              "avg_ms": 2111.212713666667,
+              "median_ms": 2183.0779310000003,
+              "min_ms": 1914.874797,
+              "max_ms": 2235.685413,
+              "p90_ms": 2235.685413,
+              "ms_per_sample": 68.22118534375001,
+              "samples_per_second": 14.658203239378539,
+              "samples_ms": [
+                2183.0779310000003,
+                1914.874797,
+                2235.685413
+              ],
+              "decryption_samples_ms": [
+                0.009340000000000001,
+                0.009425000000000001,
+                0.010196
+              ],
+              "bootstrapped_gates_per_second": 29.316406478757077
+            },
+            "cpu_4": {
+              "avg_ms": 687.5238046666667,
+              "median_ms": 678.644794,
+              "min_ms": 675.1221240000001,
+              "max_ms": 708.804496,
+              "p90_ms": 708.804496,
+              "ms_per_sample": 21.2076498125,
+              "samples_per_second": 47.15279669558623,
+              "samples_ms": [
+                678.644794,
+                675.1221240000001,
+                708.804496
+              ],
+              "decryption_samples_ms": [
+                0.015842,
+                0.015705,
+                0.013046
+              ],
+              "bootstrapped_gates_per_second": 94.30559339117247
+            },
+            "cpu_8": {
+              "avg_ms": 709.230835,
+              "median_ms": 708.4664290000001,
+              "min_ms": 705.103103,
+              "max_ms": 714.122973,
+              "p90_ms": 714.122973,
+              "ms_per_sample": 22.139575906250002,
+              "samples_per_second": 45.16798353475687,
+              "samples_ms": [
+                705.103103,
+                714.122973,
+                708.4664290000001
+              ],
+              "decryption_samples_ms": [
+                0.016906,
+                0.01514,
+                0.012548
+              ],
+              "bootstrapped_gates_per_second": 90.33596706951374
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 26.293656281439254,
+          "gpu_speedup_over_cpu_4": 8.173804836390033,
+          "gpu_speedup_over_cpu_8": 8.532985701766359,
+          "gpu_speedup_over_best_cpu": 8.173804836390033
+        },
+        {
+          "keyset": 0,
+          "batch": 32,
+          "workload": "chain",
+          "depth": 4,
+          "bootstrapped_gates_per_item": 4,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 172.58964099983132,
+              "correctness": "passed",
+              "decryption_ms": 0.7080369996401714
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.010499999999999999,
+              "elapsed_ms": 4344.292832,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.012335,
+              "elapsed_ms": 1383.3962669999999,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.015854,
+              "elapsed_ms": 1421.901456,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.964225999676273,
+            "cpu": 2.0747999999999998
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 158.63079033291191,
+              "median_ms": 160.93292400000792,
+              "min_ms": 148.9948969992838,
+              "max_ms": 165.964549999444,
+              "p90_ms": 165.964549999444,
+              "ms_per_sample": 5.029153875000247,
+              "samples_per_second": 198.84060517037784,
+              "samples_ms": [
+                148.9948969992838,
+                165.964549999444,
+                160.93292400000792
+              ],
+              "decryption_samples_ms": [
+                0.4662379997171229,
+                0.4592200002662139,
+                0.44932299988431623
+              ],
+              "bootstrapped_gates_per_second": 795.3624206815114
+            },
+            "cpu_1": {
+              "avg_ms": 4378.007326333333,
+              "median_ms": 4542.098432,
+              "min_ms": 3830.802861,
+              "max_ms": 4761.120686,
+              "p90_ms": 4761.120686,
+              "ms_per_sample": 141.940576,
+              "samples_per_second": 7.045201789233264,
+              "samples_ms": [
+                3830.802861,
+                4542.098432,
+                4761.120686
+              ],
+              "decryption_samples_ms": [
+                0.010526,
+                0.012712,
+                0.01272
+              ],
+              "bootstrapped_gates_per_second": 28.180807156933056
+            },
+            "cpu_4": {
+              "avg_ms": 1549.6546096666668,
+              "median_ms": 1609.666895,
+              "min_ms": 1407.962301,
+              "max_ms": 1631.334633,
+              "p90_ms": 1631.334633,
+              "ms_per_sample": 50.30209046875,
+              "samples_per_second": 19.87988949726148,
+              "samples_ms": [
+                1407.962301,
+                1609.666895,
+                1631.334633
+              ],
+              "decryption_samples_ms": [
+                0.021308,
+                0.014617999999999999,
+                0.011568
+              ],
+              "bootstrapped_gates_per_second": 79.51955798904592
+            },
+            "cpu_8": {
+              "avg_ms": 1710.817954,
+              "median_ms": 1596.4212129999999,
+              "min_ms": 1537.9768519999998,
+              "max_ms": 1998.0557970000002,
+              "p90_ms": 1998.0557970000002,
+              "ms_per_sample": 49.888162906249995,
+              "samples_per_second": 20.044835122095062,
+              "samples_ms": [
+                1998.0557970000002,
+                1537.9768519999998,
+                1596.4212129999999
+              ],
+              "decryption_samples_ms": [
+                0.016371,
+                0.013982,
+                0.016453
+              ],
+              "bootstrapped_gates_per_second": 80.17934048838025
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 28.22355003007201,
+          "gpu_speedup_over_cpu_4": 10.002098110141347,
+          "gpu_speedup_over_cpu_8": 9.919792503117145,
+          "gpu_speedup_over_best_cpu": 9.919792503117145
+        }
+      ]
+    },
+    {
+      "cpu_setup": {
+        "keygen_ms": 1132.970758,
+        "parameters": {
+          "encryption_key_choice": "Small",
+          "glwe_dimension": 1,
+          "glwe_noise_distribution": {
+            "Gaussian": {
+              "mean": 0.0,
+              "std": 9.313225746198247e-10
+            }
+          },
+          "ks_base_log": 3,
+          "ks_level": 5,
+          "lwe_dimension": 1152,
+          "lwe_noise_distribution": {
+            "Gaussian": {
+              "mean": 0.0,
+              "std": 3.374714376692653e-06
+            }
+          },
+          "pbs_base_log": 10,
+          "pbs_level": 2,
+          "polynomial_size": 2048
+        },
+        "tfhe_rs_version": "1.8.1",
+        "worker_counts": [
+          1,
+          4,
+          8
+        ]
+      },
+      "gpu_keygen_ms": 1291.1429610003324,
+      "gpu_memory": {
+        "baseline_used_bytes": 74121216,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 9185,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      },
+      "cpu_peak_rss": "VmHWM:\t  272996 kB",
+      "plan": {
+        "device": {
+          "device_id": 0,
+          "name": "NVIDIA GeForce GTX 1650 Ti",
+          "major": 7,
+          "minor": 5,
+          "multiprocessors": 16,
+          "total_global_mem": 3896180736,
+          "max_threads_per_block": 1024,
+          "warp_size": 32
+        },
+        "memory": {
+          "device_id": 0,
+          "free_bytes": 3822059520,
+          "total_bytes": 3896180736
+        },
+        "estimate": {
+          "tlwe_polynomial_degree": 2048,
+          "lwe_dimension": 1152,
+          "tlwe_mask_size": 1,
+          "bootstrap_decomp_length": 2,
+          "keyswitch_decomp_length": 14,
+          "bootstrap_key_bytes": 150994944,
+          "keyswitch_key_bytes": 132349952,
+          "keyswitch_temp_bytes": 16997376,
+          "bootstrap_temp_bytes": 218122240,
+          "cloud_key_resident_bytes": 283344896,
+          "keygen_peak_bytes": 301543552,
+          "gate_workspace_fixed_bytes": 9216,
+          "gate_workspace_per_sample_bytes": 50180,
+          "ntt_table_bytes": 139904,
+          "expected_graph_runtime_overhead_bytes": 8388608,
+          "workspace_cache_budget_bytes": 67108864
+        },
+        "batch_size": 32,
+        "memory_fraction": 0.8,
+        "reserved_bytes": 536870912,
+        "usable_bytes": 2520776704,
+        "recommended_max_batch_size": 43080,
+        "can_build_keys": true,
+        "fits_requested_batch": true
+      },
+      "results": [
+        {
+          "keyset": 1,
+          "batch": 1,
+          "workload": "nand",
+          "depth": null,
+          "bootstrapped_gates_per_item": 1,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 20.147248999819567,
+              "correctness": "passed",
+              "decryption_ms": 0.6138559992905357
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.002762,
+              "elapsed_ms": 33.085049,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.003231,
+              "elapsed_ms": 34.989345,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.00358,
+              "elapsed_ms": 38.703294,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.9267520001449157,
+            "cpu": 0.075057
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 14.403284333639021,
+              "median_ms": 14.406515000700892,
+              "min_ms": 14.32798099995125,
+              "max_ms": 14.475357000264921,
+              "p90_ms": 14.475357000264921,
+              "ms_per_sample": 14.406515000700892,
+              "samples_per_second": 69.41303986087884,
+              "samples_ms": [
+                14.32798099995125,
+                14.406515000700892,
+                14.475357000264921
+              ],
+              "decryption_samples_ms": [
+                0.48714700005803024,
+                0.46337900039361557,
+                0.8583520002503064
+              ],
+              "bootstrapped_gates_per_second": 69.41303986087884
+            },
+            "cpu_1": {
+              "avg_ms": 32.04214433333333,
+              "median_ms": 30.861669000000003,
+              "min_ms": 30.679531,
+              "max_ms": 34.585233,
+              "p90_ms": 34.585233,
+              "ms_per_sample": 30.861669000000003,
+              "samples_per_second": 32.40265456803389,
+              "samples_ms": [
+                34.585233,
+                30.861669000000003,
+                30.679531
+              ],
+              "decryption_samples_ms": [
+                0.003009,
+                0.003787,
+                0.0028090000000000003
+              ],
+              "bootstrapped_gates_per_second": 32.40265456803389
+            },
+            "cpu_4": {
+              "avg_ms": 36.484487,
+              "median_ms": 36.370722,
+              "min_ms": 34.25198,
+              "max_ms": 38.830759,
+              "p90_ms": 38.830759,
+              "ms_per_sample": 36.370722,
+              "samples_per_second": 27.494642531429538,
+              "samples_ms": [
+                38.830759,
+                34.25198,
+                36.370722
+              ],
+              "decryption_samples_ms": [
+                0.003623,
+                0.003523,
+                0.0030740000000000003
+              ],
+              "bootstrapped_gates_per_second": 27.494642531429538
+            },
+            "cpu_8": {
+              "avg_ms": 35.401598,
+              "median_ms": 32.829302,
+              "min_ms": 31.580416,
+              "max_ms": 41.795076,
+              "p90_ms": 41.795076,
+              "ms_per_sample": 32.829302,
+              "samples_per_second": 30.460592796033254,
+              "samples_ms": [
+                41.795076,
+                31.580416,
+                32.829302
+              ],
+              "decryption_samples_ms": [
+                0.002939,
+                0.00281,
+                0.0048720000000000005
+              ],
+              "bootstrapped_gates_per_second": 30.460592796033254
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 2.142202260470249,
+          "gpu_speedup_over_cpu_4": 2.524602375954943,
+          "gpu_speedup_over_cpu_8": 2.2787816483308294,
+          "gpu_speedup_over_best_cpu": 2.142202260470249
+        },
+        {
+          "keyset": 1,
+          "batch": 1,
+          "workload": "eligibility",
+          "depth": null,
+          "bootstrapped_gates_per_item": 2,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 28.443232999961765,
+              "correctness": "passed",
+              "decryption_ms": 0.4269400005796342
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.002258,
+              "elapsed_ms": 63.973191,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.003079,
+              "elapsed_ms": 68.84241,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.002297,
+              "elapsed_ms": 67.80841,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.9267520001449157,
+            "cpu": 0.075057
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 28.510469999976824,
+              "median_ms": 28.51509799984342,
+              "min_ms": 28.42723899993871,
+              "max_ms": 28.589073000148346,
+              "p90_ms": 28.589073000148346,
+              "ms_per_sample": 28.51509799984342,
+              "samples_per_second": 35.069141267040045,
+              "samples_ms": [
+                28.42723899993871,
+                28.51509799984342,
+                28.589073000148346
+              ],
+              "decryption_samples_ms": [
+                0.4232779992889846,
+                0.4320859998188098,
+                0.3683020004245918
+              ],
+              "bootstrapped_gates_per_second": 70.13828253408009
+            },
+            "cpu_1": {
+              "avg_ms": 62.37161166666667,
+              "median_ms": 62.641417000000004,
+              "min_ms": 61.720085,
+              "max_ms": 62.753333,
+              "p90_ms": 62.753333,
+              "ms_per_sample": 62.641417000000004,
+              "samples_per_second": 15.963878978025033,
+              "samples_ms": [
+                62.753333,
+                61.720085,
+                62.641417000000004
+              ],
+              "decryption_samples_ms": [
+                0.002326,
+                0.002676,
+                0.002598
+              ],
+              "bootstrapped_gates_per_second": 31.927757956050066
+            },
+            "cpu_4": {
+              "avg_ms": 71.050138,
+              "median_ms": 70.966024,
+              "min_ms": 65.38202799999999,
+              "max_ms": 76.802362,
+              "p90_ms": 76.802362,
+              "ms_per_sample": 70.966024,
+              "samples_per_second": 14.09125020164579,
+              "samples_ms": [
+                65.38202799999999,
+                70.966024,
+                76.802362
+              ],
+              "decryption_samples_ms": [
+                0.003196,
+                0.002902,
+                0.006084
+              ],
+              "bootstrapped_gates_per_second": 28.18250040329158
+            },
+            "cpu_8": {
+              "avg_ms": 68.08449066666667,
+              "median_ms": 67.932098,
+              "min_ms": 66.94913500000001,
+              "max_ms": 69.37223900000001,
+              "p90_ms": 69.37223900000001,
+              "ms_per_sample": 67.932098,
+              "samples_per_second": 14.720581719704875,
+              "samples_ms": [
+                66.94913500000001,
+                67.932098,
+                69.37223900000001
+              ],
+              "decryption_samples_ms": [
+                0.003147,
+                0.0032830000000000003,
+                0.004252
+              ],
+              "bootstrapped_gates_per_second": 29.44116343940975
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 2.1967807019405643,
+          "gpu_speedup_over_cpu_4": 2.4887175208161545,
+          "gpu_speedup_over_cpu_8": 2.3823203413284086,
+          "gpu_speedup_over_best_cpu": 2.1967807019405643
+        },
+        {
+          "keyset": 1,
+          "batch": 1,
+          "workload": "chain",
+          "depth": 4,
+          "bootstrapped_gates_per_item": 4,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 56.611998999869684,
+              "correctness": "passed",
+              "decryption_ms": 0.5011100001865998
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.0033629999999999997,
+              "elapsed_ms": 131.441283,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.006633,
+              "elapsed_ms": 141.281675,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.003064,
+              "elapsed_ms": 140.354215,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.9267520001449157,
+            "cpu": 0.075057
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 55.25034799969338,
+              "median_ms": 54.9313079991407,
+              "min_ms": 54.778323999926215,
+              "max_ms": 56.041412000013224,
+              "p90_ms": 56.041412000013224,
+              "ms_per_sample": 54.9313079991407,
+              "samples_per_second": 18.204554677919614,
+              "samples_ms": [
+                56.041412000013224,
+                54.9313079991407,
+                54.778323999926215
+              ],
+              "decryption_samples_ms": [
+                0.4312170003686333,
+                0.5436569999801577,
+                0.4478959999687504
+              ],
+              "bootstrapped_gates_per_second": 72.81821871167845
+            },
+            "cpu_1": {
+              "avg_ms": 125.87019300000001,
+              "median_ms": 126.25441300000001,
+              "min_ms": 124.67652199999999,
+              "max_ms": 126.67964400000001,
+              "p90_ms": 126.67964400000001,
+              "ms_per_sample": 126.25441300000001,
+              "samples_per_second": 7.92051522191149,
+              "samples_ms": [
+                124.67652199999999,
+                126.25441300000001,
+                126.67964400000001
+              ],
+              "decryption_samples_ms": [
+                0.002572,
+                0.002653,
+                0.002299
+              ],
+              "bootstrapped_gates_per_second": 31.68206088764596
+            },
+            "cpu_4": {
+              "avg_ms": 140.75091066666667,
+              "median_ms": 140.70796299999998,
+              "min_ms": 140.436496,
+              "max_ms": 141.108273,
+              "p90_ms": 141.108273,
+              "ms_per_sample": 140.70796299999998,
+              "samples_per_second": 7.106918319896367,
+              "samples_ms": [
+                140.70796299999998,
+                141.108273,
+                140.436496
+              ],
+              "decryption_samples_ms": [
+                0.003489,
+                0.002452,
+                0.003551
+              ],
+              "bootstrapped_gates_per_second": 28.427673279585466
+            },
+            "cpu_8": {
+              "avg_ms": 136.17454733333332,
+              "median_ms": 136.09902,
+              "min_ms": 135.445108,
+              "max_ms": 136.979514,
+              "p90_ms": 136.979514,
+              "ms_per_sample": 136.09902,
+              "samples_per_second": 7.347591481555121,
+              "samples_ms": [
+                135.445108,
+                136.09902,
+                136.979514
+              ],
+              "decryption_samples_ms": [
+                0.002481,
+                0.003106,
+                0.0028250000000000003
+              ],
+              "bootstrapped_gates_per_second": 29.390365926220483
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 2.298405364787145,
+          "gpu_speedup_over_cpu_4": 2.56152580605219,
+          "gpu_speedup_over_cpu_8": 2.477622051201275,
+          "gpu_speedup_over_best_cpu": 2.298405364787145
+        },
+        {
+          "keyset": 1,
+          "batch": 4,
+          "workload": "nand",
+          "depth": null,
+          "bootstrapped_gates_per_item": 1,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 19.597022000198194,
+              "correctness": "passed",
+              "decryption_ms": 0.330509999912465
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.004143999999999999,
+              "elapsed_ms": 130.91663400000002,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.009356,
+              "elapsed_ms": 52.449121,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.004336,
+              "elapsed_ms": 56.5328,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.9191780002074665,
+            "cpu": 0.29191999999999996
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 14.877406999706485,
+              "median_ms": 14.896380999743997,
+              "min_ms": 14.82440499967197,
+              "max_ms": 14.911434999703488,
+              "p90_ms": 14.911434999703488,
+              "ms_per_sample": 3.724095249935999,
+              "samples_per_second": 268.5215959546646,
+              "samples_ms": [
+                14.82440499967197,
+                14.896380999743997,
+                14.911434999703488
+              ],
+              "decryption_samples_ms": [
+                0.35213000046496745,
+                0.4442790004759445,
+                0.4622110000127577
+              ],
+              "bootstrapped_gates_per_second": 268.5215959546646
+            },
+            "cpu_1": {
+              "avg_ms": 133.93436966666667,
+              "median_ms": 127.978649,
+              "min_ms": 125.241001,
+              "max_ms": 148.583459,
+              "p90_ms": 148.583459,
+              "ms_per_sample": 31.99466225,
+              "samples_per_second": 31.255213516123302,
+              "samples_ms": [
+                125.241001,
+                127.978649,
+                148.583459
+              ],
+              "decryption_samples_ms": [
+                0.0035310000000000003,
+                0.0033699999999999997,
+                0.004201
+              ],
+              "bootstrapped_gates_per_second": 31.255213516123302
+            },
+            "cpu_4": {
+              "avg_ms": 35.23143533333333,
+              "median_ms": 34.134694,
+              "min_ms": 33.156330999999994,
+              "max_ms": 38.403281,
+              "p90_ms": 38.403281,
+              "ms_per_sample": 8.5336735,
+              "samples_per_second": 117.18282870794154,
+              "samples_ms": [
+                34.134694,
+                33.156330999999994,
+                38.403281
+              ],
+              "decryption_samples_ms": [
+                0.006319999999999999,
+                0.006934,
+                0.006189
+              ],
+              "bootstrapped_gates_per_second": 117.18282870794154
+            },
+            "cpu_8": {
+              "avg_ms": 73.00857533333334,
+              "median_ms": 73.965317,
+              "min_ms": 68.952662,
+              "max_ms": 76.107747,
+              "p90_ms": 76.107747,
+              "ms_per_sample": 18.49132925,
+              "samples_per_second": 54.07940048441893,
+              "samples_ms": [
+                68.952662,
+                73.965317,
+                76.107747
+              ],
+              "decryption_samples_ms": [
+                0.00463,
+                0.004319,
+                0.004955
+              ],
+              "bootstrapped_gates_per_second": 54.07940048441893
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 8.59125776940046,
+          "gpu_speedup_over_cpu_4": 2.2914756275760286,
+          "gpu_speedup_over_cpu_8": 4.965321241533171,
+          "gpu_speedup_over_best_cpu": 2.2914756275760286
+        },
+        {
+          "keyset": 1,
+          "batch": 4,
+          "workload": "eligibility",
+          "depth": null,
+          "bootstrapped_gates_per_item": 2,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 29.478340999958164,
+              "correctness": "passed",
+              "decryption_ms": 0.5475850002767402
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.0031379999999999997,
+              "elapsed_ms": 320.197216,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.003941999999999999,
+              "elapsed_ms": 113.58513500000001,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.004303,
+              "elapsed_ms": 98.029471,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.9191780002074665,
+            "cpu": 0.29191999999999996
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 29.359634666737595,
+              "median_ms": 29.361165000409528,
+              "min_ms": 29.31393000017124,
+              "max_ms": 29.40380899963202,
+              "p90_ms": 29.40380899963202,
+              "ms_per_sample": 7.340291250102382,
+              "samples_per_second": 136.23437625667128,
+              "samples_ms": [
+                29.31393000017124,
+                29.361165000409528,
+                29.40380899963202
+              ],
+              "decryption_samples_ms": [
+                0.4284630003894563,
+                0.3954820003855275,
+                0.4117250000490458
+              ],
+              "bootstrapped_gates_per_second": 272.46875251334257
+            },
+            "cpu_1": {
+              "avg_ms": 270.805215,
+              "median_ms": 253.099111,
+              "min_ms": 252.137442,
+              "max_ms": 307.17909199999997,
+              "p90_ms": 307.17909199999997,
+              "ms_per_sample": 63.27477775,
+              "samples_per_second": 15.804085538648929,
+              "samples_ms": [
+                307.17909199999997,
+                252.137442,
+                253.099111
+              ],
+              "decryption_samples_ms": [
+                0.0035719999999999997,
+                0.002966,
+                0.003519
+              ],
+              "bootstrapped_gates_per_second": 31.608171077297857
+            },
+            "cpu_4": {
+              "avg_ms": 86.17707666666666,
+              "median_ms": 83.786996,
+              "min_ms": 79.12408599999999,
+              "max_ms": 95.620148,
+              "p90_ms": 95.620148,
+              "ms_per_sample": 20.946749,
+              "samples_per_second": 47.74010515903924,
+              "samples_ms": [
+                95.620148,
+                79.12408599999999,
+                83.786996
+              ],
+              "decryption_samples_ms": [
+                0.004831,
+                0.00434,
+                0.006421
+              ],
+              "bootstrapped_gates_per_second": 95.48021031807848
+            },
+            "cpu_8": {
+              "avg_ms": 122.31292233333333,
+              "median_ms": 123.291099,
+              "min_ms": 119.183791,
+              "max_ms": 124.463877,
+              "p90_ms": 124.463877,
+              "ms_per_sample": 30.82277475,
+              "samples_per_second": 32.443542416634635,
+              "samples_ms": [
+                123.291099,
+                124.463877,
+                119.183791
+              ],
+              "decryption_samples_ms": [
+                0.005314,
+                0.003967,
+                0.004779
+              ],
+              "bootstrapped_gates_per_second": 64.88708483326927
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 8.620199879550754,
+          "gpu_speedup_over_cpu_4": 2.853667284620053,
+          "gpu_speedup_over_cpu_8": 4.199121492566127,
+          "gpu_speedup_over_best_cpu": 2.853667284620053
+        },
+        {
+          "keyset": 1,
+          "batch": 4,
+          "workload": "chain",
+          "depth": 4,
+          "bootstrapped_gates_per_item": 4,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 58.408170999427966,
+              "correctness": "passed",
+              "decryption_ms": 0.49036499967769487
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.004328,
+              "elapsed_ms": 527.837434,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.0051730000000000005,
+              "elapsed_ms": 185.016005,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.004076,
+              "elapsed_ms": 223.33035,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 1.9191780002074665,
+            "cpu": 0.29191999999999996
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 57.94463766687841,
+              "median_ms": 57.94871900070575,
+              "min_ms": 57.873010000548675,
+              "max_ms": 58.012183999380795,
+              "p90_ms": 58.012183999380795,
+              "ms_per_sample": 14.487179750176438,
+              "samples_per_second": 69.02654741947418,
+              "samples_ms": [
+                57.873010000548675,
+                57.94871900070575,
+                58.012183999380795
+              ],
+              "decryption_samples_ms": [
+                0.42541300081211375,
+                0.4498090002016397,
+                0.49037300050258636
+              ],
+              "bootstrapped_gates_per_second": 276.10618967789674
+            },
+            "cpu_1": {
+              "avg_ms": 510.29416999999995,
+              "median_ms": 511.092148,
+              "min_ms": 505.449791,
+              "max_ms": 514.340571,
+              "p90_ms": 514.340571,
+              "ms_per_sample": 127.773037,
+              "samples_per_second": 7.826377328731726,
+              "samples_ms": [
+                505.449791,
+                514.340571,
+                511.092148
+              ],
+              "decryption_samples_ms": [
+                0.0033840000000000003,
+                0.006309,
+                0.0036100000000000004
+              ],
+              "bootstrapped_gates_per_second": 31.305509314926905
+            },
+            "cpu_4": {
+              "avg_ms": 175.24320333333333,
+              "median_ms": 172.687949,
+              "min_ms": 159.853449,
+              "max_ms": 193.188212,
+              "p90_ms": 193.188212,
+              "ms_per_sample": 43.17198725,
+              "samples_per_second": 23.163168149040903,
+              "samples_ms": [
+                193.188212,
+                159.853449,
+                172.687949
+              ],
+              "decryption_samples_ms": [
+                0.004677000000000001,
+                0.006328,
+                0.004971000000000001
+              ],
+              "bootstrapped_gates_per_second": 92.65267259616361
+            },
+            "cpu_8": {
+              "avg_ms": 199.964937,
+              "median_ms": 195.13363999999999,
+              "min_ms": 170.967712,
+              "max_ms": 233.793459,
+              "p90_ms": 233.793459,
+              "ms_per_sample": 48.783409999999996,
+              "samples_per_second": 20.49877202106208,
+              "samples_ms": [
+                170.967712,
+                233.793459,
+                195.13363999999999
+              ],
+              "decryption_samples_ms": [
+                0.006128,
+                0.00378,
+                0.005626
+              ],
+              "bootstrapped_gates_per_second": 81.99508808424832
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 8.81973159741073,
+          "gpu_speedup_over_cpu_4": 2.98001322510506,
+          "gpu_speedup_over_cpu_8": 3.367350363648651,
+          "gpu_speedup_over_best_cpu": 2.98001322510506
+        },
+        {
+          "keyset": 1,
+          "batch": 32,
+          "workload": "nand",
+          "depth": null,
+          "bootstrapped_gates_per_item": 1,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 47.9621929998757,
+              "correctness": "passed",
+              "decryption_ms": 0.5964370002402575
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.011526,
+              "elapsed_ms": 1008.0994270000001,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.015764,
+              "elapsed_ms": 356.663319,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.026258,
+              "elapsed_ms": 381.67149700000004,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.8692960004264023,
+            "cpu": 1.9538670000000002
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 41.44603733341986,
+              "median_ms": 41.47245199965255,
+              "min_ms": 41.388889000700146,
+              "max_ms": 41.476770999906876,
+              "p90_ms": 41.476770999906876,
+              "ms_per_sample": 1.2960141249891421,
+              "samples_per_second": 771.5965287094211,
+              "samples_ms": [
+                41.388889000700146,
+                41.476770999906876,
+                41.47245199965255
+              ],
+              "decryption_samples_ms": [
+                0.4555790001177229,
+                0.5586150000453927,
+                0.4607299997587688
+              ],
+              "bootstrapped_gates_per_second": 771.5965287094211
+            },
+            "cpu_1": {
+              "avg_ms": 1084.3561856666665,
+              "median_ms": 1051.972294,
+              "min_ms": 1020.139068,
+              "max_ms": 1180.957195,
+              "p90_ms": 1180.957195,
+              "ms_per_sample": 32.8741341875,
+              "samples_per_second": 30.419052081993332,
+              "samples_ms": [
+                1051.972294,
+                1180.957195,
+                1020.139068
+              ],
+              "decryption_samples_ms": [
+                0.017984,
+                0.012362,
+                0.009901
+              ],
+              "bootstrapped_gates_per_second": 30.419052081993332
+            },
+            "cpu_4": {
+              "avg_ms": 386.51740666666666,
+              "median_ms": 389.408537,
+              "min_ms": 366.267418,
+              "max_ms": 403.876265,
+              "p90_ms": 403.876265,
+              "ms_per_sample": 12.16901678125,
+              "samples_per_second": 82.17590771514081,
+              "samples_ms": [
+                389.408537,
+                366.267418,
+                403.876265
+              ],
+              "decryption_samples_ms": [
+                0.011791,
+                0.012203,
+                0.015756
+              ],
+              "bootstrapped_gates_per_second": 82.17590771514081
+            },
+            "cpu_8": {
+              "avg_ms": 365.38350099999997,
+              "median_ms": 367.03729899999996,
+              "min_ms": 360.878681,
+              "max_ms": 368.23452299999997,
+              "p90_ms": 368.23452299999997,
+              "ms_per_sample": 11.469915593749999,
+              "samples_per_second": 87.1845997319199,
+              "samples_ms": [
+                367.03729899999996,
+                368.23452299999997,
+                360.878681
+              ],
+              "decryption_samples_ms": [
+                0.014987,
+                0.0146,
+                0.014968
+              ],
+              "bootstrapped_gates_per_second": 87.1845997319199
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 25.365567823402706,
+          "gpu_speedup_over_cpu_4": 9.389571106219194,
+          "gpu_speedup_over_cpu_8": 8.85014705672756,
+          "gpu_speedup_over_best_cpu": 8.85014705672756
+        },
+        {
+          "keyset": 1,
+          "batch": 32,
+          "workload": "eligibility",
+          "depth": null,
+          "bootstrapped_gates_per_item": 2,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 82.43858500009082,
+              "correctness": "passed",
+              "decryption_ms": 0.486070000079053
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.009864999999999999,
+              "elapsed_ms": 2017.19414,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.013438,
+              "elapsed_ms": 726.646814,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.013827,
+              "elapsed_ms": 757.23902,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.8692960004264023,
+            "cpu": 1.9538670000000002
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 83.43128166688984,
+              "median_ms": 82.57255500029714,
+              "min_ms": 82.46752100058075,
+              "max_ms": 85.25376899979165,
+              "p90_ms": 85.25376899979165,
+              "ms_per_sample": 2.5803923437592857,
+              "samples_per_second": 387.53796585178753,
+              "samples_ms": [
+                82.46752100058075,
+                85.25376899979165,
+                82.57255500029714
+              ],
+              "decryption_samples_ms": [
+                0.2961410000352771,
+                0.3620770003180951,
+                0.5071559999123565
+              ],
+              "bootstrapped_gates_per_second": 775.0759317035751
+            },
+            "cpu_1": {
+              "avg_ms": 1952.351386,
+              "median_ms": 1913.21832,
+              "min_ms": 1911.178669,
+              "max_ms": 2032.657169,
+              "p90_ms": 2032.657169,
+              "ms_per_sample": 59.7880725,
+              "samples_per_second": 16.725744085494647,
+              "samples_ms": [
+                1911.178669,
+                1913.21832,
+                2032.657169
+              ],
+              "decryption_samples_ms": [
+                0.009408999999999999,
+                0.009139,
+                0.014501
+              ],
+              "bootstrapped_gates_per_second": 33.45148817098929
+            },
+            "cpu_4": {
+              "avg_ms": 725.8121656666667,
+              "median_ms": 710.24765,
+              "min_ms": 707.096013,
+              "max_ms": 760.092834,
+              "p90_ms": 760.092834,
+              "ms_per_sample": 22.1952390625,
+              "samples_per_second": 45.054707326381155,
+              "samples_ms": [
+                707.096013,
+                710.24765,
+                760.092834
+              ],
+              "decryption_samples_ms": [
+                0.032285,
+                0.013054000000000001,
+                0.011667
+              ],
+              "bootstrapped_gates_per_second": 90.10941465276231
+            },
+            "cpu_8": {
+              "avg_ms": 727.1680380000001,
+              "median_ms": 729.1321240000001,
+              "min_ms": 713.03608,
+              "max_ms": 739.33591,
+              "p90_ms": 739.33591,
+              "ms_per_sample": 22.785378875000003,
+              "samples_per_second": 43.8877933733722,
+              "samples_ms": [
+                713.03608,
+                729.1321240000001,
+                739.33591
+              ],
+              "decryption_samples_ms": [
+                0.013608,
+                0.014818,
+                0.014549000000000001
+              ],
+              "bootstrapped_gates_per_second": 87.7755867467444
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 23.170147998849195,
+          "gpu_speedup_over_cpu_4": 8.601497797875385,
+          "gpu_speedup_over_cpu_8": 8.830199380379792,
+          "gpu_speedup_over_best_cpu": 8.601497797875385
+        },
+        {
+          "keyset": 1,
+          "batch": 32,
+          "workload": "chain",
+          "depth": 4,
+          "bootstrapped_gates_per_item": 4,
+          "first_call": {
+            "gpu": {
+              "elapsed_ms": 160.1997969992226,
+              "correctness": "passed",
+              "decryption_ms": 1.1669360001178575
+            },
+            "cpu_1": {
+              "correctness": "passed",
+              "decryption_ms": 0.013988,
+              "elapsed_ms": 4213.128968999999,
+              "workers": 1
+            },
+            "cpu_4": {
+              "correctness": "passed",
+              "decryption_ms": 0.015048,
+              "elapsed_ms": 1501.4484860000002,
+              "workers": 4
+            },
+            "cpu_8": {
+              "correctness": "passed",
+              "decryption_ms": 0.017119,
+              "elapsed_ms": 1542.7608670000002,
+              "workers": 8
+            }
+          },
+          "encryption_ms": {
+            "gpu": 2.8692960004264023,
+            "cpu": 1.9538670000000002
+          },
+          "timings": {
+            "gpu": {
+              "avg_ms": 158.90218666663714,
+              "median_ms": 162.157842999477,
+              "min_ms": 147.36109000023134,
+              "max_ms": 167.18762700020307,
+              "p90_ms": 167.18762700020307,
+              "ms_per_sample": 5.067432593733656,
+              "samples_per_second": 197.33858941440909,
+              "samples_ms": [
+                147.36109000023134,
+                167.18762700020307,
+                162.157842999477
+              ],
+              "decryption_samples_ms": [
+                0.35585600016929675,
+                0.4004040001746034,
+                0.40012499994190875
+              ],
+              "bootstrapped_gates_per_second": 789.3543576576363
+            },
+            "cpu_1": {
+              "avg_ms": 4311.789673666666,
+              "median_ms": 4294.139561,
+              "min_ms": 4290.994049,
+              "max_ms": 4350.235411,
+              "p90_ms": 4350.235411,
+              "ms_per_sample": 134.19186128125,
+              "samples_per_second": 7.452016765041512,
+              "samples_ms": [
+                4350.235411,
+                4294.139561,
+                4290.994049
+              ],
+              "decryption_samples_ms": [
+                0.010103,
+                0.010343999999999999,
+                0.010126
+              ],
+              "bootstrapped_gates_per_second": 29.80806706016605
+            },
+            "cpu_4": {
+              "avg_ms": 1400.32136,
+              "median_ms": 1383.801384,
+              "min_ms": 1365.4261979999999,
+              "max_ms": 1451.736498,
+              "p90_ms": 1451.736498,
+              "ms_per_sample": 43.24379325,
+              "samples_per_second": 23.124705879033865,
+              "samples_ms": [
+                1365.4261979999999,
+                1451.736498,
+                1383.801384
+              ],
+              "decryption_samples_ms": [
+                0.016541999999999998,
+                0.015461999999999998,
+                0.015811000000000002
+              ],
+              "bootstrapped_gates_per_second": 92.49882351613546
+            },
+            "cpu_8": {
+              "avg_ms": 1391.4888203333333,
+              "median_ms": 1391.426108,
+              "min_ms": 1381.261732,
+              "max_ms": 1401.7786210000002,
+              "p90_ms": 1401.7786210000002,
+              "ms_per_sample": 43.482065875,
+              "samples_per_second": 22.997987328264216,
+              "samples_ms": [
+                1391.426108,
+                1381.261732,
+                1401.7786210000002
+              ],
+              "decryption_samples_ms": [
+                0.016402,
+                0.016532,
+                0.015432000000000001
+              ],
+              "bootstrapped_gates_per_second": 91.99194931305686
+            }
+          },
+          "correctness": "every output verified",
+          "gpu_speedup_over_cpu_1": 26.48123261613593,
+          "gpu_speedup_over_cpu_4": 8.533669160883345,
+          "gpu_speedup_over_cpu_8": 8.580689544596913,
+          "gpu_speedup_over_best_cpu": 8.533669160883345
+        }
+      ]
+    }
+  ]
+}

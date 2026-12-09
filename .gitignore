@@ -1,0 +1,26 @@
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+
+# Package and documentation builds
+*.egg-info/
+dist/
+build/
+target/
+
+# Local environments and editors
+.vscode/
+.idea/
+.venv/
+.venv-*/
+
+# Generated measurements and profiler output
+artifacts/
+*report*.json
+*results*.csv
+*.nsys-rep
+*.ncu-rep
+*.qdrep

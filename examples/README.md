@@ -1,0 +1,40 @@
+# Examples
+
+After [installing the checkout](../README.md#install), run either command from
+the repository root:
+
+```bash
+python examples/quick_start.py
+python examples/encrypted_eligibility.py
+```
+
+[quick_start.py](quick_start.py) uses `gate_nand` as a minimal single-gate
+example: it encrypts four pairs of bits, evaluates NAND, and verifies the
+result. It prints `[False  True  True  True]`.
+
+[encrypted_eligibility.py](encrypted_eligibility.py) evaluates
+`(member AND paid) OR exempt` in separate local processes. The client keeps
+the secret key. The evaluator receives the cloud key and three encrypted arrays
+and returns an encrypted answer. The client prints and verifies all eight
+truth-table rows. The example removes its temporary files when it finishes.
+
+To inspect the files between stages, run the commands below with fresh local
+directories. The files use pickle and must come from a trusted source:
+
+```bash
+python examples/encrypted_eligibility.py prepare --client-dir client --evaluator-dir evaluator
+python examples/encrypted_eligibility.py evaluate --evaluator-dir evaluator
+python examples/encrypted_eligibility.py verify --client-dir client --evaluator-dir evaluator
+```
+
+## More examples
+
+| To try | Use |
+| --- | --- |
+| Evaluate AND, OR, XOR, NAND, and MUX gates | [Boolean gates walkthrough](../README.md#evaluate-encrypted-boolean-gates) |
+| Add encrypted eight-bit integers | [Unsigned integer walkthrough](../README.md#work-with-unsigned-integers) |
+| Evaluate NAND on a batch of 32 bit pairs | [gate_nand.py](gate_nand.py) |
+| Run a gate with an explicit CUDA thread and memory pool | [gate_nand_low_level.py](gate_nand_low_level.py) |
+| Save and reload a key and ciphertext | [serialization.py](serialization.py) writes and deletes fixed filenames in the working directory. Run it from an empty directory. |
+| Try NAND, AND, OR, XOR, and in-memory serialization | [demo_all_features.py](demo_all_features.py) |
+| Split a batch across two NVIDIA GPUs | [multi_gpu.py](multi_gpu.py) skips when fewer than two devices are available. |

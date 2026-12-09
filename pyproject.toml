@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "veyl-tfhe"
+version = "0.1.0"
+description = "A CUDA-first GPU implementation of fully homomorphic encryption on the torus"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE.md"]
+authors = [{name = "Vladymyr"}]
+dependencies = ["numpy"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: GPU :: NVIDIA CUDA :: 12",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security :: Cryptography",
+]
+
+[project.urls]
+Repository = "https://github.com/Vladymyr/veyl-tfhe"
+Changelog = "https://github.com/Vladymyr/veyl-tfhe/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov", "sphinx", "sphinx_autodoc_typehints"]
+nvidia = [
+    "cuda-python>=13.2",
+    "cupy-cuda12x[ctk]>=14.0",
+    "nvmath-python>=0.8.0",
+    "nvidia-cuda-nvrtc-cu12>=12.9",
+    "nvidia-cufft-cu12>=11.4",
+]
+
+[tool.setuptools.packages.find]
+include = ["veyl_tfhe", "veyl_tfhe.*"]

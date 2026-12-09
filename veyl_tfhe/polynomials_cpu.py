@@ -1,0 +1,40 @@
+from math import prod
+
+
+# minus_one=True: result = (X^ai-1) * source
+# minus_one=False: result = X^{a} * source
+def ShiftTorusPolynomialReference(
+        polynomial_degree, shape, powers_shape,
+        powers_view=False, minus_one=False, invert_powers=False):
+
+    batch_shape = powers_shape[:-1] if powers_view else powers_shape
+    assert batch_shape == shape[:len(batch_shape)]
+    poly_batch_shape = shape[len(batch_shape):]
+
+    def _kernel(result, source, powers, powers_idx):
+
+        if powers_view:
+            powers = powers.reshape(prod(batch_shape), powers_shape[-1])[:, powers_idx]
+        else:
+            powers = powers.flatten()
+
+        result = result.reshape(prod(batch_shape), prod(poly_batch_shape), polynomial_degree)
+        source = source.reshape(prod(batch_shape), prod(poly_batch_shape), polynomial_degree)
+
+        if invert_powers:
+            powers = 2 * polynomial_degree - powers
+
+        for i in range(result.shape[0]):
+            power = powers[i]
+            if power < polynomial_degree:
+                result[i,:,:power] = -source[i,:,(polynomial_degree - power):polynomial_degree]
+                result[i,:,power:polynomial_degree] = source[i,:,:(polynomial_degree - power)]
+            else:
+                power = power - polynomial_degree
+                result[i,:,:power] = source[i,:,(polynomial_degree - power):polynomial_degree]
+                result[i,:,power:polynomial_degree] = -source[i,:,:(polynomial_degree - power)]
+
+        if minus_one:
+            result -= source
+
+    return _kernel

@@ -1,0 +1,227 @@
+"""GPU end-to-end verification tests for veyl_tfhe.integer on integer-128."""
+
+import math
+
+import numpy
+import pytest
+
+import veyl_tfhe
+import veyl_tfhe.integer as integer_mod
+from veyl_tfhe.integer import (
+    ALL_TWO_INPUT_GATES,
+    BitArray,
+    Encoding,
+    NoiseBudgetExceededError,
+    add_uint,
+    bitwise_and3,
+    bitwise_gate,
+    bitwise_not,
+    bitwise_or3,
+    decrypt_signed_bits,
+    decrypt_signed_uint,
+    encrypt_signed_bits,
+    encrypt_signed_uint,
+    eq_uint,
+    le_uint,
+    lt_uint,
+    mul_uint,
+    sub_uint,
+    )
+from veyl_tfhe.nvidia import planner
+from utils import nvidia_available as _nvidia_available
+
+
+pytestmark = pytest.mark.gpu
+
+
+_GATE_REFS = {
+    'false': lambda a, b: numpy.zeros_like(a, dtype=numpy.bool_),
+    'true': lambda a, b: numpy.ones_like(a, dtype=numpy.bool_),
+    'a': lambda a, b: a.copy(),
+    'not_a': lambda a, b: ~a,
+    'b': lambda a, b: b.copy(),
+    'not_b': lambda a, b: ~b,
+    'and': lambda a, b: a & b,
+    'nand': lambda a, b: ~(a & b),
+    'or': lambda a, b: a | b,
+    'nor': lambda a, b: ~(a | b),
+    'andny': lambda a, b: (~a) & b,
+    'andyn': lambda a, b: a & (~b),
+    'orny': lambda a, b: (~a) | b,
+    'oryn': lambda a, b: a | (~b),
+    'xor': lambda a, b: a ^ b,
+    'xnor': lambda a, b: ~(a ^ b),
+}
+
+
+@pytest.fixture(scope='module')
+def integer_context_and_keys():
+    if not _nvidia_available():
+        pytest.skip("NVIDIA runtime not available")
+    rng = veyl_tfhe.DeterministicRNG(2026)
+    with veyl_tfhe.Context(api='NVIDIA', rng=rng) as ctx:  # default pool: views must keep owners
+        sk, ck = ctx.make_key_pair(security_profile='integer-128')
+        yield ctx, sk, ck
+    veyl_tfhe.clear_nvidia_caches(free_cupy_pool=True)
+
+
+def test_gpu_signed_integer_ops_and_mixed_boolean_interop(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    vm = ctx.make_virtual_machine(ck)
+    ev = ctx.make_integer_evaluator(ck)
+
+    # 1. Arithmetic & comparison ops on 8 lanes
+    a_vals = numpy.array([0, 1, 15, 127, 128, 200, 254, 255], dtype=numpy.int64)
+    b_vals = numpy.array([0, 255, 17, 129, 128, 100, 1, 255], dtype=numpy.int64)
+    a_ct = encrypt_signed_uint(ctx.thread, ctx.rng, sk, a_vals, 8)
+    b_ct = encrypt_signed_uint(ctx.thread, ctx.rng, sk, b_vals, 8)
+
+    numpy.testing.assert_array_equal(
+        decrypt_signed_uint(ctx.thread, sk, add_uint(ev, a_ct, b_ct)), (a_vals + b_vals) & 0xFF)
+    numpy.testing.assert_array_equal(
+        decrypt_signed_uint(ctx.thread, sk, sub_uint(ev, a_ct, b_ct)), (a_vals - b_vals) & 0xFF)
+
+    for mode in ('ripple', 'tree', 'auto'):
+        numpy.testing.assert_array_equal(
+            decrypt_signed_bits(ctx.thread, sk, lt_uint(ev, a_ct, b_ct, mode=mode)),
+            a_vals < b_vals)
+        numpy.testing.assert_array_equal(
+            decrypt_signed_bits(ctx.thread, sk, le_uint(ev, a_ct, b_ct, mode=mode)),
+            a_vals <= b_vals)
+
+    numpy.testing.assert_array_equal(
+        decrypt_signed_bits(ctx.thread, sk, eq_uint(ev, a_ct, b_ct)), a_vals == b_vals)
+
+    for mode in ('dadda', 'ripple'):
+        numpy.testing.assert_array_equal(
+            decrypt_signed_uint(ctx.thread, sk, mul_uint(ev, a_ct, b_ct, full=False, mode=mode)),
+            (a_vals * b_vals) & 0xFF)
+        numpy.testing.assert_array_equal(
+            decrypt_signed_uint(ctx.thread, sk, mul_uint(ev, a_ct, b_ct, full=True, mode=mode)),
+            a_vals * b_vals)
+
+    # 2. All 16 two-input bitwise gates + NOT + AND3/OR3 (signed & mixed)
+    x_raw = numpy.array([False, False, True, True, False, True, True, False])
+    y_raw = numpy.array([False, True, False, True, True, False, True, False])
+    z_raw = numpy.array([False, True, True, True, False, True, False, True])
+    x_s = encrypt_signed_bits(ctx.thread, ctx.rng, sk, x_raw, encoding=Encoding.SIGNED)
+    y_b = BitArray.from_boolean_ciphertext(ctx.encrypt(sk, y_raw), l1_norm=1)
+    z_s = encrypt_signed_bits(ctx.thread, ctx.rng, sk, z_raw, encoding=Encoding.SIGNED)
+
+    for gate in ALL_TWO_INPUT_GATES:
+        res = bitwise_gate(ev, gate, x_s, y_b, output_encoding=Encoding.BOOLEAN)
+        numpy.testing.assert_array_equal(
+            ctx.decrypt(sk, res.to_lwe()), _GATE_REFS[gate](x_raw, y_raw), err_msg=gate)
+
+    numpy.testing.assert_array_equal(
+        decrypt_signed_bits(ctx.thread, sk, bitwise_not(ev, x_s)), ~x_raw)
+    numpy.testing.assert_array_equal(
+        ctx.decrypt(sk, bitwise_and3(ev, x_s, y_b, z_s, output_encoding=Encoding.BOOLEAN).to_lwe()),
+        x_raw & y_raw & z_raw)
+    numpy.testing.assert_array_equal(
+        decrypt_signed_bits(ctx.thread, sk, bitwise_or3(ev, x_s, y_b, z_s)),
+        x_raw | y_raw | z_raw)
+
+    # 3. Direct Boolean -> integer -> Boolean roundtrip feeding standard vm.gate_nand
+    a_bool_raw = ((a_vals[:, None] >> numpy.arange(8)) & 1).astype(numpy.bool_)
+    b_bool_raw = ((b_vals[:, None] >> numpy.arange(8)) & 1).astype(numpy.bool_)
+    a_bool_ct = BitArray.from_boolean_ciphertext(ctx.encrypt(sk, a_bool_raw), l1_norm=1, bit_width=8)
+    b_bool_ct = BitArray.from_boolean_ciphertext(ctx.encrypt(sk, b_bool_raw), l1_norm=1, bit_width=8)
+
+    lt_bool = lt_uint(ev, a_bool_ct, b_bool_ct, output_encoding=Encoding.BOOLEAN)
+    eq_bool = eq_uint(ev, a_bool_ct, b_bool_ct, output_encoding=Encoding.BOOLEAN)
+    # Feed Boolean outputs straight into standard Boolean VirtualMachine gates!
+    nand_res = vm.gate_nand(lt_bool.to_lwe(), eq_bool.to_lwe())
+    numpy.testing.assert_array_equal(
+        ctx.decrypt(sk, nand_res), ~((a_vals < b_vals) & (a_vals == b_vals)))
+
+    sum_bool = add_uint(ev, a_bool_ct, b_bool_ct, output_encoding=Encoding.BOOLEAN)
+    sum_bits = ctx.decrypt(sk, sum_bool.to_lwe()).astype(numpy.int64)
+    numpy.testing.assert_array_equal(
+        (sum_bits << numpy.arange(8)).sum(axis=-1), (a_vals + b_vals) & 0xFF)
+
+    # Mixed ripple stages exchange a Boolean-amplitude carry or borrow.
+    for left, right in ((a_ct, b_bool_ct), (a_bool_ct, b_ct)):
+        for op, expected in ((add_uint, (a_vals + b_vals) & 255),
+                             (sub_uint, (a_vals - b_vals) & 255)):
+            ev.reset_stats()
+            result = op(ev, left, right, output_encoding=Encoding.BOOLEAN)
+            numpy.testing.assert_array_equal(decrypt_signed_uint(ctx.thread, sk, result), expected)
+            assert ev.stats['pbs_calls'] == 8
+        for op, expected in ((lt_uint, a_vals < b_vals), (le_uint, a_vals <= b_vals)):
+            ev.reset_stats()
+            result = op(ev, left, right, mode='ripple', output_encoding=Encoding.BOOLEAN)
+            numpy.testing.assert_array_equal(ctx.decrypt(sk, result.to_lwe()), expected)
+            assert ev.stats['pbs_calls'] == 8
+
+    for op, expected in ((bitwise_and3, a_vals & b_vals & b_vals),
+                         (bitwise_or3, a_vals | b_vals | b_vals)):
+        ev.reset_stats()
+        result = op(ev, a_bool_ct, b_bool_ct, b_bool_ct, output_encoding=Encoding.BOOLEAN)
+        numpy.testing.assert_array_equal(decrypt_signed_uint(ctx.thread, sk, result), expected)
+        assert ev.stats['waves'] == [24, 8]
+
+    # 4. GPU budget guard refuses gain > 9
+    bad = ev.linear_comb([(1, x_s), (1, z_s), (1, x_s), (1, z_s)])
+    with pytest.raises(NoiseBudgetExceededError, match='gain=16'):
+        ev.pbs_wave([(bad, 'sign_s')])
+
+
+def test_gpu_forced_subwaves_mixed_luts(integer_context_and_keys, monkeypatch):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    orig_bootstrap_lut = integer_mod.bootstrap_lut
+    calls = []
+
+    def spy_bootstrap_lut(thr, out, bk, ks, tv, src, *, lut_indices=None, memory_pool=None):
+        calls.append((
+            out.shape,
+            None if lut_indices is None else lut_indices.get().copy(),
+        ))
+        return orig_bootstrap_lut(
+            thr, out, bk, ks, tv, src, lut_indices=lut_indices, memory_pool=memory_pool)
+
+    monkeypatch.setattr(planner, 'MAX_GATE_LANES', 12)
+    monkeypatch.setattr(integer_mod, 'bootstrap_lut', spy_bootstrap_lut)
+
+    x = numpy.array([[7, 0, 9], [255, 128, 255]], dtype=numpy.int64)
+    y = numpy.array([[8, 255, 1], [255, 128, 1]], dtype=numpy.int64)
+    lanes = x.size
+    a_s = encrypt_signed_uint(ctx.thread, ctx.rng, sk, x, 8)
+    b_s = encrypt_signed_uint(ctx.thread, ctx.rng, sk, y, 8)
+    b_bool_bits = ((y[..., None] >> numpy.arange(8)) & 1).astype(numpy.bool_)
+    b_b = BitArray.from_boolean_ciphertext(ctx.encrypt(sk, b_bool_bits), l1_norm=1, bit_width=8)
+
+    # Full 8-bit Dadda product with Boolean output forced into 12-lane sub-waves.
+    prod = mul_uint(ev, a_s, b_s, full=True, mode='dadda', output_encoding=Encoding.BOOLEAN)
+    assert prod.encoding is Encoding.BOOLEAN and prod.bit_width == 16 and prod.l1_norm == 1
+    numpy.testing.assert_array_equal(decrypt_signed_uint(ctx.thread, sk, prod), x * y)
+    assert ev.stats['pbs_calls'] == len(ev.stats['waves']) == 15
+    assert ev.stats['pbs_per_lane'] == sum(ev.stats['waves']) == 176
+    assert len(calls) == 88
+    assert all(math.prod(shape) <= 12 for shape, _ in calls)
+    assert sum(math.prod(shape) for shape, _ in calls) == ev.stats['pbs_per_lane'] * lanes
+    mixed_calls = [(shape, idx) for shape, idx in calls if idx is not None]
+    assert mixed_calls
+    for shape, idx in mixed_calls:
+        assert len(shape) == 3 and shape[1:] == x.shape
+        per_item = idx.reshape(shape[0], lanes)
+        assert len(set(per_item[:, 0].tolist())) > 1
+        assert numpy.all(per_item == per_item[:, :1])
+
+    # Fresh mixed add with signed output exercises sign_s/sign_b mixed LUT waves.
+    calls.clear()
+    ev.reset_stats()
+    total = add_uint(ev, a_s, b_b, output_encoding=Encoding.SIGNED)
+    assert total.encoding is Encoding.SIGNED and total.bit_width == 8 and total.l1_norm == 1
+    numpy.testing.assert_array_equal(decrypt_signed_uint(ctx.thread, sk, total), (x + y) & 0xFF)
+    assert ev.stats['pbs_calls'] == len(ev.stats['waves']) == 8
+    assert ev.stats['pbs_per_lane'] == sum(ev.stats['waves']) == 15
+    assert len(calls) == 8
+    assert all(math.prod(shape) <= 12 for shape, _ in calls)
+    assert sum(math.prod(shape) for shape, _ in calls) == ev.stats['pbs_per_lane'] * lanes
+    want_mixed_idx = numpy.repeat([ev._lut_index['sign_s'], ev._lut_index['sign_b']], lanes)
+    for shape, idx in calls[:-1]:
+        assert shape == (2,) + x.shape
+        numpy.testing.assert_array_equal(idx, want_mixed_idx)
+    assert calls[-1][0] == x.shape and calls[-1][1] is None

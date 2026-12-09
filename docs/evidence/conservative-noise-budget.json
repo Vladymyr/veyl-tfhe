@@ -1,0 +1,90 @@
+{
+  "calculator_sha256": "763b3f84c42379e1a90c11074cba9c513c6dd60c728b5a0bf73dec4ec776759a",
+  "parameters": {
+    "generated_at_utc": "2026-12-03T15:37:29.034659+00:00",
+    "source_commit": "v0.1.0",
+    "estimator_commit": "53da5982597709ba0fdf94ea37a84d822310fd84",
+    "security_profile": "conservative-128",
+    "instances": [
+      {
+        "degree": 2048,
+        "lwe_dimension": 1152,
+        "tlwe_dimension": 2048,
+        "modulus": 4294967296,
+        "secret_distribution": "binary",
+        "lwe_noise_stddev_torus": 3.374714376692653e-06,
+        "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+        "bootstrap_decomp_length": 2,
+        "bootstrap_log2_base": 10,
+        "keyswitch_decomp_length": 14
+      }
+    ]
+  },
+  "bootstrap_variance_proxy": 3.2524403650538922e-06,
+  "keyswitch_variance_proxy": 6.401167846952411e-07,
+  "maximum_gate_output_variance_proxy": 1.364987824491081e-05,
+  "modulus_switch_variance_proxy": 4.291534423828125e-06,
+  "conditional_log2_failure_upper_bound": {
+    "nand_and_or_nor": -186.66570186017816,
+    "xor_xnor": -197.71125423729612,
+    "mux": -185.66570186017816
+  },
+  "signed_integer_noise_budget": {
+    "encoding": "signed-bit (+/-round(2^32 / 12))",
+    "input_decision_radius_torus": 0.083251953125,
+    "output_decision_radius_torus": 0.08333333325572312,
+    "deterministic_margin_deductions_torus": {
+      "per_output_bias": 0.00027491163928061724,
+      "ms_mask_bias": 6.705522537231445e-08,
+      "ms_body_bound": 0.0001220703125
+    },
+    "single_pbs_output_variance_proxy": 3.892557149749133e-06,
+    "modulus_switch_mask_variance_proxy": 4.291534423828125e-06,
+    "per_pbs_conditional_log2_failure_upper_bound": {
+      "signed_gain4_2input": -246.6713207378382,
+      "signed_gain9_3input": -123.2603783383876,
+      "mixed_bool_signed_xor_gain25_r1s4": -437.42052844792386,
+      "mixed_bool_bool_signed_sum_gain49_r1s4": -226.3993299747001
+    },
+    "operation_rotations": {
+      "add8_ripple": 15,
+      "add16_ripple": 31,
+      "lt8_ripple": 8,
+      "lt8_tree": 26,
+      "lt16_ripple": 16,
+      "lt16_tree": 57,
+      "eq8": 12,
+      "eq16": 24,
+      "mul8_low_dadda": 85,
+      "mul8_full_dadda": 176,
+      "mul8_full_ripple_csa": 206,
+      "mul16_full_dadda": 736
+    },
+    "operation_union_log2_failure_upper_bound": {
+      "add8_ripple": -119.35348774277908,
+      "add16_ripple": -118.30618202800072,
+      "lt8_ripple": -120.2603783383876,
+      "lt8_tree": -118.5599386202465,
+      "lt16_ripple": -119.2603783383876,
+      "lt16_tree": -117.42748832422285,
+      "eq8": -119.67541583766643,
+      "eq16": -118.67541583766643,
+      "mul8_low_dadda": -116.8509874022499,
+      "mul8_full_dadda": -115.8009467197503,
+      "mul8_full_ripple_csa": -115.57387781120438,
+      "mul16_full_dadda": -113.73681638233059
+    }
+  },
+  "assumptions": [
+    "CGGI19 Assumption 3.11: decomposition and key-noise terms behave as independent centered subgaussians.",
+    "Exact NTT arithmetic and correct prior gate outputs. Circuit-input covariance uses squared L1 bounds.",
+    "Ideal Gaussian sampling. Nearest-unit rounding adds a centered half-unit bounded term, combined by the squared L1 bound.",
+    "Centered-NAF binary key switching uses non-adjacent digits in {-1, 0, +1} with at most ceil(l/2) nonzero unit-magnitude terms per input coefficient.",
+    "Modulus-switch mean compensation uses exact single-rounding of (2*b - sum e_i)/(2*interval), reducing each mask rounding variance proxy to 1/(64*N^2).",
+    "Key-switch mean compensation subtracts round_half_even(sum r_j / 2) from b, reducing each decomposition residual variance proxy to (eps_ks/2)^2.",
+    "MS body rounding (1/(4N)) and half-unit decomposition/rounding mean allowances are deducted deterministically from each decision radius before applying Hoeffding; MS mask means scale with the input L1 norm to cover aliased operands.",
+    "Each gate bound is the union of its rotation decision(s) and the decoding of its output."
+  ],
+  "scope": "Conditional model, not a proven implementation failure rate. A circuit with G gates uses the union bound G*p.",
+  "reference": "https://eprint.iacr.org/2018/421.pdf"
+}

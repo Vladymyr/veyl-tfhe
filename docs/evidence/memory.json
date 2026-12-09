@@ -1,0 +1,305 @@
+{
+  "schema_version": 1,
+  "status": "complete",
+  "started_at_utc": "2026-12-03T16:21:30.424761+00:00",
+  "source_commit": {
+    "command": [
+      "git",
+      "rev-parse",
+      "HEAD"
+    ],
+    "returncode": 0,
+    "stdout": "v0.1.0",
+    "stderr": ""
+  },
+  "source_status": {
+    "command": [
+      "git",
+      "status",
+      "--porcelain"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "source_files_sha256": {
+    "pyproject.toml": "8256dbe1186bbce9ad8fd29f251f83d71774214fc6de0344946d1dbc3158c783",
+    "benchmarks/measure_memory.py": "13c6c5a55fe97e9c5da944aaf6510cda18e58b7d793f91e483f36e95eeac17f6",
+    "veyl_tfhe/__init__.py": "d6164c3a66412d25477001c34442d8eff0e29738bd9d8a03f2715bf592efec9d",
+    "veyl_tfhe/_deferred_cleanup.py": "4db9f55bc1908f38474686c376807f1ad689d6dace3248ad32bdf306ef1a12d9",
+    "veyl_tfhe/_env.py": "e2fcf06141f019a081f8c8a6b5decdd46a6b3fc313e35b83dc4f5fbe81af9d23",
+    "veyl_tfhe/_keygen.py": "bb08b5722cdc6ddec2f2db5ea81be19b67612d8978a3f9f90c7ed615182855ec",
+    "veyl_tfhe/api_high_level.py": "6ffe684b7de0cf6b1560caba37396439bc3a2ca0cb1110a0800c0c81a6852876",
+    "veyl_tfhe/api_low_level.py": "3d0bb85e62ab1cb7af312b5438917ddeb1df269f748c1e1f193968eee5731cff",
+    "veyl_tfhe/bootstrap.py": "74b609631cd41651ee289665c1dc271929d5c5a730313f93370184f49f8539ac",
+    "veyl_tfhe/cuda_env.py": "f88b20a4d6c1f6aec944b9577246011ee009c4b06b4eb72670c4566b72e2a10a",
+    "veyl_tfhe/experimental/__init__.py": "376bd93c30bc215cc3143668c797c3f665715feef7cc7222aa19f4d75c79f5e2",
+    "veyl_tfhe/experimental/multibit.py": "6c7f3f3f216be73101c27c01dce5862cb3660f37d8d2868c077af2b045bb5047",
+    "veyl_tfhe/gates.py": "3a048522e8d9e4b4c4eb85b7942528b043181058fc7ad165416bb260ecb21e2a",
+    "veyl_tfhe/integer.py": "afdff284c6e7ce1e828c491405a5bf85e7b6c5819450cee8c3e760096877e014",
+    "veyl_tfhe/lwe.py": "764930334b6e80e2c8df6415d296e0fddfaac43219220c798389172fa1f83762",
+    "veyl_tfhe/lwe_cpu.py": "430c81b0a20b2029e098184cbbaa1c67b05bb8b402a6ff014f75bc162198baef",
+    "veyl_tfhe/memory_management.py": "e56937ff9e402f20a90fa0b8455f8dc7a04df2e8a5145e9f16b7ca0dc4b0b55f",
+    "veyl_tfhe/numeric_functions.py": "689a5f211806d5473b4f950689259e7f8f61c6d33a9f4c1ef749f5a91bdb684d",
+    "veyl_tfhe/numeric_functions_cpu.py": "221f72b7e0b3ab64735e4edea91b37849352ebe45465f4e584ac80f6a721352c",
+    "veyl_tfhe/nvidia/__init__.py": "6049e1da6390f49b8ccd8d975ef17728eda5f51157160320e98cfd1676902462",
+    "veyl_tfhe/nvidia/_driver.py": "70c471dfba113b6e07028a29aabadfd5a81696b023dac0acbdc950a6bf7b654e",
+    "veyl_tfhe/nvidia/_workspace.py": "43daa6da4193b69b1d34fe17410559de95263758dabe7120df72939c80514412",
+    "veyl_tfhe/nvidia/config.py": "b524547b4a2b4e333f2ded5eb61c18a6760e58c3214be8d14610caa91d49fce4",
+    "veyl_tfhe/nvidia/fft.py": "f161e1d1372066e2ba4c75c830be0af179291eee556684c74004764fb31a2bba",
+    "veyl_tfhe/nvidia/field_arithmetic.py": "6dd7179241445935740ce2fe2fa9baf88d0210efc63666a5f71496165fb3086d",
+    "veyl_tfhe/nvidia/key_layout.py": "a3b77abdbddc44e332f5feaf87a0d5cede1306b21b2e2bc642ca5ad69d476e0c",
+    "veyl_tfhe/nvidia/naf.py": "f1337620b79372f82d13ac80791cc0e0d790b9bee637aacc11cf6ae26f4c4cec",
+    "veyl_tfhe/nvidia/ntt.py": "42b054f80416ed772acb6c60e6c1c7bf4085b32835c97e237fcc7388f184db84",
+    "veyl_tfhe/nvidia/ntt1024_core.py": "55679d8569a29ae2d1d9cf3415e41c70086fa3c770b7e665e9f7b8490aada102",
+    "veyl_tfhe/nvidia/ntt2048_core.py": "5a6840cc38b00a5a167e99c89f5f3e9baeb699cc4ecb8e5ee28c2069acd85faa",
+    "veyl_tfhe/nvidia/ntt2048_crt.py": "3adebe0032f954e8cf4d99290fb307d1da692ae4b58430a0f8c8543b9263e545",
+    "veyl_tfhe/nvidia/ntt_large_core.py": "27235e7305b8006db7e08337d887525911d13f4ea7b8f6aee86983491c394ce7",
+    "veyl_tfhe/nvidia/planner.py": "e317c1c42ad58cde8d715e22aced05cff5375924fd328f26849487cfe967ef61",
+    "veyl_tfhe/nvidia/primitives.py": "286dcb55c32daa862d1c25582a62a67e9caf4dc76196423c315bcc34a32e72ea",
+    "veyl_tfhe/nvidia/profiling.py": "3caf2228e8c488243c66764d21967bc61ebeaa010c310df667852324f8d2275b",
+    "veyl_tfhe/nvidia/runtime.py": "bb94bbb852fca66740567ac5459094dc4e841bf965f2a16240c9174eeaddef88",
+    "veyl_tfhe/nvidia/seeded_keyswitch.py": "5b0a75e1a5e60ded60408792475038905f087c67b423abb23c2528880e2a2e97",
+    "veyl_tfhe/nvidia/streams.py": "58fa56bd654918f4c75dae0d4cce1dc78d2ed593d6231934f6e86bf921e43dd8",
+    "veyl_tfhe/nvidia/tgsw.py": "cea7eb87e8a59d385a98df2bf85bc2746556b139c43c9bbe6ec9fd5d427b8bc4",
+    "veyl_tfhe/nvidia/thread.py": "66d08280120254b49821d7be08f2c5864ef0c349bb5992e98233e54f8593caec",
+    "veyl_tfhe/operators_integer.py": "0a39245074aa6a9490a2e0f6d1fc9348049c31883ab45f9f8f862742867ad86a",
+    "veyl_tfhe/parameter_tuning.py": "3903c6d24a21d79cb4313d90cfddd6bcd7060856fb4929528da2491e5ba1a2b2",
+    "veyl_tfhe/performance.py": "c3dad1ff16f9066c391228c6baa7ccd00a30e2843b0861220c667720c56c080b",
+    "veyl_tfhe/polynomial_transform.py": "14e6a0eaf6daeb46f8ca552e0d6147130b7de72e4dbce90c205c0edbce550980",
+    "veyl_tfhe/polynomial_transform_fft.py": "dd170518e362f02aedc92bb8c61a1639e62d1cccb1c7bc649225622292476b0b",
+    "veyl_tfhe/polynomial_transform_ntt.py": "5adf39f1c78446b883c23057b0e677b16e6064c8681c5656d5b47671b860fd43",
+    "veyl_tfhe/polynomials.py": "dfedb58f9f22aad6e9391b0a7ace59e74d454dd050e567832743fb2d53ac6bf8",
+    "veyl_tfhe/polynomials_cpu.py": "732dc424356d7c4bb96f4813c8ce6f8df3d9dc0862b4fc1dc011714a7a858846",
+    "veyl_tfhe/random_numbers.py": "fc922e41825fd689f99419fb30cfd3bad0221c0a32df77b5259aca130ef2fa0c",
+    "veyl_tfhe/tgsw.py": "0eb081bb48fca29e8cdeff7bd7cf54683fe31ad8a6dbc7ae614cfdb894cb5ac5",
+    "veyl_tfhe/tgsw_cpu.py": "5d078a35c12a8a04e5b06c2eb33a2ce11e20fcfba1d26daffab308f8c9b26a03",
+    "veyl_tfhe/tlwe.py": "ffcadc26e1488b981d3195cb8dea87ecaab378f555e75d054bb4551efd1ebf8e",
+    "veyl_tfhe/tlwe_cpu.py": "8a56aa341df0667a7a8375786766337eb2c3658a8cd0934e986f9cd5a2fcd217",
+    "veyl_tfhe/transform/__init__.py": "d33c47d2586cc42e07b2018da577bdcb63e40d1b28a6215992f6fc259052a5fa",
+    "veyl_tfhe/transform/batch.py": "42251f2f66a13425567e40da8405d732f8532dd4fc51024d22dd4dc57b3783bf",
+    "veyl_tfhe/transform/fft.py": "cc291472ac2bafdac4a28cd7c562a8570e9bd54329177157681185183128a611",
+    "veyl_tfhe/transform/ntt.py": "56b472cdf9ee50d79fee8b144eee014ea80c567ba0097d5c91f4cc53f4ea2ab8",
+    "veyl_tfhe/transform/ntt_cpu.py": "5a0add9b5a825b4ddb6ed0b839a4325da92d87b5f549f28a75e89e832356ce35",
+    "veyl_tfhe/transform_bench.py": "f0afc5eed7fcb1bb00278cc5e98aaa3f8bfc687a6fb2a7ea8d4107bad0b9a0f1",
+    "veyl_tfhe/utils.py": "f6059820789ad1a47def4ff978ae243a12e3513f762da24d11229cf986a366bb",
+    "benchmarks/check_noise.py": "18e6fb60255408314f47a2cb224c8a4dec5724c9bfb3ba66f444f9c279b52037",
+    "benchmarks/collect_cuda_report.py": "32d47ba8981d12a19a4b66bf13af3ee307595e699a38eddab891666bc37bb5f6",
+    "benchmarks/profile_gate_stages.py": "7796b289542586b7c188d157a6d0b10f18ff1ede2e994cbdeb2b92b2576be4d8"
+  },
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "platform": "Linux-7.0.0-42-generic-x86_64-with-glibc2.39",
+  "packages": {
+    "numpy": "2.5.0",
+    "cupy-cuda12x": "14.1.1",
+    "cuda-bindings": "13.2.0",
+    "nvidia-cuda-nvrtc-cu12": "12.9.86"
+  },
+  "arguments": {
+    "security_profile": "balanced-128",
+    "batches": [
+      1,
+      32,
+      256
+    ],
+    "iterations": 3,
+    "keyswitch": "both",
+    "memory_fraction": 0.9,
+    "reserved_memory_mb": 512,
+    "child_mode": false
+  },
+  "environment": {
+    "VEYL_NVIDIA_PROFILE": null,
+    "VEYL_NVIDIA_LOG": null,
+    "VEYL_NVIDIA_FUSED_GATE_PHASES": null,
+    "VEYL_NVIDIA_DIRECT_ACCUMULATOR": null,
+    "VEYL_NVIDIA_COOP_BLIND_ROTATE": null,
+    "VEYL_MONOLITHIC_CHUNK_SIZE": null,
+    "VEYL_NVIDIA_FUSED_LARGE_NTT": null,
+    "VEYL_NVIDIA_COOP_LARGE": null,
+    "VEYL_WORKSPACE_CACHE_MB": null,
+    "VEYL_WORKSPACE_CACHE_GROUPS": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "VEYL_NVIDIA_GROUPED_2048": null,
+    "VEYL_NVIDIA_COOP_2048": null,
+    "VEYL_NVIDIA_NTT2048_FIELD": null,
+    "VEYL_SEEDED_KEYSWITCH": null
+  },
+  "security_profile": "balanced-128",
+  "parameters": {
+    "degree": 2048,
+    "lwe_dimension": 992,
+    "tlwe_dimension": 2048,
+    "modulus": 4294967296,
+    "secret_distribution": "binary",
+    "lwe_noise_stddev_torus": 1.0124143130077958e-05,
+    "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+    "bootstrap_decomp_length": 2,
+    "bootstrap_log2_base": 10,
+    "keyswitch_decomp_length": 14
+  },
+  "batches": [
+    1,
+    32,
+    256
+  ],
+  "mib_bytes": 1048576,
+  "method": {
+    "context": "default Context memory pool and CuPy caches enabled",
+    "scope": "whole-device memory deltas include other processes; 10 ms sampler can miss short peaks",
+    "batches": "single process grows through requested batch sizes without trimming",
+    "verification": "every NAND output decrypted before measuring resident memory"
+  },
+  "modes": {
+    "expanded": {
+      "seeded_keyswitch": false,
+      "keyswitch_type": "LweKeyswitchKey",
+      "context_bytes": 67829760,
+      "keygen_sample": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 115,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      },
+      "sampled_keygen_peak_minus_context_bytes": 268435456,
+      "after_keygen_minus_context_bytes": 249561088,
+      "cloud_key_serialized_bytes": 244025458,
+      "planner": {
+        "device": {
+          "device_id": 0,
+          "name": "NVIDIA GeForce GTX 1650 Ti",
+          "major": 7,
+          "minor": 5,
+          "multiprocessors": 16,
+          "total_global_mem": 3896180736,
+          "max_threads_per_block": 1024,
+          "warp_size": 32
+        },
+        "memory": {
+          "device_id": 0,
+          "free_bytes": 3828350976,
+          "total_bytes": 3896180736
+        },
+        "estimate": {
+          "tlwe_polynomial_degree": 2048,
+          "lwe_dimension": 992,
+          "tlwe_mask_size": 1,
+          "bootstrap_decomp_length": 2,
+          "keyswitch_decomp_length": 14,
+          "bootstrap_key_bytes": 130023424,
+          "keyswitch_key_bytes": 113999872,
+          "keyswitch_temp_bytes": 17017600,
+          "bootstrap_temp_bytes": 197148160,
+          "cloud_key_resident_bytes": 244023296,
+          "keygen_peak_bytes": 262241536,
+          "gate_workspace_fixed_bytes": 7936,
+          "gate_workspace_per_sample_bytes": 48900,
+          "ntt_table_bytes": 139904,
+          "expected_graph_runtime_overhead_bytes": 8388608,
+          "workspace_cache_budget_bytes": 67108864
+        },
+        "batch_size": 256,
+        "memory_fraction": 0.9,
+        "reserved_bytes": 536870912,
+        "usable_bytes": 2908644966,
+        "recommended_max_batch_size": 52944,
+        "can_build_keys": true,
+        "fits_requested_batch": true
+      },
+      "rows": [
+        {
+          "batch": 1,
+          "resident_minus_context_bytes": 251658240,
+          "verified_iterations": 3
+        },
+        {
+          "batch": 32,
+          "resident_minus_context_bytes": 253755392,
+          "verified_iterations": 3
+        },
+        {
+          "batch": 256,
+          "resident_minus_context_bytes": 276824064,
+          "verified_iterations": 3
+        }
+      ]
+    },
+    "seeded": {
+      "seeded_keyswitch": true,
+      "keyswitch_type": "SeededLweKeyswitchKey",
+      "context_bytes": 67829760,
+      "keygen_sample": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 277544960,
+        "sampling_interval_ms": 10,
+        "samples": 83,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      },
+      "sampled_keygen_peak_minus_context_bytes": 209715200,
+      "after_keygen_minus_context_bytes": 134217728,
+      "cloud_key_serialized_bytes": 130140173,
+      "planner": {
+        "device": {
+          "device_id": 0,
+          "name": "NVIDIA GeForce GTX 1650 Ti",
+          "major": 7,
+          "minor": 5,
+          "multiprocessors": 16,
+          "total_global_mem": 3896180736,
+          "max_threads_per_block": 1024,
+          "warp_size": 32
+        },
+        "memory": {
+          "device_id": 0,
+          "free_bytes": 3828350976,
+          "total_bytes": 3896180736
+        },
+        "estimate": {
+          "tlwe_polynomial_degree": 2048,
+          "lwe_dimension": 992,
+          "tlwe_mask_size": 1,
+          "bootstrap_decomp_length": 2,
+          "keyswitch_decomp_length": 14,
+          "bootstrap_key_bytes": 130023424,
+          "keyswitch_key_bytes": 114720,
+          "keyswitch_temp_bytes": 0,
+          "bootstrap_temp_bytes": 197148160,
+          "cloud_key_resident_bytes": 130138144,
+          "keygen_peak_bytes": 198348800,
+          "gate_workspace_fixed_bytes": 7936,
+          "gate_workspace_per_sample_bytes": 48900,
+          "ntt_table_bytes": 139904,
+          "expected_graph_runtime_overhead_bytes": 8388608,
+          "workspace_cache_budget_bytes": 67108864
+        },
+        "batch_size": 256,
+        "memory_fraction": 0.9,
+        "reserved_bytes": 536870912,
+        "usable_bytes": 2908644966,
+        "recommended_max_batch_size": 55273,
+        "can_build_keys": true,
+        "fits_requested_batch": true
+      },
+      "rows": [
+        {
+          "batch": 1,
+          "resident_minus_context_bytes": 136314880,
+          "verified_iterations": 3
+        },
+        {
+          "batch": 32,
+          "resident_minus_context_bytes": 138412032,
+          "verified_iterations": 3
+        },
+        {
+          "batch": 256,
+          "resident_minus_context_bytes": 161480704,
+          "verified_iterations": 3
+        }
+      ]
+    }
+  }
+}

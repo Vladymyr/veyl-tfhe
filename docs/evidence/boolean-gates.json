@@ -1,0 +1,1698 @@
+{
+  "schema_version": 1,
+  "status": "complete",
+  "started_at_utc": "2026-12-03T16:15:29.412358+00:00",
+  "last_run_started_at_utc": "2026-12-03T16:18:43.462969+00:00",
+  "source_commit": "v0.1.0",
+  "source_dirty": false,
+  "source_files_sha256": {
+    "pyproject.toml": "8256dbe1186bbce9ad8fd29f251f83d71774214fc6de0344946d1dbc3158c783",
+    "benchmarks/benchmark_cuda_gates.py": "c1d6a4b39767e4e56d4e03b7afebfd035966b36b2b2955d36c50b0c41bff2161",
+    "veyl_tfhe/__init__.py": "d6164c3a66412d25477001c34442d8eff0e29738bd9d8a03f2715bf592efec9d",
+    "veyl_tfhe/_deferred_cleanup.py": "4db9f55bc1908f38474686c376807f1ad689d6dace3248ad32bdf306ef1a12d9",
+    "veyl_tfhe/_env.py": "e2fcf06141f019a081f8c8a6b5decdd46a6b3fc313e35b83dc4f5fbe81af9d23",
+    "veyl_tfhe/_keygen.py": "bb08b5722cdc6ddec2f2db5ea81be19b67612d8978a3f9f90c7ed615182855ec",
+    "veyl_tfhe/api_high_level.py": "6ffe684b7de0cf6b1560caba37396439bc3a2ca0cb1110a0800c0c81a6852876",
+    "veyl_tfhe/api_low_level.py": "3d0bb85e62ab1cb7af312b5438917ddeb1df269f748c1e1f193968eee5731cff",
+    "veyl_tfhe/bootstrap.py": "74b609631cd41651ee289665c1dc271929d5c5a730313f93370184f49f8539ac",
+    "veyl_tfhe/cuda_env.py": "f88b20a4d6c1f6aec944b9577246011ee009c4b06b4eb72670c4566b72e2a10a",
+    "veyl_tfhe/experimental/__init__.py": "376bd93c30bc215cc3143668c797c3f665715feef7cc7222aa19f4d75c79f5e2",
+    "veyl_tfhe/experimental/multibit.py": "6c7f3f3f216be73101c27c01dce5862cb3660f37d8d2868c077af2b045bb5047",
+    "veyl_tfhe/gates.py": "3a048522e8d9e4b4c4eb85b7942528b043181058fc7ad165416bb260ecb21e2a",
+    "veyl_tfhe/integer.py": "afdff284c6e7ce1e828c491405a5bf85e7b6c5819450cee8c3e760096877e014",
+    "veyl_tfhe/lwe.py": "764930334b6e80e2c8df6415d296e0fddfaac43219220c798389172fa1f83762",
+    "veyl_tfhe/lwe_cpu.py": "430c81b0a20b2029e098184cbbaa1c67b05bb8b402a6ff014f75bc162198baef",
+    "veyl_tfhe/memory_management.py": "e56937ff9e402f20a90fa0b8455f8dc7a04df2e8a5145e9f16b7ca0dc4b0b55f",
+    "veyl_tfhe/numeric_functions.py": "689a5f211806d5473b4f950689259e7f8f61c6d33a9f4c1ef749f5a91bdb684d",
+    "veyl_tfhe/numeric_functions_cpu.py": "221f72b7e0b3ab64735e4edea91b37849352ebe45465f4e584ac80f6a721352c",
+    "veyl_tfhe/nvidia/__init__.py": "6049e1da6390f49b8ccd8d975ef17728eda5f51157160320e98cfd1676902462",
+    "veyl_tfhe/nvidia/_driver.py": "70c471dfba113b6e07028a29aabadfd5a81696b023dac0acbdc950a6bf7b654e",
+    "veyl_tfhe/nvidia/_workspace.py": "43daa6da4193b69b1d34fe17410559de95263758dabe7120df72939c80514412",
+    "veyl_tfhe/nvidia/config.py": "b524547b4a2b4e333f2ded5eb61c18a6760e58c3214be8d14610caa91d49fce4",
+    "veyl_tfhe/nvidia/fft.py": "f161e1d1372066e2ba4c75c830be0af179291eee556684c74004764fb31a2bba",
+    "veyl_tfhe/nvidia/field_arithmetic.py": "6dd7179241445935740ce2fe2fa9baf88d0210efc63666a5f71496165fb3086d",
+    "veyl_tfhe/nvidia/key_layout.py": "a3b77abdbddc44e332f5feaf87a0d5cede1306b21b2e2bc642ca5ad69d476e0c",
+    "veyl_tfhe/nvidia/naf.py": "f1337620b79372f82d13ac80791cc0e0d790b9bee637aacc11cf6ae26f4c4cec",
+    "veyl_tfhe/nvidia/ntt.py": "42b054f80416ed772acb6c60e6c1c7bf4085b32835c97e237fcc7388f184db84",
+    "veyl_tfhe/nvidia/ntt1024_core.py": "55679d8569a29ae2d1d9cf3415e41c70086fa3c770b7e665e9f7b8490aada102",
+    "veyl_tfhe/nvidia/ntt2048_core.py": "5a6840cc38b00a5a167e99c89f5f3e9baeb699cc4ecb8e5ee28c2069acd85faa",
+    "veyl_tfhe/nvidia/ntt2048_crt.py": "3adebe0032f954e8cf4d99290fb307d1da692ae4b58430a0f8c8543b9263e545",
+    "veyl_tfhe/nvidia/ntt_large_core.py": "27235e7305b8006db7e08337d887525911d13f4ea7b8f6aee86983491c394ce7",
+    "veyl_tfhe/nvidia/planner.py": "e317c1c42ad58cde8d715e22aced05cff5375924fd328f26849487cfe967ef61",
+    "veyl_tfhe/nvidia/primitives.py": "286dcb55c32daa862d1c25582a62a67e9caf4dc76196423c315bcc34a32e72ea",
+    "veyl_tfhe/nvidia/profiling.py": "3caf2228e8c488243c66764d21967bc61ebeaa010c310df667852324f8d2275b",
+    "veyl_tfhe/nvidia/runtime.py": "bb94bbb852fca66740567ac5459094dc4e841bf965f2a16240c9174eeaddef88",
+    "veyl_tfhe/nvidia/seeded_keyswitch.py": "5b0a75e1a5e60ded60408792475038905f087c67b423abb23c2528880e2a2e97",
+    "veyl_tfhe/nvidia/streams.py": "58fa56bd654918f4c75dae0d4cce1dc78d2ed593d6231934f6e86bf921e43dd8",
+    "veyl_tfhe/nvidia/tgsw.py": "cea7eb87e8a59d385a98df2bf85bc2746556b139c43c9bbe6ec9fd5d427b8bc4",
+    "veyl_tfhe/nvidia/thread.py": "66d08280120254b49821d7be08f2c5864ef0c349bb5992e98233e54f8593caec",
+    "veyl_tfhe/operators_integer.py": "0a39245074aa6a9490a2e0f6d1fc9348049c31883ab45f9f8f862742867ad86a",
+    "veyl_tfhe/parameter_tuning.py": "3903c6d24a21d79cb4313d90cfddd6bcd7060856fb4929528da2491e5ba1a2b2",
+    "veyl_tfhe/performance.py": "c3dad1ff16f9066c391228c6baa7ccd00a30e2843b0861220c667720c56c080b",
+    "veyl_tfhe/polynomial_transform.py": "14e6a0eaf6daeb46f8ca552e0d6147130b7de72e4dbce90c205c0edbce550980",
+    "veyl_tfhe/polynomial_transform_fft.py": "dd170518e362f02aedc92bb8c61a1639e62d1cccb1c7bc649225622292476b0b",
+    "veyl_tfhe/polynomial_transform_ntt.py": "5adf39f1c78446b883c23057b0e677b16e6064c8681c5656d5b47671b860fd43",
+    "veyl_tfhe/polynomials.py": "dfedb58f9f22aad6e9391b0a7ace59e74d454dd050e567832743fb2d53ac6bf8",
+    "veyl_tfhe/polynomials_cpu.py": "732dc424356d7c4bb96f4813c8ce6f8df3d9dc0862b4fc1dc011714a7a858846",
+    "veyl_tfhe/random_numbers.py": "fc922e41825fd689f99419fb30cfd3bad0221c0a32df77b5259aca130ef2fa0c",
+    "veyl_tfhe/tgsw.py": "0eb081bb48fca29e8cdeff7bd7cf54683fe31ad8a6dbc7ae614cfdb894cb5ac5",
+    "veyl_tfhe/tgsw_cpu.py": "5d078a35c12a8a04e5b06c2eb33a2ce11e20fcfba1d26daffab308f8c9b26a03",
+    "veyl_tfhe/tlwe.py": "ffcadc26e1488b981d3195cb8dea87ecaab378f555e75d054bb4551efd1ebf8e",
+    "veyl_tfhe/tlwe_cpu.py": "8a56aa341df0667a7a8375786766337eb2c3658a8cd0934e986f9cd5a2fcd217",
+    "veyl_tfhe/transform/__init__.py": "d33c47d2586cc42e07b2018da577bdcb63e40d1b28a6215992f6fc259052a5fa",
+    "veyl_tfhe/transform/batch.py": "42251f2f66a13425567e40da8405d732f8532dd4fc51024d22dd4dc57b3783bf",
+    "veyl_tfhe/transform/fft.py": "cc291472ac2bafdac4a28cd7c562a8570e9bd54329177157681185183128a611",
+    "veyl_tfhe/transform/ntt.py": "56b472cdf9ee50d79fee8b144eee014ea80c567ba0097d5c91f4cc53f4ea2ab8",
+    "veyl_tfhe/transform/ntt_cpu.py": "5a0add9b5a825b4ddb6ed0b839a4325da92d87b5f549f28a75e89e832356ce35",
+    "veyl_tfhe/transform_bench.py": "f0afc5eed7fcb1bb00278cc5e98aaa3f8bfc687a6fb2a7ea8d4107bad0b9a0f1",
+    "veyl_tfhe/utils.py": "f6059820789ad1a47def4ff978ae243a12e3513f762da24d11229cf986a366bb",
+    "benchmarks/profile_gate_stages.py": "7796b289542586b7c188d157a6d0b10f18ff1ede2e994cbdeb2b92b2576be4d8",
+    "benchmarks/collect_cuda_report.py": "32d47ba8981d12a19a4b66bf13af3ee307595e699a38eddab891666bc37bb5f6",
+    "benchmarks/check_noise.py": "18e6fb60255408314f47a2cb224c8a4dec5724c9bfb3ba66f444f9c279b52037",
+    "benchmarks/estimate_security.py": "d07f121c0c81526dc9acb1b00ae575d69059295f3bbcf1de34d206539cf9a8cc"
+  },
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "platform": "Linux-7.0.0-42-generic-x86_64-with-glibc2.39",
+  "packages": {
+    "numpy": "2.5.0",
+    "cupy-cuda12x": "14.1.1",
+    "cuda-bindings": "13.2.0",
+    "nvidia-cuda-nvrtc-cu12": "12.9.86"
+  },
+  "environment": {
+    "VEYL_NVIDIA_PROFILE": null,
+    "VEYL_NVIDIA_LOG": null,
+    "VEYL_NVIDIA_FUSED_GATE_PHASES": null,
+    "VEYL_NVIDIA_DIRECT_ACCUMULATOR": null,
+    "VEYL_NVIDIA_COOP_BLIND_ROTATE": null,
+    "VEYL_MONOLITHIC_CHUNK_SIZE": null,
+    "VEYL_NVIDIA_FUSED_LARGE_NTT": null,
+    "VEYL_NVIDIA_COOP_LARGE": null,
+    "VEYL_WORKSPACE_CACHE_MB": null,
+    "VEYL_WORKSPACE_CACHE_GROUPS": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "VEYL_NVIDIA_GROUPED_2048": null,
+    "VEYL_NVIDIA_COOP_2048": null,
+    "VEYL_NVIDIA_NTT2048_FIELD": null
+  },
+  "device": {
+    "device_id": 0,
+    "name": "NVIDIA GeForce GTX 1650 Ti",
+    "major": 7,
+    "minor": 5,
+    "multiprocessors": 16,
+    "total_global_mem": 3896180736,
+    "max_threads_per_block": 1024,
+    "warp_size": 32
+  },
+  "method": {
+    "keysets": 1,
+    "warmups": 2,
+    "warmup_seconds": 5.0,
+    "iterations": 20,
+    "keygen": "SecureRNG; plaintext seed does not seed keys; key generation and encryption outside timing",
+    "timing": "host wall clock around allocating gate call and synchronization; decryption is outside timing",
+    "destinations": "allocating gate call per iteration",
+    "verification": "every warmup and timed output decrypted",
+    "limits": "One device; no rare-failure estimate. Sampled memory peak."
+  },
+  "profiles": {
+    "balanced-128": {
+      "degree": 2048,
+      "lwe_dimension": 992,
+      "tlwe_dimension": 2048,
+      "modulus": 4294967296,
+      "secret_distribution": "binary",
+      "lwe_noise_stddev_torus": 1.0124143130077958e-05,
+      "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+      "bootstrap_decomp_length": 2,
+      "bootstrap_log2_base": 10,
+      "keyswitch_decomp_length": 14
+    },
+    "conservative-128": {
+      "degree": 2048,
+      "lwe_dimension": 1152,
+      "tlwe_dimension": 2048,
+      "modulus": 4294967296,
+      "secret_distribution": "binary",
+      "lwe_noise_stddev_torus": 3.374714376692653e-06,
+      "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+      "bootstrap_decomp_length": 2,
+      "bootstrap_log2_base": 10,
+      "keyswitch_decomp_length": 14
+    },
+    "integer-128": {
+      "degree": 2048,
+      "lwe_dimension": 1088,
+      "tlwe_dimension": 2048,
+      "modulus": 4294967296,
+      "secret_distribution": "binary",
+      "lwe_noise_stddev_torus": 2.6973983046972182e-06,
+      "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+      "bootstrap_decomp_length": 2,
+      "bootstrap_log2_base": 10,
+      "keyswitch_decomp_length": 16
+    }
+  },
+  "runs": [
+    {
+      "security_profile": "balanced-128",
+      "gate": "nand",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:15:29.412358+00:00",
+      "keygen_ms": 1204.3943700000455,
+      "host_ms": {
+        "min": 8.733144999951037,
+        "median": 8.753112000022156,
+        "p90": 8.820211000056588,
+        "samples": [
+          8.875941000042076,
+          8.820211000056588,
+          8.961648999957106,
+          8.74930600002699,
+          8.76398899981723,
+          8.739673000036419,
+          8.738429999993969,
+          8.738847999666177,
+          8.741028999793343,
+          8.745383000132279,
+          8.799255999747402,
+          8.776995000062016,
+          8.75030399993193,
+          8.749595000153931,
+          8.733144999951037,
+          8.748546999868267,
+          8.755920000112383,
+          8.816501000183052,
+          8.789252000042325,
+          8.78639899974587
+        ]
+      },
+      "outputs_per_second": 114.24508220590216,
+      "warmup": {
+        "iterations": 531,
+        "wall_seconds": 5.006990850999955
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 631,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "balanced-128",
+      "gate": "nand",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:15:36.681294+00:00",
+      "keygen_ms": 1179.8100060000252,
+      "host_ms": {
+        "min": 9.338442000171199,
+        "median": 9.423292500059688,
+        "p90": 9.543561000100453,
+        "samples": [
+          9.436202999950183,
+          9.466611999869201,
+          9.468219000154932,
+          9.550873000080173,
+          9.543561000100453,
+          9.389786999690841,
+          9.36674700005824,
+          9.338442000171199,
+          9.363845999814657,
+          9.343460000309278,
+          9.353680000003806,
+          9.435295999992377,
+          9.42262499984281,
+          9.423960000276566,
+          9.370815999773185,
+          9.357975000057195,
+          9.381278999626375,
+          9.489839000252687,
+          9.518640000351297,
+          9.568049000336032
+        ]
+      },
+      "outputs_per_second": 424.48008485088025,
+      "warmup": {
+        "iterations": 505,
+        "wall_seconds": 5.000259942999946
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 628,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "balanced-128",
+      "gate": "nand",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:15:43.852891+00:00",
+      "keygen_ms": 1162.8698800000166,
+      "host_ms": {
+        "min": 31.34832500018092,
+        "median": 32.07247149998693,
+        "p90": 32.1810010000263,
+        "samples": [
+          31.994160000067495,
+          31.605878999926063,
+          32.15370699990672,
+          32.13961899973583,
+          32.14435099971524,
+          31.34832500018092,
+          31.40364499995485,
+          32.31057399989368,
+          32.134816000052524,
+          31.779697999809287,
+          32.19374300033451,
+          31.803098000182217,
+          32.17455300000438,
+          32.14249199982078,
+          31.821433000004617,
+          32.17213600009927,
+          31.767744999797287,
+          32.1810010000263,
+          32.01012699992134,
+          31.56980499989004
+        ]
+      },
+      "outputs_per_second": 997.7403830575713,
+      "warmup": {
+        "iterations": 152,
+        "wall_seconds": 5.003717985999629
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 670,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "balanced-128",
+      "gate": "xor",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:15:51.431552+00:00",
+      "keygen_ms": 1082.3242330002358,
+      "host_ms": {
+        "min": 8.781234999787557,
+        "median": 8.809783999822685,
+        "p90": 8.928265000122337,
+        "samples": [
+          8.812338000097952,
+          8.844474999932572,
+          8.798815999853105,
+          8.809107999695698,
+          8.951374999924155,
+          9.110554000017146,
+          8.928265000122337,
+          8.860899999945104,
+          8.796520000032615,
+          8.800304000033066,
+          8.781234999787557,
+          8.786613999745896,
+          8.804658999906678,
+          8.870137999565486,
+          8.919500000047265,
+          8.810459999949671,
+          8.802635999927588,
+          8.793083999989904,
+          8.791877000021486,
+          8.824127000025328
+        ]
+      },
+      "outputs_per_second": 113.51016097785453,
+      "warmup": {
+        "iterations": 536,
+        "wall_seconds": 5.006688293000025
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 618,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "balanced-128",
+      "gate": "xor",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:15:58.560453+00:00",
+      "keygen_ms": 1088.0579299996498,
+      "host_ms": {
+        "min": 9.306768999977066,
+        "median": 9.43392300018786,
+        "p90": 9.53663099971891,
+        "samples": [
+          9.45242900024823,
+          9.40919100003157,
+          9.529822000331478,
+          9.474649999901885,
+          9.51061200021286,
+          9.432664000087243,
+          9.413476000190713,
+          9.426952000012534,
+          9.393802999966283,
+          9.349216999908094,
+          9.346450000066397,
+          9.53663099971891,
+          9.58253999988301,
+          9.306768999977066,
+          9.346020000066346,
+          9.43442200014033,
+          9.518782000213832,
+          9.554378999837354,
+          9.516069999790489,
+          9.43342400023539
+        ]
+      },
+      "outputs_per_second": 424.00176468690137,
+      "warmup": {
+        "iterations": 494,
+        "wall_seconds": 5.003028634000202
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 617,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "balanced-128",
+      "gate": "xor",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:16:05.658311+00:00",
+      "keygen_ms": 1621.6681669998252,
+      "host_ms": {
+        "min": 31.265128000086406,
+        "median": 32.15111300028184,
+        "p90": 32.4371799997607,
+        "samples": [
+          31.70926300026622,
+          32.05177600011666,
+          32.22526099989409,
+          32.25427799998215,
+          32.12768399998822,
+          31.41810900024211,
+          31.265128000086406,
+          32.58008700004211,
+          32.220783999946434,
+          32.15298700024505,
+          32.14923900031863,
+          31.61235800007489,
+          32.43270599978132,
+          32.20746000033614,
+          32.12653499986118,
+          32.144039000286284,
+          31.64073899961295,
+          32.4371799997607,
+          32.473098000082246,
+          32.30446399993525
+        ]
+      },
+      "outputs_per_second": 995.2999138698398,
+      "warmup": {
+        "iterations": 151,
+        "wall_seconds": 5.021871542000099
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 715,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "balanced-128",
+      "gate": "mux",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:16:13.755294+00:00",
+      "keygen_ms": 1080.2346650002619,
+      "host_ms": {
+        "min": 8.840723000048456,
+        "median": 8.869222500152318,
+        "p90": 8.936170000197308,
+        "samples": [
+          8.869777000199974,
+          8.868668000104662,
+          8.850661999986187,
+          8.845093999752862,
+          8.873626999957196,
+          8.945196000240685,
+          8.990462999918236,
+          8.936170000197308,
+          8.896800999991683,
+          8.884136999768089,
+          8.868187999723887,
+          8.84456699986913,
+          8.840723000048456,
+          8.865988999787078,
+          8.93203000032372,
+          8.889758999885089,
+          8.89036099988516,
+          8.855895000124292,
+          8.844619999763381,
+          8.841706000112026
+        ]
+      },
+      "outputs_per_second": 112.74945464304523,
+      "warmup": {
+        "iterations": 529,
+        "wall_seconds": 5.00637199699986
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 617,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "balanced-128",
+      "gate": "mux",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:16:20.823065+00:00",
+      "keygen_ms": 1180.7932020001317,
+      "host_ms": {
+        "min": 11.139416000332858,
+        "median": 11.35878449986194,
+        "p90": 11.493768000036653,
+        "samples": [
+          11.211576000278,
+          11.320798999804538,
+          11.493768000036653,
+          11.408145000132208,
+          11.423842000112927,
+          11.343839999881311,
+          11.3458570003786,
+          11.296023999875615,
+          11.323507000270183,
+          11.404577999655885,
+          11.209883999981685,
+          11.196175999884872,
+          11.139416000332858,
+          11.363574999904813,
+          11.503704999995534,
+          11.517762000039511,
+          11.440498999945703,
+          11.377138000170817,
+          11.363789999904839,
+          11.353993999819068
+        ]
+      },
+      "outputs_per_second": 352.1503555286763,
+      "warmup": {
+        "iterations": 421,
+        "wall_seconds": 5.010802266000155
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 633,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "balanced-128",
+      "gate": "mux",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:16:28.070493+00:00",
+      "keygen_ms": 1230.4565899999034,
+      "host_ms": {
+        "min": 60.34929799989186,
+        "median": 61.14272800004983,
+        "p90": 61.83766399999513,
+        "samples": [
+          61.868911999681586,
+          61.40197799959424,
+          61.1259649999738,
+          61.17815699963103,
+          60.893557999861514,
+          61.225743999784754,
+          60.887312999966525,
+          60.953272999995534,
+          61.629612000160705,
+          61.083429000063916,
+          61.112376999972184,
+          60.34929799989186,
+          61.87639800009492,
+          61.159491000125854,
+          60.64563400013867,
+          61.83766399999513,
+          61.11408900005699,
+          61.10227799990753,
+          61.24486699991394,
+          61.7891150000105
+        ]
+      },
+      "outputs_per_second": 523.3655914072713,
+      "warmup": {
+        "iterations": 80,
+        "wall_seconds": 5.012691004999851
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 336265216,
+        "sampling_interval_ms": 10,
+        "samples": 730,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "nand",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:16:36.341451+00:00",
+      "keygen_ms": 1452.5631100000282,
+      "host_ms": {
+        "min": 10.169974999826081,
+        "median": 10.180073500123399,
+        "p90": 10.356704000059835,
+        "samples": [
+          10.307809000096313,
+          10.17979700009164,
+          10.170265000397194,
+          10.173802000281285,
+          10.169974999826081,
+          10.174238000217883,
+          10.171975000048405,
+          10.190126999987115,
+          10.390387999905215,
+          10.391898999841942,
+          10.285499000019627,
+          10.176686000249902,
+          10.180350000155158,
+          10.170463000122254,
+          10.180431000208046,
+          10.170700999879045,
+          10.17537200004881,
+          10.209289000158606,
+          10.356704000059835,
+          10.194654000315495
+        ]
+      },
+      "outputs_per_second": 98.23111787826271,
+      "warmup": {
+        "iterations": 460,
+        "wall_seconds": 5.000612392000221
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 653,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "nand",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:16:43.741921+00:00",
+      "keygen_ms": 1229.699944999993,
+      "host_ms": {
+        "min": 10.862299000109488,
+        "median": 10.916584000142393,
+        "p90": 11.052605999793741,
+        "samples": [
+          10.862299000109488,
+          10.867854000025545,
+          11.055392999878677,
+          11.052605999793741,
+          11.055421000037313,
+          11.009435999767447,
+          10.973609999837208,
+          10.967725000227802,
+          10.97310600016499,
+          10.913570999946387,
+          10.961219999899185,
+          10.894001999986358,
+          10.89282299972183,
+          10.893876999944041,
+          10.879866999857768,
+          10.896948999743472,
+          10.909137999988161,
+          10.8995870000399,
+          10.994419999860838,
+          10.919597000338399
+        ]
+      },
+      "outputs_per_second": 366.4149884201711,
+      "warmup": {
+        "iterations": 441,
+        "wall_seconds": 5.007784946999891
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 636,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "nand",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:16:51.021423+00:00",
+      "keygen_ms": 1418.5445480002272,
+      "host_ms": {
+        "min": 36.25001299997166,
+        "median": 37.250876500138475,
+        "p90": 37.611077000292426,
+        "samples": [
+          36.31746600012775,
+          37.40544099991894,
+          37.296809000054054,
+          37.29226599989488,
+          37.18153399995572,
+          36.25001299997166,
+          37.740724999821396,
+          37.413763999666116,
+          37.23619500033237,
+          37.27882200018939,
+          36.76906999999119,
+          37.611077000292426,
+          37.265557999944576,
+          37.220556999727705,
+          36.29709799997727,
+          37.66969099979178,
+          37.29220599961991,
+          37.21520399994915,
+          37.12531199971636,
+          36.32100899994839
+        ]
+      },
+      "outputs_per_second": 859.0401892927551,
+      "warmup": {
+        "iterations": 132,
+        "wall_seconds": 5.024767665999661
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 707,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "xor",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:16:59.022092+00:00",
+      "keygen_ms": 1275.6156000000374,
+      "host_ms": {
+        "min": 10.173494999889954,
+        "median": 10.185315500166325,
+        "p90": 10.205041999597597,
+        "samples": [
+          10.207580000042071,
+          10.205041999597597,
+          10.220026000297366,
+          10.173494999889954,
+          10.186126999997214,
+          10.185855000145239,
+          10.18004799971095,
+          10.175213999900734,
+          10.179955999774393,
+          10.1857760000712,
+          10.18485500026145,
+          10.183052000229509,
+          10.187026000039623,
+          10.186225999859744,
+          10.193215000072087,
+          10.189428000103362,
+          10.183379999944009,
+          10.184385999764345,
+          10.178361000271252,
+          10.182784000335232
+        ]
+      },
+      "outputs_per_second": 98.18056200455156,
+      "warmup": {
+        "iterations": 468,
+        "wall_seconds": 5.006039471000349
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 638,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "xor",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:17:06.264262+00:00",
+      "keygen_ms": 1222.362111000166,
+      "host_ms": {
+        "min": 10.824844000126177,
+        "median": 10.92218200028583,
+        "p90": 10.98333800018736,
+        "samples": [
+          10.996215999966807,
+          10.982076999880519,
+          10.986229000081948,
+          10.907021000093664,
+          10.90868400024192,
+          10.901683000156481,
+          10.888523999710742,
+          10.903472000336478,
+          10.93568000032974,
+          10.891688999890903,
+          10.90663000013592,
+          10.886263999964285,
+          10.852431999865075,
+          10.824844000126177,
+          10.970772000291618,
+          10.982417999912286,
+          10.978083000281913,
+          10.971066000365681,
+          10.978152000006958,
+          10.98333800018736
+        ]
+      },
+      "outputs_per_second": 366.22718792777135,
+      "warmup": {
+        "iterations": 441,
+        "wall_seconds": 5.0096520189999865
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 636,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "xor",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:17:13.516056+00:00",
+      "keygen_ms": 1378.949738999836,
+      "host_ms": {
+        "min": 36.18700200013336,
+        "median": 37.19227150008919,
+        "p90": 37.617247000071075,
+        "samples": [
+          37.156251999931555,
+          36.72395500007042,
+          37.617247000071075,
+          37.47905999989598,
+          37.49521500003539,
+          36.59054199988532,
+          37.031569000191666,
+          37.875646999964374,
+          37.28581299992584,
+          37.192698000126256,
+          37.155543999688234,
+          36.18700200013336,
+          37.60316099987904,
+          37.191845000052126,
+          37.17058099982751,
+          37.018721000094956,
+          36.29288100000849,
+          37.645581999640854,
+          37.51588900013303,
+          37.38434099977894
+        ]
+      },
+      "outputs_per_second": 860.3938052001814,
+      "warmup": {
+        "iterations": 132,
+        "wall_seconds": 5.034679589999996
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 705,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "mux",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:17:21.423146+00:00",
+      "keygen_ms": 1212.5688699998136,
+      "host_ms": {
+        "min": 10.205797999788047,
+        "median": 10.217779500180768,
+        "p90": 10.269996000261017,
+        "samples": [
+          10.21880999996938,
+          10.209972999746242,
+          10.21724100019128,
+          10.214736999841989,
+          10.22226099985346,
+          10.21252199961964,
+          10.211118000370334,
+          10.217394000392233,
+          10.205797999788047,
+          10.207416999946872,
+          10.206429999925604,
+          10.25844399964626,
+          10.253622000163887,
+          10.295423999650666,
+          10.207543999968038,
+          10.21925699978965,
+          10.218164999969304,
+          10.26331899993238,
+          10.269996000261017,
+          10.277746000156185
+        ]
+      },
+      "outputs_per_second": 97.86862204085618,
+      "warmup": {
+        "iterations": 465,
+        "wall_seconds": 5.000695051000093
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 634,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "mux",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:17:28.586912+00:00",
+      "keygen_ms": 1205.6584179999845,
+      "host_ms": {
+        "min": 12.978599999769358,
+        "median": 13.162848000092708,
+        "p90": 13.246834000256058,
+        "samples": [
+          13.220578000073147,
+          13.18759699961447,
+          13.165362000108871,
+          13.151354000001447,
+          13.177788000120927,
+          13.143279000360053,
+          13.023809000060282,
+          13.009626999973989,
+          12.988204000066617,
+          12.978599999769358,
+          13.241014999948675,
+          13.249606000044878,
+          13.246834000256058,
+          13.247611000224424,
+          13.19500700037679,
+          13.14614300008543,
+          13.14569299984214,
+          13.160334000076546,
+          13.214749999860942,
+          13.152879999779543
+        ]
+      },
+      "outputs_per_second": 303.8856028704295,
+      "warmup": {
+        "iterations": 368,
+        "wall_seconds": 5.000056462999964
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 638,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "conservative-128",
+      "gate": "mux",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:17:35.835170+00:00",
+      "keygen_ms": 1196.526022999933,
+      "host_ms": {
+        "min": 71.11525500022253,
+        "median": 71.3103000002775,
+        "p90": 71.47656099959931,
+        "samples": [
+          71.11525500022253,
+          71.47656099959931,
+          71.1741790000815,
+          71.14095999986603,
+          71.28589599960833,
+          71.16210799995315,
+          71.34470400023929,
+          71.1497780002901,
+          71.17907100018783,
+          71.31074300014006,
+          71.3554330000079,
+          71.30985700041492,
+          71.40766899965456,
+          71.35740600006102,
+          71.17495600004986,
+          71.51379800006907,
+          71.53172400012409,
+          71.12790300016059,
+          71.32657500005735,
+          71.35102399979587
+        ]
+      },
+      "outputs_per_second": 448.7430287051867,
+      "warmup": {
+        "iterations": 69,
+        "wall_seconds": 5.005620210000416
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 374013952,
+        "sampling_interval_ms": 10,
+        "samples": 753,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "nand",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:17:44.231426+00:00",
+      "keygen_ms": 1198.3530259999498,
+      "host_ms": {
+        "min": 9.673627000211127,
+        "median": 9.684729999889896,
+        "p90": 9.690819000297779,
+        "samples": [
+          9.68269999975746,
+          9.690819000297779,
+          9.677493999788567,
+          9.673627000211127,
+          9.682526999768015,
+          9.685668000201986,
+          9.684403999926872,
+          9.686039999905915,
+          9.695491000002221,
+          9.688480000022537,
+          9.678677000010794,
+          9.678653000264603,
+          9.676424999724986,
+          9.68505599985292,
+          9.688115999779257,
+          9.685296999577986,
+          9.713670999644819,
+          9.687936999853264,
+          9.680000999651384,
+          9.682462000000669
+        ]
+      },
+      "outputs_per_second": 103.25533081576552,
+      "warmup": {
+        "iterations": 493,
+        "wall_seconds": 5.003696779000165
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 631,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "nand",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:17:51.455166+00:00",
+      "keygen_ms": 1197.0689239997228,
+      "host_ms": {
+        "min": 10.371003000273049,
+        "median": 10.431156500089855,
+        "p90": 10.480935000032332,
+        "samples": [
+          10.475901000063459,
+          10.503469000013865,
+          10.480935000032332,
+          10.485369999969407,
+          10.475692999989406,
+          10.476141999788524,
+          10.479644000042754,
+          10.473412000010285,
+          10.439756999858218,
+          10.404943999674288,
+          10.402125999917189,
+          10.40238700034024,
+          10.424685000089084,
+          10.411684999780846,
+          10.412446999907843,
+          10.427557000184606,
+          10.42192500017336,
+          10.434755999995105,
+          10.392068999863113,
+          10.371003000273049
+        ]
+      },
+      "outputs_per_second": 383.46658876851706,
+      "warmup": {
+        "iterations": 459,
+        "wall_seconds": 5.005284623999614
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 633,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "nand",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:17:58.666571+00:00",
+      "keygen_ms": 1367.053720000058,
+      "host_ms": {
+        "min": 35.100316000352905,
+        "median": 35.604073000058634,
+        "p90": 35.91786200013303,
+        "samples": [
+          35.58431500005099,
+          35.14626300011514,
+          36.04758000028596,
+          35.73480700015352,
+          35.63889500037476,
+          35.58254599965949,
+          35.21386700003859,
+          35.987489000035566,
+          35.691713000232994,
+          35.553881999931036,
+          35.56749800009129,
+          35.100316000352905,
+          35.90203300018402,
+          35.71925200003534,
+          35.58080599987079,
+          35.600245999830804,
+          35.2010220003649,
+          35.91786200013303,
+          35.90183000005709,
+          35.60790000028646
+        ]
+      },
+      "outputs_per_second": 898.7735757071193,
+      "warmup": {
+        "iterations": 137,
+        "wall_seconds": 5.004172169000412
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 697,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "xor",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:18:06.517936+00:00",
+      "keygen_ms": 1190.4756619996988,
+      "host_ms": {
+        "min": 9.675019000042084,
+        "median": 9.690066500070316,
+        "p90": 9.768422999968607,
+        "samples": [
+          9.68906700018124,
+          9.68523199981064,
+          9.687572000075306,
+          9.687701000075322,
+          9.692426000128762,
+          9.691841999938333,
+          9.690150000096764,
+          9.689983000043867,
+          9.68707899983201,
+          9.675019000042084,
+          9.688455999821599,
+          9.701801000119303,
+          9.684863000074984,
+          9.69368599999143,
+          9.833500000240747,
+          9.689238000191835,
+          9.703407999950286,
+          9.768422999968607,
+          9.810990000005404,
+          9.752964999734104
+        ]
+      },
+      "outputs_per_second": 103.19846618108798,
+      "warmup": {
+        "iterations": 492,
+        "wall_seconds": 5.004315214000144
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 632,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "xor",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:18:13.714073+00:00",
+      "keygen_ms": 1316.606978999971,
+      "host_ms": {
+        "min": 10.346778999974049,
+        "median": 10.46482949982419,
+        "p90": 10.503766000056203,
+        "samples": [
+          10.410562999823014,
+          10.411817000203882,
+          10.360315000070841,
+          10.346778999974049,
+          10.4854940000223,
+          10.474834999968152,
+          10.485879000043496,
+          10.47346599989396,
+          10.503766000056203,
+          10.485124999831896,
+          10.508058000141318,
+          10.511901999961992,
+          10.494938000192633,
+          10.456192999754421,
+          10.49239200028751,
+          10.453254999902128,
+          10.422496000046522,
+          10.40938999994978,
+          10.437160000037693,
+          10.409672999685426
+        ]
+      },
+      "outputs_per_second": 382.23269667864156,
+      "warmup": {
+        "iterations": 455,
+        "wall_seconds": 5.003642645999662
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 643,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "xor",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:18:21.040926+00:00",
+      "keygen_ms": 1345.68437300004,
+      "host_ms": {
+        "min": 35.03020000016477,
+        "median": 35.581485999955476,
+        "p90": 36.034930999903736,
+        "samples": [
+          36.07412499968632,
+          35.7196049999402,
+          35.52964999971664,
+          35.55725399974108,
+          35.08713700011867,
+          36.04679099998975,
+          35.72859700034314,
+          35.545169999750215,
+          35.54046499994001,
+          35.03020000016477,
+          36.034930999903736,
+          35.74268600004871,
+          35.54712200002541,
+          35.633687999961694,
+          35.14578500016796,
+          36.030729999765754,
+          35.65666600024997,
+          35.60571800016987,
+          35.54525600020497,
+          35.204803999931755
+        ]
+      },
+      "outputs_per_second": 899.3441139597161,
+      "warmup": {
+        "iterations": 137,
+        "wall_seconds": 5.006387977000031
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 695,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "mux",
+      "batch_size": 1,
+      "started_at_utc": "2026-12-03T16:18:28.898090+00:00",
+      "keygen_ms": 1315.7991680000123,
+      "host_ms": {
+        "min": 9.699338999780593,
+        "median": 9.706942000093477,
+        "p90": 9.718802999941545,
+        "samples": [
+          9.706835000088176,
+          9.707049000098777,
+          9.701980000045296,
+          9.728037999593653,
+          9.713081999962014,
+          9.71184300033201,
+          9.703907999664807,
+          9.70787599999312,
+          9.716845999719226,
+          9.702933999960806,
+          9.70211100002416,
+          9.708377000151813,
+          9.704352999960975,
+          9.699338999780593,
+          9.70784499986621,
+          9.70351500018296,
+          9.705885000130365,
+          9.7023490002357,
+          9.718802999941545,
+          9.731825000017125
+        ]
+      },
+      "outputs_per_second": 103.01905584584415,
+      "warmup": {
+        "iterations": 490,
+        "wall_seconds": 5.003578744999686
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 643,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "mux",
+      "batch_size": 4,
+      "started_at_utc": "2026-12-03T16:18:36.252579+00:00",
+      "keygen_ms": 1200.6537060001392,
+      "host_ms": {
+        "min": 12.449778999780392,
+        "median": 12.489638000033665,
+        "p90": 12.602022999999463,
+        "samples": [
+          12.5134610002533,
+          12.504774999797519,
+          12.449778999780392,
+          12.466379999750643,
+          12.577693999901385,
+          12.602022999999463,
+          12.639554999623215,
+          12.62009299989586,
+          12.535652000224218,
+          12.48540899996442,
+          12.459748000310356,
+          12.485810999805835,
+          12.47446100023808,
+          12.49601800009259,
+          12.493465000261494,
+          12.455160000172327,
+          12.470283999846288,
+          12.466873999983363,
+          12.484932000006665,
+          12.502324000251974
+        ]
+      },
+      "outputs_per_second": 320.265487277471,
+      "warmup": {
+        "iterations": 380,
+        "wall_seconds": 5.00617180800009
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 0,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 635,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    },
+    {
+      "security_profile": "integer-128",
+      "gate": "mux",
+      "batch_size": 32,
+      "started_at_utc": "2026-12-03T16:18:43.462969+00:00",
+      "keygen_ms": 1199.0627860000131,
+      "host_ms": {
+        "min": 67.47046100008447,
+        "median": 67.97478049998062,
+        "p90": 68.4890769998674,
+        "samples": [
+          67.75814100001298,
+          68.25123399994482,
+          67.77940000029048,
+          67.72925299992494,
+          68.18778699971517,
+          67.6287510000293,
+          68.4890769998674,
+          67.86763899981452,
+          68.01959799986435,
+          67.54926799976602,
+          68.58714800000598,
+          68.04899400003706,
+          67.8080120001141,
+          68.05845400003818,
+          67.56190400028572,
+          68.61775500010481,
+          68.06882299997596,
+          67.94785700003558,
+          68.00170399992567,
+          67.47046100008447
+        ]
+      },
+      "outputs_per_second": 470.76282945862727,
+      "warmup": {
+        "iterations": 73,
+        "wall_seconds": 5.059354944000006
+      },
+      "verified_samples": 20,
+      "backend": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph",
+        "last_blind_rotate_fallback": false,
+        "grouped_2048_failures": 0,
+        "coop_2048_failures": 0,
+        "graph_count": 1,
+        "graph_capture_failures": 0
+      },
+      "memory": {
+        "baseline_used_bytes": 67829760,
+        "peak_observed_used_bytes": 376111104,
+        "sampling_interval_ms": 10,
+        "samples": 751,
+        "error": null,
+        "scope": "whole device; sampled peak can miss short allocations"
+      }
+    }
+  ]
+}

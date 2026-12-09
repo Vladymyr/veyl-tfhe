@@ -1,0 +1,2997 @@
+{
+  "generated_at_utc": "2026-12-03T15:59:42.448160+00:00",
+  "source_commit": "v0.1.0",
+  "source_dirty": false,
+  "source_files_sha256": {
+    "veyl_tfhe/__init__.py": "d6164c3a66412d25477001c34442d8eff0e29738bd9d8a03f2715bf592efec9d",
+    "veyl_tfhe/_deferred_cleanup.py": "4db9f55bc1908f38474686c376807f1ad689d6dace3248ad32bdf306ef1a12d9",
+    "veyl_tfhe/_env.py": "e2fcf06141f019a081f8c8a6b5decdd46a6b3fc313e35b83dc4f5fbe81af9d23",
+    "veyl_tfhe/_keygen.py": "bb08b5722cdc6ddec2f2db5ea81be19b67612d8978a3f9f90c7ed615182855ec",
+    "veyl_tfhe/api_high_level.py": "6ffe684b7de0cf6b1560caba37396439bc3a2ca0cb1110a0800c0c81a6852876",
+    "veyl_tfhe/api_low_level.py": "3d0bb85e62ab1cb7af312b5438917ddeb1df269f748c1e1f193968eee5731cff",
+    "veyl_tfhe/bootstrap.py": "74b609631cd41651ee289665c1dc271929d5c5a730313f93370184f49f8539ac",
+    "veyl_tfhe/cuda_env.py": "f88b20a4d6c1f6aec944b9577246011ee009c4b06b4eb72670c4566b72e2a10a",
+    "veyl_tfhe/experimental/__init__.py": "376bd93c30bc215cc3143668c797c3f665715feef7cc7222aa19f4d75c79f5e2",
+    "veyl_tfhe/experimental/multibit.py": "6c7f3f3f216be73101c27c01dce5862cb3660f37d8d2868c077af2b045bb5047",
+    "veyl_tfhe/gates.py": "3a048522e8d9e4b4c4eb85b7942528b043181058fc7ad165416bb260ecb21e2a",
+    "veyl_tfhe/integer.py": "afdff284c6e7ce1e828c491405a5bf85e7b6c5819450cee8c3e760096877e014",
+    "veyl_tfhe/lwe.py": "764930334b6e80e2c8df6415d296e0fddfaac43219220c798389172fa1f83762",
+    "veyl_tfhe/lwe_cpu.py": "430c81b0a20b2029e098184cbbaa1c67b05bb8b402a6ff014f75bc162198baef",
+    "veyl_tfhe/memory_management.py": "e56937ff9e402f20a90fa0b8455f8dc7a04df2e8a5145e9f16b7ca0dc4b0b55f",
+    "veyl_tfhe/numeric_functions.py": "689a5f211806d5473b4f950689259e7f8f61c6d33a9f4c1ef749f5a91bdb684d",
+    "veyl_tfhe/numeric_functions_cpu.py": "221f72b7e0b3ab64735e4edea91b37849352ebe45465f4e584ac80f6a721352c",
+    "veyl_tfhe/nvidia/__init__.py": "6049e1da6390f49b8ccd8d975ef17728eda5f51157160320e98cfd1676902462",
+    "veyl_tfhe/nvidia/_driver.py": "70c471dfba113b6e07028a29aabadfd5a81696b023dac0acbdc950a6bf7b654e",
+    "veyl_tfhe/nvidia/_workspace.py": "43daa6da4193b69b1d34fe17410559de95263758dabe7120df72939c80514412",
+    "veyl_tfhe/nvidia/config.py": "b524547b4a2b4e333f2ded5eb61c18a6760e58c3214be8d14610caa91d49fce4",
+    "veyl_tfhe/nvidia/fft.py": "f161e1d1372066e2ba4c75c830be0af179291eee556684c74004764fb31a2bba",
+    "veyl_tfhe/nvidia/field_arithmetic.py": "6dd7179241445935740ce2fe2fa9baf88d0210efc63666a5f71496165fb3086d",
+    "veyl_tfhe/nvidia/key_layout.py": "a3b77abdbddc44e332f5feaf87a0d5cede1306b21b2e2bc642ca5ad69d476e0c",
+    "veyl_tfhe/nvidia/naf.py": "f1337620b79372f82d13ac80791cc0e0d790b9bee637aacc11cf6ae26f4c4cec",
+    "veyl_tfhe/nvidia/ntt.py": "42b054f80416ed772acb6c60e6c1c7bf4085b32835c97e237fcc7388f184db84",
+    "veyl_tfhe/nvidia/ntt1024_core.py": "55679d8569a29ae2d1d9cf3415e41c70086fa3c770b7e665e9f7b8490aada102",
+    "veyl_tfhe/nvidia/ntt2048_core.py": "5a6840cc38b00a5a167e99c89f5f3e9baeb699cc4ecb8e5ee28c2069acd85faa",
+    "veyl_tfhe/nvidia/ntt2048_crt.py": "3adebe0032f954e8cf4d99290fb307d1da692ae4b58430a0f8c8543b9263e545",
+    "veyl_tfhe/nvidia/ntt_large_core.py": "27235e7305b8006db7e08337d887525911d13f4ea7b8f6aee86983491c394ce7",
+    "veyl_tfhe/nvidia/planner.py": "e317c1c42ad58cde8d715e22aced05cff5375924fd328f26849487cfe967ef61",
+    "veyl_tfhe/nvidia/primitives.py": "286dcb55c32daa862d1c25582a62a67e9caf4dc76196423c315bcc34a32e72ea",
+    "veyl_tfhe/nvidia/profiling.py": "3caf2228e8c488243c66764d21967bc61ebeaa010c310df667852324f8d2275b",
+    "veyl_tfhe/nvidia/runtime.py": "bb94bbb852fca66740567ac5459094dc4e841bf965f2a16240c9174eeaddef88",
+    "veyl_tfhe/nvidia/seeded_keyswitch.py": "5b0a75e1a5e60ded60408792475038905f087c67b423abb23c2528880e2a2e97",
+    "veyl_tfhe/nvidia/streams.py": "58fa56bd654918f4c75dae0d4cce1dc78d2ed593d6231934f6e86bf921e43dd8",
+    "veyl_tfhe/nvidia/tgsw.py": "cea7eb87e8a59d385a98df2bf85bc2746556b139c43c9bbe6ec9fd5d427b8bc4",
+    "veyl_tfhe/nvidia/thread.py": "66d08280120254b49821d7be08f2c5864ef0c349bb5992e98233e54f8593caec",
+    "veyl_tfhe/operators_integer.py": "0a39245074aa6a9490a2e0f6d1fc9348049c31883ab45f9f8f862742867ad86a",
+    "veyl_tfhe/parameter_tuning.py": "3903c6d24a21d79cb4313d90cfddd6bcd7060856fb4929528da2491e5ba1a2b2",
+    "veyl_tfhe/performance.py": "c3dad1ff16f9066c391228c6baa7ccd00a30e2843b0861220c667720c56c080b",
+    "veyl_tfhe/polynomial_transform.py": "14e6a0eaf6daeb46f8ca552e0d6147130b7de72e4dbce90c205c0edbce550980",
+    "veyl_tfhe/polynomial_transform_fft.py": "dd170518e362f02aedc92bb8c61a1639e62d1cccb1c7bc649225622292476b0b",
+    "veyl_tfhe/polynomial_transform_ntt.py": "5adf39f1c78446b883c23057b0e677b16e6064c8681c5656d5b47671b860fd43",
+    "veyl_tfhe/polynomials.py": "dfedb58f9f22aad6e9391b0a7ace59e74d454dd050e567832743fb2d53ac6bf8",
+    "veyl_tfhe/polynomials_cpu.py": "732dc424356d7c4bb96f4813c8ce6f8df3d9dc0862b4fc1dc011714a7a858846",
+    "veyl_tfhe/random_numbers.py": "fc922e41825fd689f99419fb30cfd3bad0221c0a32df77b5259aca130ef2fa0c",
+    "veyl_tfhe/tgsw.py": "0eb081bb48fca29e8cdeff7bd7cf54683fe31ad8a6dbc7ae614cfdb894cb5ac5",
+    "veyl_tfhe/tgsw_cpu.py": "5d078a35c12a8a04e5b06c2eb33a2ce11e20fcfba1d26daffab308f8c9b26a03",
+    "veyl_tfhe/tlwe.py": "ffcadc26e1488b981d3195cb8dea87ecaab378f555e75d054bb4551efd1ebf8e",
+    "veyl_tfhe/tlwe_cpu.py": "8a56aa341df0667a7a8375786766337eb2c3658a8cd0934e986f9cd5a2fcd217",
+    "veyl_tfhe/transform/__init__.py": "d33c47d2586cc42e07b2018da577bdcb63e40d1b28a6215992f6fc259052a5fa",
+    "veyl_tfhe/transform/batch.py": "42251f2f66a13425567e40da8405d732f8532dd4fc51024d22dd4dc57b3783bf",
+    "veyl_tfhe/transform/fft.py": "cc291472ac2bafdac4a28cd7c562a8570e9bd54329177157681185183128a611",
+    "veyl_tfhe/transform/ntt.py": "56b472cdf9ee50d79fee8b144eee014ea80c567ba0097d5c91f4cc53f4ea2ab8",
+    "veyl_tfhe/transform/ntt_cpu.py": "5a0add9b5a825b4ddb6ed0b839a4325da92d87b5f549f28a75e89e832356ce35",
+    "veyl_tfhe/transform_bench.py": "f0afc5eed7fcb1bb00278cc5e98aaa3f8bfc687a6fb2a7ea8d4107bad0b9a0f1",
+    "veyl_tfhe/utils.py": "f6059820789ad1a47def4ff978ae243a12e3513f762da24d11229cf986a366bb",
+    "benchmarks/check_noise.py": "18e6fb60255408314f47a2cb224c8a4dec5724c9bfb3ba66f444f9c279b52037"
+  },
+  "parameters": {
+    "generated_at_utc": "2026-12-03T15:59:42.440587+00:00",
+    "source_commit": "v0.1.0",
+    "estimator_commit": "53da5982597709ba0fdf94ea37a84d822310fd84",
+    "security_profile": "integer-128",
+    "instances": [
+      {
+        "degree": 2048,
+        "lwe_dimension": 1088,
+        "tlwe_dimension": 2048,
+        "modulus": 4294967296,
+        "secret_distribution": "binary",
+        "lwe_noise_stddev_torus": 2.6973983046972182e-06,
+        "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+        "bootstrap_decomp_length": 2,
+        "bootstrap_log2_base": 10,
+        "keyswitch_decomp_length": 16
+      }
+    ]
+  },
+  "parameter_overrides": {
+    "lwe_dimension": null,
+    "lwe_noise_stddev": null
+  },
+  "rng": "SecureRNG",
+  "gates": [
+    "nand",
+    "xor",
+    "mux"
+  ],
+  "security_profile": "integer-128",
+  "note": "Samples within each circuit share keys and inputs. This is empirical evidence, not a failure-probability bound.",
+  "results": [
+    {
+      "degree": 2048,
+      "parameters": {
+        "degree": 2048,
+        "lwe_dimension": 1088,
+        "tlwe_dimension": 2048,
+        "modulus": 4294967296,
+        "secret_distribution": "binary",
+        "lwe_noise_stddev_torus": 2.6973983046972182e-06,
+        "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+        "bootstrap_decomp_length": 2,
+        "bootstrap_log2_base": 10,
+        "keyswitch_decomp_length": 16
+      },
+      "records": [
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 2.6131325284950435e-05,
+          "stddev_error_torus": 0.0009623715308790978,
+          "max_abs_error_torus": 0.002159469062462449
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00013630433386424556,
+          "stddev_error_torus": 0.0008148980676101818,
+          "max_abs_error_torus": 0.001700344029814005
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00044490348955150694,
+          "stddev_error_torus": 0.0007427461036244819,
+          "max_abs_error_torus": 0.0018178685568273067
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.849543519318104e-06,
+          "stddev_error_torus": 0.0009832259542010776,
+          "max_abs_error_torus": 0.002422349527478218
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.804674871498719e-05,
+          "stddev_error_torus": 0.0007090621665912996,
+          "max_abs_error_torus": 0.001613834872841835
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0002127025945810601,
+          "stddev_error_torus": 0.0008412378669535444,
+          "max_abs_error_torus": 0.0017303822096437216
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00015903932944638655,
+          "stddev_error_torus": 0.0009286771010263503,
+          "max_abs_error_torus": 0.0023762474302202463
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00016019595932448283,
+          "stddev_error_torus": 0.0010578109061981282,
+          "max_abs_error_torus": 0.003550904570147395
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.86213529156521e-05,
+          "stddev_error_torus": 0.0006858057606707905,
+          "max_abs_error_torus": 0.002285435562953353
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00018676434410735965,
+          "stddev_error_torus": 0.0008211109682031834,
+          "max_abs_error_torus": 0.0021620600018650293
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001965048722922802,
+          "stddev_error_torus": 0.0008630508087838361,
+          "max_abs_error_torus": 0.002240653382614255
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -3.6134100810159e-05,
+          "stddev_error_torus": 0.0008390411583224036,
+          "max_abs_error_torus": 0.0017661298625171185
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 7.030530832707882e-05,
+          "stddev_error_torus": 0.0005679813570126182,
+          "max_abs_error_torus": 0.0011557473335415125
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.559724377235398e-05,
+          "stddev_error_torus": 0.0008266528622830296,
+          "max_abs_error_torus": 0.0020717468578368425
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 9.942511678673327e-05,
+          "stddev_error_torus": 0.0009870285410661654,
+          "max_abs_error_torus": 0.0029498287476599216
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00013102493539918214,
+          "stddev_error_torus": 0.0008639771935516072,
+          "max_abs_error_torus": 0.0018259044736623764
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.000153930282976944,
+          "stddev_error_torus": 0.0009691442147656815,
+          "max_abs_error_torus": 0.0021248331759124994
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -7.42277770768851e-05,
+          "stddev_error_torus": 0.000938493134506379,
+          "max_abs_error_torus": 0.0024616243317723274
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0003036678026546724,
+          "stddev_error_torus": 0.0006779799610737711,
+          "max_abs_error_torus": 0.0017646579071879387
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.5280066842678934e-05,
+          "stddev_error_torus": 0.0007473549255250842,
+          "max_abs_error_torus": 0.0017546406015753746
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00010542577365413308,
+          "stddev_error_torus": 0.0009894770808813033,
+          "max_abs_error_torus": 0.0023437009658664465
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.4180000259075314e-05,
+          "stddev_error_torus": 0.0010812018411887074,
+          "max_abs_error_torus": 0.001931942068040371
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0003038957220269367,
+          "stddev_error_torus": 0.0007735347499586037,
+          "max_abs_error_torus": 0.002012396464124322
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -9.701348608359694e-05,
+          "stddev_error_torus": 0.0009500292812686458,
+          "max_abs_error_torus": 0.002275507664307952
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.750076136086136e-05,
+          "stddev_error_torus": 0.0007024467528478273,
+          "max_abs_error_torus": 0.00205119326710701
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00012124170461902395,
+          "stddev_error_torus": 0.000887243147111579,
+          "max_abs_error_torus": 0.002142028184607625
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00011512334458529949,
+          "stddev_error_torus": 0.0007271082683236543,
+          "max_abs_error_torus": 0.0015379730612039566
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001448405018891208,
+          "stddev_error_torus": 0.0008811436875978255,
+          "max_abs_error_torus": 0.0022931466810405254
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -3.909354563802481e-05,
+          "stddev_error_torus": 0.0009362109166898748,
+          "max_abs_error_torus": 0.0020005982369184494
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00011629382788669318,
+          "stddev_error_torus": 0.0008007980824532616,
+          "max_abs_error_torus": 0.0017049096059054136
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013997971109347418,
+          "stddev_error_torus": 0.0008963314405400469,
+          "max_abs_error_torus": 0.001927665201947093
+        },
+        {
+          "key_index": 0,
+          "gate": "nand",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00021021934662712738,
+          "stddev_error_torus": 0.0007898673268820347,
+          "max_abs_error_torus": 0.0021546361967921257
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.854854781413451e-05,
+          "stddev_error_torus": 0.0008417297218838519,
+          "max_abs_error_torus": 0.002272944198921323
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00025373443349963054,
+          "stddev_error_torus": 0.0008743783845881756,
+          "max_abs_error_torus": 0.002318610204383731
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013783746544504538,
+          "stddev_error_torus": 0.0007282571743445699,
+          "max_abs_error_torus": 0.0016313393134623766
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013756833504885435,
+          "stddev_error_torus": 0.0008021356421187986,
+          "max_abs_error_torus": 0.001758825033903122
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.5803630200680345e-05,
+          "stddev_error_torus": 0.0007655613754864679,
+          "max_abs_error_torus": 0.0020823534578084946
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001670618585194461,
+          "stddev_error_torus": 0.0009500010554711501,
+          "max_abs_error_torus": 0.0018315983470529318
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00028000220481771976,
+          "stddev_error_torus": 0.001005849468332697,
+          "max_abs_error_torus": 0.002044369699433446
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00021932592062512413,
+          "stddev_error_torus": 0.0007346737977796246,
+          "max_abs_error_torus": 0.0015337385702878237
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 2.299264451721683e-05,
+          "stddev_error_torus": 0.0008240215543402873,
+          "max_abs_error_torus": 0.002147752558812499
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013957587361801416,
+          "stddev_error_torus": 0.0009309066581738649,
+          "max_abs_error_torus": 0.00207605236209929
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.366542270872742e-06,
+          "stddev_error_torus": 0.0008184680069665037,
+          "max_abs_error_torus": 0.0016434085555374622
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.2879713873844594e-05,
+          "stddev_error_torus": 0.0009265229821338119,
+          "max_abs_error_torus": 0.002148732542991638
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -7.509909482905641e-05,
+          "stddev_error_torus": 0.0008257585312174989,
+          "max_abs_error_torus": 0.0023002938833087683
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.439132216153666e-05,
+          "stddev_error_torus": 0.0008572289231155205,
+          "max_abs_error_torus": 0.0018099760636687279
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00016312026127707213,
+          "stddev_error_torus": 0.0005640469534871775,
+          "max_abs_error_torus": 0.0013861213810741901
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0002453230263199657,
+          "stddev_error_torus": 0.0009332789309937208,
+          "max_abs_error_torus": 0.002445588121190667
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.137559830676764e-05,
+          "stddev_error_torus": 0.0008903281004337971,
+          "max_abs_error_torus": 0.001896286616101861
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001530129520688206,
+          "stddev_error_torus": 0.000831026020774577,
+          "max_abs_error_torus": 0.002999864285811782
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.707615052117035e-05,
+          "stddev_error_torus": 0.0009660685725264883,
+          "max_abs_error_torus": 0.002367717679589987
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0002853314654203132,
+          "stddev_error_torus": 0.0007839931384666424,
+          "max_abs_error_torus": 0.0016640187241137028
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.3484997907653451e-05,
+          "stddev_error_torus": 0.001015827780825631,
+          "max_abs_error_torus": 0.0023157827090471983
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001891161227831617,
+          "stddev_error_torus": 0.0008912106472639427,
+          "max_abs_error_torus": 0.002101368037983775
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001107153293560259,
+          "stddev_error_torus": 0.0009860614692319772,
+          "max_abs_error_torus": 0.0019604917615652084
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00023893207253422588,
+          "stddev_error_torus": 0.0008709612405726481,
+          "max_abs_error_torus": 0.002260763430967927
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013821044558426365,
+          "stddev_error_torus": 0.0009344110128951001,
+          "max_abs_error_torus": 0.0022173896431922913
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.917618884472176e-05,
+          "stddev_error_torus": 0.0007859439688539251,
+          "max_abs_error_torus": 0.0018269908614456654
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00016357805725419894,
+          "stddev_error_torus": 0.0007361801182888899,
+          "max_abs_error_torus": 0.0016091056168079376
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001258719275938347,
+          "stddev_error_torus": 0.0009647646431242067,
+          "max_abs_error_torus": 0.0023160867858678102
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001087877171812579,
+          "stddev_error_torus": 0.0007331238045459668,
+          "max_abs_error_torus": 0.0016797587741166353
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001513757524662651,
+          "stddev_error_torus": 0.0010450093488670934,
+          "max_abs_error_torus": 0.0024851402267813683
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.000228005854296498,
+          "stddev_error_torus": 0.0008237999998200976,
+          "max_abs_error_torus": 0.002255754778161645
+        },
+        {
+          "key_index": 0,
+          "gate": "xor",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 2.775595203274861e-05,
+          "stddev_error_torus": 0.0010205145978596252,
+          "max_abs_error_torus": 0.002797947032377124
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00023596373648615554,
+          "stddev_error_torus": 0.0014408624497765914,
+          "max_abs_error_torus": 0.0036415187641978264
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00018502859893487766,
+          "stddev_error_torus": 0.0012214490182687417,
+          "max_abs_error_torus": 0.002402340527623892
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001828336899052374,
+          "stddev_error_torus": 0.0012008530174202748,
+          "max_abs_error_torus": 0.0036268369294703007
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 4.623486165655777e-05,
+          "stddev_error_torus": 0.001394304209909547,
+          "max_abs_error_torus": 0.002506841439753771
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00031513341673417017,
+          "stddev_error_torus": 0.0011894560040807576,
+          "max_abs_error_torus": 0.0031019519083201885
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001097830172511749,
+          "stddev_error_torus": 0.0013510818089170773,
+          "max_abs_error_torus": 0.0028798182029277086
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -2.982306614285335e-05,
+          "stddev_error_torus": 0.0010926398436690956,
+          "max_abs_error_torus": 0.0019745079334825277
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 9.932327520800754e-05,
+          "stddev_error_torus": 0.0012617909496234305,
+          "max_abs_error_torus": 0.0027650671545416117
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00024517816200386733,
+          "stddev_error_torus": 0.0013684856591362723,
+          "max_abs_error_torus": 0.003801965620368719
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001186906301882118,
+          "stddev_error_torus": 0.0012390033480277228,
+          "max_abs_error_torus": 0.0031517953611910343
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -2.159809082513675e-05,
+          "stddev_error_torus": 0.0012423747591323207,
+          "max_abs_error_torus": 0.003662469796836376
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013217092055128887,
+          "stddev_error_torus": 0.0011734015016878268,
+          "max_abs_error_torus": 0.0037587913684546947
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.711560076335445e-05,
+          "stddev_error_torus": 0.0010739498005441727,
+          "max_abs_error_torus": 0.003020109608769417
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001054429667419754,
+          "stddev_error_torus": 0.0011058462588388253,
+          "max_abs_error_torus": 0.002381914295256138
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0002121238794643432,
+          "stddev_error_torus": 0.0009199864268542543,
+          "max_abs_error_torus": 0.0020364332012832165
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -7.440974877681583e-05,
+          "stddev_error_torus": 0.00112490632027518,
+          "max_abs_error_torus": 0.0023072287440299988
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.2857832189183682e-05,
+          "stddev_error_torus": 0.0011799745573079852,
+          "max_abs_error_torus": 0.00232327519915998
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.2367425370030105e-05,
+          "stddev_error_torus": 0.0012542007840331943,
+          "max_abs_error_torus": 0.0034681428223848343
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.333932105917484e-05,
+          "stddev_error_torus": 0.0012528172201352718,
+          "max_abs_error_torus": 0.002974273869767785
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00017069702153094113,
+          "stddev_error_torus": 0.0011490107985410779,
+          "max_abs_error_torus": 0.0034525268711149693
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 7.851789268897846e-05,
+          "stddev_error_torus": 0.0010784077621581504,
+          "max_abs_error_torus": 0.0023603253066539764
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00021315250342013314,
+          "stddev_error_torus": 0.0011550749586225835,
+          "max_abs_error_torus": 0.0026575869414955378
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00018351912149228156,
+          "stddev_error_torus": 0.001239125657870316,
+          "max_abs_error_torus": 0.0031367347110062838
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00021159600146347657,
+          "stddev_error_torus": 0.001460460149901987,
+          "max_abs_error_torus": 0.003953206818550825
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.439835073659196e-05,
+          "stddev_error_torus": 0.0012603389206861612,
+          "max_abs_error_torus": 0.003040601499378681
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00012605462688952684,
+          "stddev_error_torus": 0.0009068345642966145,
+          "max_abs_error_torus": 0.002666743705049157
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00026936324138659984,
+          "stddev_error_torus": 0.0012519097511508176,
+          "max_abs_error_torus": 0.003361306618899107
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -7.935257599456236e-05,
+          "stddev_error_torus": 0.001147978531810154,
+          "max_abs_error_torus": 0.0024191164411604404
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001606253135832958,
+          "stddev_error_torus": 0.0010310106773773883,
+          "max_abs_error_torus": 0.0021964001934975386
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.715352355968207e-06,
+          "stddev_error_torus": 0.0013245995058927605,
+          "max_abs_error_torus": 0.004324509529396892
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00011354332673363388,
+          "stddev_error_torus": 0.0013466317053192286,
+          "max_abs_error_torus": 0.0036822583060711622
+        },
+        {
+          "key_index": 0,
+          "gate": "mux",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 3.8202408177312464e-05,
+          "stddev_error_torus": 0.0008804180293953703,
+          "max_abs_error_torus": 0.0027024131268262863
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00020693410624517128,
+          "stddev_error_torus": 0.0008723258154135985,
+          "max_abs_error_torus": 0.00196838122792542
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00017286874208366498,
+          "stddev_error_torus": 0.0008798653506976726,
+          "max_abs_error_torus": 0.0024420181289315224
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.081822357373312e-05,
+          "stddev_error_torus": 0.0010282388944897992,
+          "max_abs_error_torus": 0.0020713387057185173
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 7.782453758409247e-05,
+          "stddev_error_torus": 0.0008297662269602244,
+          "max_abs_error_torus": 0.0016987603157758713
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.603489262284711e-05,
+          "stddev_error_torus": 0.001001173476582576,
+          "max_abs_error_torus": 0.0025274627842009068
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.281627090880647e-05,
+          "stddev_error_torus": 0.0008565194569087189,
+          "max_abs_error_torus": 0.0017253600526601076
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.994684422854334e-05,
+          "stddev_error_torus": 0.0008399977843611485,
+          "max_abs_error_torus": 0.0018753018230199814
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.92856774549e-05,
+          "stddev_error_torus": 0.000867137225829789,
+          "max_abs_error_torus": 0.0017114442307502031
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00019357997371116653,
+          "stddev_error_torus": 0.0008777310373090669,
+          "max_abs_error_torus": 0.0022372810635715723
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -2.572572702774778e-05,
+          "stddev_error_torus": 0.0008982497180047826,
+          "max_abs_error_torus": 0.0027170469984412193
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00043087655649287626,
+          "stddev_error_torus": 0.0008979868245502626,
+          "max_abs_error_torus": 0.002290199277922511
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -2.6330679247621447e-05,
+          "stddev_error_torus": 0.0008611405391641272,
+          "max_abs_error_torus": 0.001958275679498911
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0003678585708257742,
+          "stddev_error_torus": 0.0008822450350073617,
+          "max_abs_error_torus": 0.0021612185519188643
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00010767568892333657,
+          "stddev_error_torus": 0.000950341572087417,
+          "max_abs_error_torus": 0.0023377742618322372
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.234664710471407e-05,
+          "stddev_error_torus": 0.000991112076953063,
+          "max_abs_error_torus": 0.0022896318696439266
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00010315795225324109,
+          "stddev_error_torus": 0.0009738050770602861,
+          "max_abs_error_torus": 0.0022178557701408863
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 4.0900973544921726e-05,
+          "stddev_error_torus": 0.0010254550076307148,
+          "max_abs_error_torus": 0.0021165120415389538
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0002247509764856659,
+          "stddev_error_torus": 0.0008045392269433164,
+          "max_abs_error_torus": 0.0022456664592027664
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00018335525237489492,
+          "stddev_error_torus": 0.000780512328716417,
+          "max_abs_error_torus": 0.0025010586250573397
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 3.6375429772306234e-05,
+          "stddev_error_torus": 0.0008443438609764314,
+          "max_abs_error_torus": 0.002017822815105319
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.430270827375352e-05,
+          "stddev_error_torus": 0.0008477781157167831,
+          "max_abs_error_torus": 0.0019633115734905005
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.845457341521978e-05,
+          "stddev_error_torus": 0.000965577635767784,
+          "max_abs_error_torus": 0.0024504337925463915
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.087150202598423e-05,
+          "stddev_error_torus": 0.0009266813335213395,
+          "max_abs_error_torus": 0.00174979236908257
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.512919885106385e-05,
+          "stddev_error_torus": 0.0008836163267439017,
+          "max_abs_error_torus": 0.0019028191454708576
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 4.1950792365241796e-05,
+          "stddev_error_torus": 0.0009755397726482208,
+          "max_abs_error_torus": 0.002444133162498474
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.8776518118102103e-05,
+          "stddev_error_torus": 0.0010514789627699822,
+          "max_abs_error_torus": 0.0026480683591216803
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -2.83379340544343e-05,
+          "stddev_error_torus": 0.0007665377152530112,
+          "max_abs_error_torus": 0.001634775660932064
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 2.312360447831452e-05,
+          "stddev_error_torus": 0.0007592072028021496,
+          "max_abs_error_torus": 0.0019456562586128712
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 2.652168768690899e-05,
+          "stddev_error_torus": 0.0009171443423329378,
+          "max_abs_error_torus": 0.001996509963646531
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00027403350395616144,
+          "stddev_error_torus": 0.0008053942649241869,
+          "max_abs_error_torus": 0.001709125703200698
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00030622861959272996,
+          "stddev_error_torus": 0.0007795438594265772,
+          "max_abs_error_torus": 0.0017780994530767202
+        },
+        {
+          "key_index": 1,
+          "gate": "nand",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00010499515337869525,
+          "stddev_error_torus": 0.0008356798168107221,
+          "max_abs_error_torus": 0.002240602858364582
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.9648854504339397e-05,
+          "stddev_error_torus": 0.0009988704145526524,
+          "max_abs_error_torus": 0.001816851319745183
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00014396733604371548,
+          "stddev_error_torus": 0.0007702303450671658,
+          "max_abs_error_torus": 0.0017769839614629745
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00010072212899103761,
+          "stddev_error_torus": 0.0010901801627579092,
+          "max_abs_error_torus": 0.002888601738959551
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00014344736700877547,
+          "stddev_error_torus": 0.0010860020072240362,
+          "max_abs_error_torus": 0.002588842762634158
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00033270731364609674,
+          "stddev_error_torus": 0.0007543142816884304,
+          "max_abs_error_torus": 0.0022161409724503756
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.2749873904977e-05,
+          "stddev_error_torus": 0.0009283751113370326,
+          "max_abs_error_torus": 0.0017397173214703798
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 4.429285763762891e-05,
+          "stddev_error_torus": 0.0008470448253647212,
+          "max_abs_error_torus": 0.0019381640013307333
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001054600506904535,
+          "stddev_error_torus": 0.00099073808728814,
+          "max_abs_error_torus": 0.0020663433242589235
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 9.307570871897042e-05,
+          "stddev_error_torus": 0.0007984970301382665,
+          "max_abs_error_torus": 0.0016536945477128029
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.903899338794872e-05,
+          "stddev_error_torus": 0.0008926364211504215,
+          "max_abs_error_torus": 0.0021140235476195812
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.01563001004979e-05,
+          "stddev_error_torus": 0.000894811916944972,
+          "max_abs_error_torus": 0.001979625318199396
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -3.17938465741463e-05,
+          "stddev_error_torus": 0.00087595631540896,
+          "max_abs_error_torus": 0.001978732645511627
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.08186746831052e-05,
+          "stddev_error_torus": 0.0007874342225447953,
+          "max_abs_error_torus": 0.0015315937343984842
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.51389704621397e-05,
+          "stddev_error_torus": 0.0008430534815745195,
+          "max_abs_error_torus": 0.0017125357408076525
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 5.05828284076415e-05,
+          "stddev_error_torus": 0.0009756117601998782,
+          "max_abs_error_torus": 0.0026224057655781507
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.6954989405348897e-05,
+          "stddev_error_torus": 0.0008282186802470541,
+          "max_abs_error_torus": 0.0017979196272790432
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00020523512648651376,
+          "stddev_error_torus": 0.0008863684170923678,
+          "max_abs_error_torus": 0.0020081540569663048
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001352265535388142,
+          "stddev_error_torus": 0.0008576999445298647,
+          "max_abs_error_torus": 0.0017994421068578959
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00012682507804129273,
+          "stddev_error_torus": 0.0008947332738220422,
+          "max_abs_error_torus": 0.0021762889809906483
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.852570757269859e-05,
+          "stddev_error_torus": 0.0008053921464021914,
+          "max_abs_error_torus": 0.0018849927000701427
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.917445716680959e-05,
+          "stddev_error_torus": 0.0009026029476882109,
+          "max_abs_error_torus": 0.0019535436294972897
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 4.8855428758542985e-05,
+          "stddev_error_torus": 0.000677659967261988,
+          "max_abs_error_torus": 0.0018589315004646778
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0002753357985056937,
+          "stddev_error_torus": 0.0009103486530699869,
+          "max_abs_error_torus": 0.002464432269334793
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00012176923337392509,
+          "stddev_error_torus": 0.0008434110113627679,
+          "max_abs_error_torus": 0.00195463583804667
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00011021099635399878,
+          "stddev_error_torus": 0.0009808508377926566,
+          "max_abs_error_torus": 0.002205212600529194
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -3.333712083986029e-05,
+          "stddev_error_torus": 0.0009158053406306659,
+          "max_abs_error_torus": 0.0017328283283859491
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 4.748410719912499e-05,
+          "stddev_error_torus": 0.0009278080074133435,
+          "max_abs_error_torus": 0.0018436817917972803
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00018095000268658623,
+          "stddev_error_torus": 0.0008351136477044055,
+          "max_abs_error_torus": 0.001837089192122221
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013609183224616572,
+          "stddev_error_torus": 0.000937666916271021,
+          "max_abs_error_torus": 0.0021012851502746344
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.343822805210948e-05,
+          "stddev_error_torus": 0.0007325287538247763,
+          "max_abs_error_torus": 0.0014598334673792124
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -7.351856038440019e-05,
+          "stddev_error_torus": 0.0006564089787995132,
+          "max_abs_error_torus": 0.0015575115103274584
+        },
+        {
+          "key_index": 1,
+          "gate": "xor",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00019149400759488344,
+          "stddev_error_torus": 0.0008841967877228372,
+          "max_abs_error_torus": 0.0021932751405984163
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013437547750072554,
+          "stddev_error_torus": 0.00140928758805784,
+          "max_abs_error_torus": 0.003326050005853176
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.8903010641224682e-05,
+          "stddev_error_torus": 0.0012507079041603377,
+          "max_abs_error_torus": 0.0032055333722382784
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.850678568705916e-05,
+          "stddev_error_torus": 0.0012227025584237684,
+          "max_abs_error_torus": 0.0027233536820858717
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.790546518051997e-05,
+          "stddev_error_torus": 0.0012523445995814607,
+          "max_abs_error_torus": 0.00310410070233047
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.8503214202355593e-05,
+          "stddev_error_torus": 0.001035954000233378,
+          "max_abs_error_torus": 0.0020726770162582397
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 2.6452835300005972e-06,
+          "stddev_error_torus": 0.0009869312672662564,
+          "max_abs_error_torus": 0.0026418999768793583
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0002843429829226807,
+          "stddev_error_torus": 0.0009331521109726028,
+          "max_abs_error_torus": 0.0019141866359859705
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.527302998118103e-05,
+          "stddev_error_torus": 0.0013719607345835242,
+          "max_abs_error_torus": 0.0027436616364866495
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00016926656098803505,
+          "stddev_error_torus": 0.0013856576614560984,
+          "max_abs_error_torus": 0.003030115272849798
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.970952381379902e-05,
+          "stddev_error_torus": 0.0011148991001709776,
+          "max_abs_error_torus": 0.0025626830756664276
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00014649928925791755,
+          "stddev_error_torus": 0.001335425866483313,
+          "max_abs_error_torus": 0.0026520313695073128
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00030486338800983503,
+          "stddev_error_torus": 0.0012520471035753454,
+          "max_abs_error_torus": 0.003240112215280533
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.436760304495692e-05,
+          "stddev_error_torus": 0.0012534097065461866,
+          "max_abs_error_torus": 0.0036335575859993696
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.300456930650398e-05,
+          "stddev_error_torus": 0.0013899384571005632,
+          "max_abs_error_torus": 0.0031440304592251778
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.6959158529061824e-05,
+          "stddev_error_torus": 0.0012847354627461933,
+          "max_abs_error_torus": 0.003506055101752281
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.221948569873348e-05,
+          "stddev_error_torus": 0.0015790289732472236,
+          "max_abs_error_torus": 0.003442811779677868
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.518224598839879e-05,
+          "stddev_error_torus": 0.0011049090296435954,
+          "max_abs_error_torus": 0.0031290207989513874
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013945089449407533,
+          "stddev_error_torus": 0.0011611858417154082,
+          "max_abs_error_torus": 0.00347637920640409
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 2.2407490178011358e-05,
+          "stddev_error_torus": 0.0011918694118420558,
+          "max_abs_error_torus": 0.0026347991079092026
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00018346196156926453,
+          "stddev_error_torus": 0.001175622673914404,
+          "max_abs_error_torus": 0.0021942739840596914
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.798008639132604e-05,
+          "stddev_error_torus": 0.0010848466243982883,
+          "max_abs_error_torus": 0.0034651041496545076
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0002492350904503837,
+          "stddev_error_torus": 0.001157876131274645,
+          "max_abs_error_torus": 0.002743154764175415
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.4859295333735645e-05,
+          "stddev_error_torus": 0.0010713360691047098,
+          "max_abs_error_torus": 0.0031398015562444925
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00010031484271166846,
+          "stddev_error_torus": 0.0011775607552556929,
+          "max_abs_error_torus": 0.0026532141491770744
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.242329204222187e-05,
+          "stddev_error_torus": 0.0013165139521302933,
+          "max_abs_error_torus": 0.0025725774466991425
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00015262088709278032,
+          "stddev_error_torus": 0.0014239454250735224,
+          "max_abs_error_torus": 0.003644658485427499
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.000283652261714451,
+          "stddev_error_torus": 0.0011116311305584315,
+          "max_abs_error_torus": 0.002712766407057643
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00025557438493706286,
+          "stddev_error_torus": 0.001559781129945761,
+          "max_abs_error_torus": 0.004504205426201224
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -7.325490150833502e-05,
+          "stddev_error_torus": 0.0009156666787612066,
+          "max_abs_error_torus": 0.0021742545068264008
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00017380287317791954,
+          "stddev_error_torus": 0.0008276756657176347,
+          "max_abs_error_torus": 0.0019174308981746435
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0002035834695561789,
+          "stddev_error_torus": 0.001283110850462133,
+          "max_abs_error_torus": 0.0037319303955882788
+        },
+        {
+          "key_index": 1,
+          "gate": "mux",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 2.8065180231351405e-05,
+          "stddev_error_torus": 0.0012062936323575845,
+          "max_abs_error_torus": 0.003145267954096198
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00026397942565381527,
+          "stddev_error_torus": 0.0009169128439688127,
+          "max_abs_error_torus": 0.00272959191352129
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.693682421930134e-05,
+          "stddev_error_torus": 0.0009047920316718623,
+          "max_abs_error_torus": 0.0022641175892204046
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00021119644225109369,
+          "stddev_error_torus": 0.0008045668027621856,
+          "max_abs_error_torus": 0.0021202911157160997
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0001763166656019166,
+          "stddev_error_torus": 0.0009925010217334395,
+          "max_abs_error_torus": 0.002561027416959405
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.724050763295963e-05,
+          "stddev_error_torus": 0.0006985121609976151,
+          "max_abs_error_torus": 0.0014006737619638443
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001704721580608748,
+          "stddev_error_torus": 0.0009721175140797468,
+          "max_abs_error_torus": 0.002523635281249881
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00035553424822865054,
+          "stddev_error_torus": 0.001008932658815336,
+          "max_abs_error_torus": 0.0026611739303916693
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00010992664465447888,
+          "stddev_error_torus": 0.0007557943143043099,
+          "max_abs_error_torus": 0.0013639430981129408
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00028773076337529346,
+          "stddev_error_torus": 0.0009784206385338367,
+          "max_abs_error_torus": 0.0024642522912472486
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.510649058734998e-05,
+          "stddev_error_torus": 0.000875810027404426,
+          "max_abs_error_torus": 0.0019460939802229404
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00012578511814353988,
+          "stddev_error_torus": 0.0007516735684010201,
+          "max_abs_error_torus": 0.0016114315949380398
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00018254447059007362,
+          "stddev_error_torus": 0.0007319540947152474,
+          "max_abs_error_torus": 0.0017067648004740477
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0003318329545436427,
+          "stddev_error_torus": 0.0008987142077425659,
+          "max_abs_error_torus": 0.0022693853825330734
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001124240443459712,
+          "stddev_error_torus": 0.0008860724566021211,
+          "max_abs_error_torus": 0.002008850919082761
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -3.269217995693907e-05,
+          "stddev_error_torus": 0.0008347611106183481,
+          "max_abs_error_torus": 0.0022557140327990055
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00020470102754188702,
+          "stddev_error_torus": 0.0008758783138789659,
+          "max_abs_error_torus": 0.0018037308473140001
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.289155524224043e-06,
+          "stddev_error_torus": 0.0008915780910744334,
+          "max_abs_error_torus": 0.0017551109194755554
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.381138468394056e-05,
+          "stddev_error_torus": 0.0008357648928907904,
+          "max_abs_error_torus": 0.0021685429383069277
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00013804686750518158,
+          "stddev_error_torus": 0.0006659461759726294,
+          "max_abs_error_torus": 0.0016965146642178297
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00012135811994085088,
+          "stddev_error_torus": 0.0009245099976865987,
+          "max_abs_error_torus": 0.001767750596627593
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00032535580976400524,
+          "stddev_error_torus": 0.0009825616027749823,
+          "max_abs_error_torus": 0.0021374488715082407
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.956528523005545e-06,
+          "stddev_error_torus": 0.0008195547858879356,
+          "max_abs_error_torus": 0.0019433386623859406
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.1696858564391732e-05,
+          "stddev_error_torus": 0.0010617814932504257,
+          "max_abs_error_torus": 0.0022321296855807304
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.0002922363710240461,
+          "stddev_error_torus": 0.0010308055933742697,
+          "max_abs_error_torus": 0.0030427775345742702
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.8228928537573665e-05,
+          "stddev_error_torus": 0.0008970187302910642,
+          "max_abs_error_torus": 0.0019287371542304754
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 3.201716754119843e-05,
+          "stddev_error_torus": 0.0009055538507379498,
+          "max_abs_error_torus": 0.002358958823606372
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.000220373178308364,
+          "stddev_error_torus": 0.0008989828944886816,
+          "max_abs_error_torus": 0.00221118307672441
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 4.181008989689872e-05,
+          "stddev_error_torus": 0.0008988347934802047,
+          "max_abs_error_torus": 0.0026616305112838745
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00012282634270377457,
+          "stddev_error_torus": 0.0005977529621649217,
+          "max_abs_error_torus": 0.0013229935429990292
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0003579110125428997,
+          "stddev_error_torus": 0.000732996982201855,
+          "max_abs_error_torus": 0.001983639085665345
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 4.773199179908261e-05,
+          "stddev_error_torus": 0.0010689492272914468,
+          "max_abs_error_torus": 0.002507707104086876
+        },
+        {
+          "key_index": 2,
+          "gate": "nand",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 7.704294694121927e-05,
+          "stddev_error_torus": 0.0009340937273411038,
+          "max_abs_error_torus": 0.0024279537610709667
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.7488094423897564e-05,
+          "stddev_error_torus": 0.0007981298992511541,
+          "max_abs_error_torus": 0.001914464170113206
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.489303581882268e-06,
+          "stddev_error_torus": 0.0008267120223087528,
+          "max_abs_error_torus": 0.0017434542533010244
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00018693989841267467,
+          "stddev_error_torus": 0.0009096370842196457,
+          "max_abs_error_torus": 0.0026228625793009996
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00037393299862742424,
+          "stddev_error_torus": 0.0009779611568955739,
+          "max_abs_error_torus": 0.0028060819022357464
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0002224130803369917,
+          "stddev_error_torus": 0.0009340581805632575,
+          "max_abs_error_torus": 0.002241261536255479
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.3672004570253193e-05,
+          "stddev_error_torus": 0.0009224592971647376,
+          "max_abs_error_torus": 0.001819337485358119
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.000238055428781081,
+          "stddev_error_torus": 0.0008380263572717708,
+          "max_abs_error_torus": 0.0024399461690336466
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00017543107242090628,
+          "stddev_error_torus": 0.0007755438216362408,
+          "max_abs_error_torus": 0.002167648868635297
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00025363398890476674,
+          "stddev_error_torus": 0.0009261282245242375,
+          "max_abs_error_torus": 0.0027463180013000965
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00019407060608500615,
+          "stddev_error_torus": 0.00047959773231626813,
+          "max_abs_error_torus": 0.0012493969406932592
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 3.869395004585385e-05,
+          "stddev_error_torus": 0.000922271357203246,
+          "max_abs_error_torus": 0.001815080875530839
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.915491394465789e-05,
+          "stddev_error_torus": 0.0008940869819224482,
+          "max_abs_error_torus": 0.00195371569134295
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00015544076450169086,
+          "stddev_error_torus": 0.0011335818628955081,
+          "max_abs_error_torus": 0.0024969379883259535
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 5.6879158364608884e-05,
+          "stddev_error_torus": 0.0010247574872063773,
+          "max_abs_error_torus": 0.002986130304634571
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001398010936100036,
+          "stddev_error_torus": 0.0008562854412727107,
+          "max_abs_error_torus": 0.0017856219783425331
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013379873416852206,
+          "stddev_error_torus": 0.000998582769184887,
+          "max_abs_error_torus": 0.0027972408570349216
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00011531171185197309,
+          "stddev_error_torus": 0.001133036825824005,
+          "max_abs_error_torus": 0.0022865256760269403
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00013669095642399043,
+          "stddev_error_torus": 0.000825615229700206,
+          "max_abs_error_torus": 0.0020140507258474827
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00017317938181804493,
+          "stddev_error_torus": 0.0009467880318169246,
+          "max_abs_error_torus": 0.0022491717245429754
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001572477849549614,
+          "stddev_error_torus": 0.0009967781898481958,
+          "max_abs_error_torus": 0.002483752788975835
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 5.1688955863937736e-05,
+          "stddev_error_torus": 0.0007908919921990855,
+          "max_abs_error_torus": 0.0015231685247272253
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 7.08855950506404e-05,
+          "stddev_error_torus": 0.0007983043484924722,
+          "max_abs_error_torus": 0.0019685884471982718
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00028809755167458206,
+          "stddev_error_torus": 0.0012117902392253732,
+          "max_abs_error_torus": 0.0027803450357168913
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001541911842650734,
+          "stddev_error_torus": 0.0006798618196163995,
+          "max_abs_error_torus": 0.00186700071208179
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.552489892579615e-05,
+          "stddev_error_torus": 0.0008703773220424601,
+          "max_abs_error_torus": 0.001881950767710805
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -6.893277895869687e-05,
+          "stddev_error_torus": 0.0009544834789900381,
+          "max_abs_error_torus": 0.0019808548968285322
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00011347170948283747,
+          "stddev_error_torus": 0.0008331189076745034,
+          "max_abs_error_torus": 0.00216529774479568
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.539745613234118e-05,
+          "stddev_error_torus": 0.0010552731204867799,
+          "max_abs_error_torus": 0.0034362466540187597
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 5.432106263469905e-06,
+          "stddev_error_torus": 0.0008278154482562537,
+          "max_abs_error_torus": 0.0018357655499130487
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00012465172039810568,
+          "stddev_error_torus": 0.000846842963226804,
+          "max_abs_error_torus": 0.00207923399284482
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.5241297660395503e-05,
+          "stddev_error_torus": 0.0008757555944415015,
+          "max_abs_error_torus": 0.0019942172802984715
+        },
+        {
+          "key_index": 2,
+          "gate": "xor",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.6489131667185575e-05,
+          "stddev_error_torus": 0.0009719954418348711,
+          "max_abs_error_torus": 0.002362014725804329
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 1,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.3046456994488835e-05,
+          "stddev_error_torus": 0.0011923799864776965,
+          "max_abs_error_torus": 0.0026560465339571238
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 2,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 5.428607983049005e-05,
+          "stddev_error_torus": 0.0012594525292131797,
+          "max_abs_error_torus": 0.003276500850915909
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 3,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -1.4614539395552129e-05,
+          "stddev_error_torus": 0.0012321622461251478,
+          "max_abs_error_torus": 0.002324648667126894
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 4,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.246235665865242e-06,
+          "stddev_error_torus": 0.0012981826425426319,
+          "max_abs_error_torus": 0.003163948655128479
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 5,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -3.444678441155702e-06,
+          "stddev_error_torus": 0.0013710844845524178,
+          "max_abs_error_torus": 0.004037500824779272
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 6,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -5.090244667371735e-05,
+          "stddev_error_torus": 0.0011831869736110582,
+          "max_abs_error_torus": 0.0023990971967577934
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 7,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0001773967160261236,
+          "stddev_error_torus": 0.0014368454449367716,
+          "max_abs_error_torus": 0.0032388123217970133
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 8,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0002723127181525342,
+          "stddev_error_torus": 0.0011877531980985982,
+          "max_abs_error_torus": 0.0031431664247065783
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 9,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.574606231879443e-06,
+          "stddev_error_torus": 0.0013851663830058468,
+          "max_abs_error_torus": 0.0027302743401378393
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 10,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00016399312880821526,
+          "stddev_error_torus": 0.0012367615124010646,
+          "max_abs_error_torus": 0.004412211244925857
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 11,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 0.00011505785369081423,
+          "stddev_error_torus": 0.0012687172003583206,
+          "max_abs_error_torus": 0.002673253184184432
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 12,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -8.944853470893577e-05,
+          "stddev_error_torus": 0.0011285165942274856,
+          "max_abs_error_torus": 0.0020194202661514282
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 13,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00043166675459360704,
+          "stddev_error_torus": 0.0016151152057829366,
+          "max_abs_error_torus": 0.003729327116161585
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 14,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00033360668749082834,
+          "stddev_error_torus": 0.0014189135600436594,
+          "max_abs_error_torus": 0.0035151983611285686
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 15,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -3.705364360939711e-05,
+          "stddev_error_torus": 0.0013734981702350469,
+          "max_abs_error_torus": 0.002584728877991438
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 16,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 9.273047908209264e-05,
+          "stddev_error_torus": 0.0011937398131018743,
+          "max_abs_error_torus": 0.0033909117337316275
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 17,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0004592565819621086,
+          "stddev_error_torus": 0.0013409147494656728,
+          "max_abs_error_torus": 0.003688079072162509
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 18,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.1541545973159373e-05,
+          "stddev_error_torus": 0.001233498608061856,
+          "max_abs_error_torus": 0.00312447571195662
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 19,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -3.9375678170472383e-05,
+          "stddev_error_torus": 0.0010725489779216735,
+          "max_abs_error_torus": 0.0026759887114167213
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 20,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 5.614196561509743e-05,
+          "stddev_error_torus": 0.0010721545678421072,
+          "max_abs_error_torus": 0.002316916361451149
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 21,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 5.355968460207805e-05,
+          "stddev_error_torus": 0.0016012271939576173,
+          "max_abs_error_torus": 0.003940276335924864
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 22,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 1.208514004247263e-05,
+          "stddev_error_torus": 0.001295457510700771,
+          "max_abs_error_torus": 0.0027837639208883047
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 23,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00032223652669927105,
+          "stddev_error_torus": 0.0012860280369196009,
+          "max_abs_error_torus": 0.002808257471770048
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 24,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00015656759205739945,
+          "stddev_error_torus": 0.0012827115746481931,
+          "max_abs_error_torus": 0.0022024866193532944
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 25,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.642353400820866e-05,
+          "stddev_error_torus": 0.0014045941016148943,
+          "max_abs_error_torus": 0.003967237658798695
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 26,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.0004150082968408242,
+          "stddev_error_torus": 0.0010860818355167294,
+          "max_abs_error_torus": 0.002486049197614193
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 27,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 9.444823808735237e-05,
+          "stddev_error_torus": 0.0012497187017632264,
+          "max_abs_error_torus": 0.002573203993961215
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 28,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -0.00028937027673237026,
+          "stddev_error_torus": 0.0010515978082536283,
+          "max_abs_error_torus": 0.0025451912079006433
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 29,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 6.365831359289587e-05,
+          "stddev_error_torus": 0.0012984944085019136,
+          "max_abs_error_torus": 0.003071657381951809
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 30,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": -4.804425407201052e-05,
+          "stddev_error_torus": 0.001273382159674469,
+          "max_abs_error_torus": 0.004021968459710479
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 31,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.853297913447022e-05,
+          "stddev_error_torus": 0.001430760614552756,
+          "max_abs_error_torus": 0.002608021255582571
+        },
+        {
+          "key_index": 2,
+          "gate": "mux",
+          "depth": 32,
+          "samples": 32,
+          "failures": 0,
+          "mean_error_torus": 8.011913450900465e-06,
+          "stddev_error_torus": 0.0014463220446859603,
+          "max_abs_error_torus": 0.0034142686054110527
+        }
+      ]
+    }
+  ]
+}

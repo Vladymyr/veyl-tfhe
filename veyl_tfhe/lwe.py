@@ -1,0 +1,822 @@
+"""
+LWE (Learning With Errors) functions.
+"""
+
+import io
+import logging
+import pickle
+from dataclasses import dataclass
+
+import numpy
+
+logger = logging.getLogger(__name__)
+
+from ._keygen import (
+    KEYSWITCH_CHUNK_BYTES, keygen_chunk_size, keygen_scratch, keyswitch_chunk_row_bytes,
+    seeded_keyswitch_enabled,
+)
+from .lwe_cpu import _validate_keyswitch_decomp
+from .memory_management import record_pooled_sample_use, track_pooled_use
+from .utils import arrays_equal
+from .numeric_functions import (
+    Torus32,
+    ErrorFloat,
+    )
+from .random_numbers import (
+    rand_uniform_bool,
+    rand_uniform_torus32,
+    rand_gaussian_torus32,
+    )
+
+try:
+    import cupy
+except Exception:  # pragma: no cover - optional dependency
+    cupy = None
+
+
+def _wrap_torus32(values):
+    wrapped = cupy.asarray(values, dtype=cupy.int64).astype(cupy.uint32, copy=False)
+    return wrapped.view(cupy.int32)
+
+
+def _root_base(array):
+    base = array
+    while True:
+        parent = getattr(base, 'base', None)
+        if parent is None:
+            return base
+        base = parent
+
+
+def _shares_root_base(view, source) -> bool:
+    return _root_base(view) is _root_base(source)
+
+
+_PLANNER = None
+
+
+def _planner():
+    global _PLANNER
+    if _PLANNER is None:
+        from .nvidia import planner
+        _PLANNER = planner
+    return _PLANNER
+
+
+def _array_data_ptr(array) -> int:
+    data = getattr(array, 'data', None)
+    if data is not None and hasattr(data, 'ptr'):
+        return int(data.ptr)
+    return int(array.__array_interface__['data'][0])
+
+
+def _same_element_layout(dst, src) -> bool:
+    return (
+        dst.shape == src.shape
+        and dst.strides == src.strides
+        and all(stride != 0 for stride in dst.strides)
+        and _array_data_ptr(dst) == _array_data_ptr(src))
+
+
+def _needs_snapshot(result, src, allow_inplace):
+    xp = numpy if isinstance(result.b, numpy.ndarray) else cupy
+    outputs = (result.a, result.b, result.current_variances)
+    fields = (src.a, src.b, src.current_variances)
+    for i, dst in enumerate(outputs):
+        for j, field in enumerate(fields):
+            if xp.may_share_memory(dst, field):
+                if allow_inplace and i == j and _same_element_layout(dst, field):
+                    continue
+                return True
+    return False
+
+
+def _lwe_batch_chunks(result, sources, limit, *, allow_inplace: bool = True):
+    """Slice batch axes only. Keep broadcast operands small and destinations writable."""
+    sources = tuple(src.copy() if _needs_snapshot(result, src, allow_inplace) else src
+                    for src in sources)
+    for index in _planner().batch_slices(result.shape, limit):
+        inputs = []
+        for src in sources:
+            aligned = index[len(index) - len(src.shape):]
+            source_index = tuple(slice(None) if n == 1 else part
+                                 for n, part in zip(src.shape, aligned))
+            inputs.append(src[source_index] if source_index else src)
+        yield index, (result[index] if index else result), inputs
+
+
+def _lwe_linear_direct(thr, result: 'LweSampleArray', source: 'LweSampleArray', p: int, add_result: bool):
+    # In-place int32 arithmetic wraps modulo 2**32.
+    device_id = getattr(thr, 'device_id', None)
+    if device_id is None:
+        device_id = getattr(getattr(result.b, 'device', None), 'id', None)
+    limit = _planner().linear_lane_limit(result.a.shape[-1], device_id)
+    if result.b.size > limit:
+        for _, dest, (src,) in _lwe_batch_chunks(result, (source,), limit):
+            _lwe_linear_direct(thr, dest, src, p, add_result)
+        return
+    p32 = numpy.int32(p)
+    with track_pooled_use(result, source):
+        if add_result:
+            if p == 1:
+                result.a += source.a
+                result.b += source.b
+            elif p == -1:
+                result.a -= source.a
+                result.b -= source.b
+            else:
+                result.a += source.a * p32
+                result.b += source.b * p32
+            if p == 1 or p == -1:
+                # p**2 == 1: skip the scaling kernel and its temporary.
+                result.current_variances += source.current_variances
+            else:
+                result.current_variances += source.current_variances * float(p)**2
+        else:
+            cupy.multiply(source.a, p32, out=result.a)
+            cupy.multiply(source.b, p32, out=result.b)
+            cupy.multiply(source.current_variances, float(p)**2, out=result.current_variances)
+
+
+class LweParams:
+
+    def __init__(self, size: int, min_noise: float, max_noise: float):
+        self.size = size
+        self.min_noise = min_noise # the smallest noise that makes it secure
+        self.max_noise = max_noise # the biggest noise that allows decryption
+
+    def __eq__(self, other: 'LweParams'):
+        return (
+            self.__class__ == other.__class__
+            and self.size == other.size
+            and self.min_noise == other.min_noise
+            and self.max_noise == other.max_noise)
+
+    def __hash__(self):
+        return hash((self.__class__, self.size, self.min_noise, self.max_noise))
+
+
+class LweKey:
+
+    def __init__(self, params: LweParams, key):
+        self.params = params
+        self.key = key
+
+    @classmethod
+    def from_rng(cls, thr, params: LweParams, rng):
+        return cls(params, rand_uniform_bool(thr, rng, (params.size,)))
+
+    # extractions ring Lwe * Lwe
+    @classmethod
+    def from_tlwe_key(cls, params: LweParams, tlwe_key: 'TLweKey'):
+        poly_degree = tlwe_key.params.polynomial_degree
+        mask_size = tlwe_key.params.mask_size
+        assert params.size == poly_degree * mask_size
+
+        key = tlwe_key.key.coeffs.ravel()
+
+        return cls(params, key)
+
+    def dump(self, file_obj):
+        pickle.dump(self.params, file_obj)
+        pickle.dump(self.key.get(), file_obj)
+
+    @classmethod
+    def load(cls, file_obj, thr):
+        params = pickle.load(file_obj)
+        key = pickle.load(file_obj)
+        return cls(params, thr.to_device(key))
+
+    def __eq__(self, other: 'LweKey'):
+        return (
+            self.__class__ == other.__class__
+            and self.params == other.params
+            and arrays_equal(self.key, other.key))
+
+
+@dataclass(frozen=True)
+class _ArrayMetadata:
+    dtype: numpy.dtype
+    shape: tuple
+    strides: tuple
+    offset: int
+    nbytes: int
+
+    @classmethod
+    def from_array(cls, array):
+        return cls(
+            numpy.dtype(array.dtype), tuple(array.shape), tuple(array.strides),
+            getattr(array, 'offset', 0), array.nbytes)
+
+
+class LweSampleArrayShapeInfo:
+
+    def __init__(self, a, b, current_variances):
+
+        if (not (len(a.shape) - 1 == len(b.shape) == len(current_variances.shape))
+                or not (a.shape[:-1] == b.shape == current_variances.shape)):
+
+            raise ValueError("Inconsistent shapes: {a}, {b}, {cv}".format(
+                a=a.shape, b=b.shape, cv=current_variances.shape))
+
+        self.a = _ArrayMetadata.from_array(a)
+        self.b = _ArrayMetadata.from_array(b)
+        self.current_variances = _ArrayMetadata.from_array(current_variances)
+        self.shape = b.shape
+
+    def __eq__(self, other: 'LweSampleArrayShapeInfo'):
+        return (
+            self.__class__ == other.__class__
+            and self.a == other.a
+            and self.b == other.b
+            and self.current_variances == other.current_variances)
+
+    def __hash__(self):
+        return hash((self.__class__, self.a, self.b, self.current_variances))
+
+
+class LweSampleArray:
+    """
+    A ciphertext object.
+
+    .. py:attribute:: shape
+
+        The shape of the encrypted plaintext message.
+    """
+
+    def __init__(self, params: LweParams, a, b, current_variances):
+        """__init__()""" # hide the signature from Sphinx
+        self.params = params
+        self.a = a
+        self.b = b
+        self.current_variances = current_variances
+        self.shape_info = LweSampleArrayShapeInfo(a, b, current_variances)
+
+        # Track memory pool usage for cleanup
+        self._memory_pool = None
+        self._pooled_buffers = None
+
+    def __del__(self):
+        """Return buffers to memory pool when object is garbage collected."""
+        if hasattr(self, '_memory_pool') and self._memory_pool is not None and \
+           hasattr(self, '_pooled_buffers') and self._pooled_buffers is not None:
+            try:
+                self._memory_pool.finalize_buffers(self._pooled_buffers)
+            except Exception:
+                # Ignore errors during cleanup to avoid issues during shutdown
+                pass
+
+    @classmethod
+    def empty(cls, thr, params: LweParams, shape, memory_pool=None):
+        if memory_pool is not None:
+            batch_len = int(numpy.prod(shape, dtype=numpy.int64))
+            acquired = []
+            try:
+                # Array 'a' - shape + (params.size,)
+                a_size_bytes = batch_len * params.size * numpy.dtype(Torus32).itemsize
+                a_buf = memory_pool.get_buffer(a_size_bytes, dtype=Torus32)
+                acquired.append(a_buf)
+                a = a_buf.reshape(shape + (params.size,))
+
+                # Array 'b' - shape
+                b_size_bytes = batch_len * numpy.dtype(Torus32).itemsize
+                b_buf = memory_pool.get_buffer(b_size_bytes, dtype=Torus32)
+                acquired.append(b_buf)
+                b = b_buf.reshape(shape)
+
+                # Array 'current_variances' - shape
+                cv_size_bytes = batch_len * numpy.dtype(ErrorFloat).itemsize
+                cv_buf = memory_pool.get_buffer(cv_size_bytes, dtype=ErrorFloat)
+                acquired.append(cv_buf)
+                current_variances = cv_buf.reshape(shape)
+
+                # Create instance and transfer pool ownership only once complete.
+                instance = cls(params, a, b, current_variances)
+                instance._memory_pool = memory_pool
+                instance._pooled_buffers = acquired
+                return instance
+            except BaseException:
+                if acquired:
+                    memory_pool.return_buffers(acquired)
+                raise
+        else:
+            a = thr.array(shape + (params.size,), Torus32)
+            b = thr.array(shape, Torus32)
+            current_variances = thr.array(shape, ErrorFloat)
+            return cls(params, a, b, current_variances)
+
+    @property
+    def shape(self):
+        return self.shape_info.shape
+
+    def __getitem__(self, index):
+        """
+        Returns a view over the ciphertext (still a :py:class:`LweSampleArray` object).
+        The indexing works in the same way as if it was a regular ``numpy`` array
+        with the shape ``shape``.
+        """
+        needs_record = True
+        failed = False
+        try:
+            a_view = self.a[index]
+            b_view = self.b[index]
+            cv_view = self.current_variances[index]
+            a_shared = _shares_root_base(a_view, self.a)
+            b_shared = _shares_root_base(b_view, self.b)
+            cv_shared = _shares_root_base(cv_view, self.current_variances)
+            needs_record = not (a_shared and b_shared and cv_shared)
+            view = LweSampleArray(self.params, a_view, b_view, cv_view)
+            if a_shared or b_shared or cv_shared:
+                # A pooled owner returns its buffers on deletion; keep it alive while views exist.
+                view._owner = self
+            return view
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            if needs_record:
+                if failed:
+                    try:
+                        record_pooled_sample_use(self)
+                    except Exception:
+                        logger.warning(
+                            "Failed to record pooled buffer use after indexing error; "
+                            "affected buffers quarantined",
+                            exc_info=True)
+                else:
+                    record_pooled_sample_use(self)
+
+    def __setitem__(self, index, value):
+        if not isinstance(value, LweSampleArray):
+            raise ValueError("Only assignment of ciphertexts is supported")
+        with track_pooled_use(self, value):
+            self.a[index] = value.a
+            self.b[index] = value.b
+            self.current_variances[index] = value.current_variances
+
+    def copy(self):
+        """
+        Returns a copy of the ciphertext.
+        """
+        with track_pooled_use(self):
+            return LweSampleArray(
+                self.params, self.a.copy(), self.b.copy(), self.current_variances.copy())
+
+    def roll(self, shift, axis=-1):
+        """
+        Cyclically shifts encrypted bits of the ciphertext **inplace**
+        by ``shift`` positions to the right along ``axis``.
+        ``shift`` can be negative (in which case the elements are shifted to the left).
+        Elements that are shifted beyond the last position are re-introduced at the first
+        (and vice versa).
+
+        Works equivalently to ``numpy.roll`` (except ``axis=None`` is not supported).
+        """
+        if shift == 0:
+            return
+
+        axis = axis % len(self.shape)
+
+        with track_pooled_use(self):
+            if cupy is not None and isinstance(self.a, cupy.ndarray):
+                self.a[...] = cupy.roll(self.a, shift, axis=axis)
+                self.b[...] = cupy.roll(self.b, shift, axis=axis)
+                self.current_variances[...] = cupy.roll(self.current_variances, shift, axis=axis)
+            else:
+                self.a.roll(shift, axis=axis)
+                self.b.roll(shift, axis=axis)
+                self.current_variances.roll(shift, axis=axis)
+
+    def dump(self, file_obj):
+        """
+        Serialize into the given ``file_obj``, a writeable file-like object.
+        """
+        pickle.dump(self.params, file_obj)
+        pickle.dump(self.a.get(), file_obj)
+        pickle.dump(self.b.get(), file_obj)
+        pickle.dump(self.current_variances.get(), file_obj)
+
+    def dumps(self):
+        """
+        Serialize into a bytestring.
+        """
+        file_obj = io.BytesIO()
+        self.dump(file_obj)
+        return file_obj.getvalue()
+
+    @classmethod
+    def load(cls, file_obj, thr):
+        """
+        Deserialize from the given ``file_obj``, a readable file-like object,
+        using the NVIDIA thread ``thr`` to store arrays.
+        """
+        return cls._load_arrays(file_obj, thr, pickle.load(file_obj))
+
+    @classmethod
+    def _load_arrays(cls, file_obj, thr, params):
+        a = thr.to_device(pickle.load(file_obj))
+        b = thr.to_device(pickle.load(file_obj))
+        current_variances = thr.to_device(pickle.load(file_obj))
+        return cls(params, a, b, current_variances)
+
+    @classmethod
+    def loads(cls, s, thr):
+        """
+        Deserialize from the given bytestring
+        using the NVIDIA thread ``thr`` to store arrays.
+        """
+        file_obj = io.BytesIO(s)
+        return cls.load(file_obj, thr)
+
+    def __eq__(self, other: 'LweSampleArray'):
+        return (
+            self.__class__ == other.__class__
+            and self.params == other.params
+            and arrays_equal(self.a, other.a)
+            and arrays_equal(self.b, other.b)
+            and arrays_equal(self.current_variances, other.current_variances))
+
+
+class LweKeyswitchKey:
+
+    def __init__(self, lwe: LweSampleArray):
+        if len(lwe.shape) != 2:
+            raise ValueError(
+                f"Keyswitch key requires 2D shape (input_size, decomp_length), got {lwe.shape}")
+        input_size, decomp_length = lwe.shape
+        decomp_length = _validate_keyswitch_decomp(decomp_length)
+
+        self.lwe = lwe
+        self.input_size = input_size # length of the input key: s'
+        self.output_size = lwe.params.size # params of the output key s
+        self.decomp_length = decomp_length # decomposition length
+
+    @classmethod
+    def from_tgsw_key(
+            cls, thr, rng, ks_decomp_length: int,
+            lwe_key: LweKey, tgsw_key: 'TGswKey', *, seeded=None):
+        ks_decomp_length = _validate_keyswitch_decomp(ks_decomp_length)
+
+        bk_params = tgsw_key.params
+        accum_params = bk_params.tlwe_params
+        extract_params = accum_params.extracted_lweparams
+        extracted_key = LweKey.from_tlwe_key(extract_params, tgsw_key.tlwe_key)
+
+        in_key = extracted_key
+        out_key = lwe_key
+
+        input_size = in_key.params.size
+        output_size = out_key.params.size
+        noise = out_key.params.min_noise
+
+        if seeded is None:
+            seeded = seeded_keyswitch_enabled()
+        if seeded:
+            from .nvidia.seeded_keyswitch import build_bodies
+            # The public mask seed is independent of the private noise draw.
+            seed = thr.to_device(rng.uniform_torus32((8,)).view(numpy.uint32))
+            bodies = rand_gaussian_torus32(thr, rng, 0, noise, (input_size, ks_decomp_length))
+            build_bodies(bodies, seed, out_key.key, in_key.key)
+            return SeededLweKeyswitchKey(out_key.params, seed, bodies)
+
+        lwe = LweSampleArray.empty(thr, out_key.params, (input_size, ks_decomp_length))
+
+        with keygen_scratch(cupy):
+            noises_b = rand_gaussian_torus32(
+                thr, rng, 0, noise, (input_size, ks_decomp_length))
+            # Keep the full RNG draw on the host so its shape and order stay the same.
+            noises_a = rng.uniform_torus32((input_size, ks_decomp_length, output_size))
+
+            js = cupy.arange(ks_decomp_length, dtype=cupy.int64)
+            messages = (
+                cupy.asarray(in_key.key, dtype=cupy.int64)[:, None]
+                * (2**(31 - js[None, :])))
+
+            out_key64 = cupy.asarray(out_key.key, dtype=cupy.int64)
+            chunk_size = keygen_chunk_size(
+                input_size, keyswitch_chunk_row_bytes(ks_decomp_length, output_size),
+                KEYSWITCH_CHUNK_BYTES)
+            for start in range(0, input_size, chunk_size):
+                rows = slice(start, start + chunk_size)
+                mask = thr.to_device(noises_a[rows])
+                lwe.a[rows] = mask
+                product = mask.astype(cupy.int64)
+                del mask
+                product *= out_key64
+                dot = product.sum(axis=-1, dtype=cupy.int64)
+                del product
+                dot += noises_b[rows]
+                dot += messages[rows]
+                lwe.b[rows] = _wrap_torus32(dot)
+                del dot
+        lwe.current_variances[...] = noise**2
+        return cls(lwe)
+
+    def dump(self, file_obj):
+        self.lwe.dump(file_obj)
+
+    @classmethod
+    def load(cls, file_obj, thr):
+        header = pickle.load(file_obj)
+        if isinstance(header, tuple):
+            if header != SeededLweKeyswitchKey.format:
+                raise ValueError(f"Unknown seeded keyswitch key format {header!r}")
+            params = pickle.load(file_obj)
+            seed = thr.to_device(pickle.load(file_obj))
+            bodies = thr.to_device(pickle.load(file_obj))
+            return SeededLweKeyswitchKey(params, seed, bodies)
+        return cls(LweSampleArray._load_arrays(file_obj, thr, header))
+
+    def __eq__(self, other):
+        return (
+            self.__class__ == other.__class__
+            and self.lwe == other.lwe)
+
+
+class SeededLweKeyswitchKey:
+    format = ('veyl-tfhe-seeded-ksk-chacha20', 1)
+
+    def __init__(self, params, seed, bodies):
+        if seed.shape != (8,) or seed.dtype != numpy.uint32:
+            raise ValueError(
+                f"Expected a 256-bit ChaCha20 seed (shape (8,), dtype uint32), "
+                f"got shape {seed.shape} and dtype {seed.dtype}")
+        if (bodies.ndim != 2 or bodies.dtype != numpy.int32 or params.size <= 0
+                or not seed.flags.c_contiguous or not bodies.flags.c_contiguous):
+            raise ValueError(
+                f"Invalid seeded keyswitch key dimensions or dtype: "
+                f"bodies shape {bodies.shape}, dtype {bodies.dtype}, output_size {params.size}")
+        self.params = params
+        self.input_size, self.decomp_length = bodies.shape
+        _validate_keyswitch_decomp(self.decomp_length)
+        self.output_size = params.size
+        self.seed = seed
+        self.bodies = bodies
+
+    def dump(self, file_obj):
+        for value in (self.format, self.params, self.seed.get(), self.bodies.get()):
+            pickle.dump(value, file_obj)
+
+    def __eq__(self, other):
+        return (isinstance(other, SeededLweKeyswitchKey) and self.params == other.params
+                and arrays_equal(self.seed, other.seed) and arrays_equal(self.bodies, other.bodies))
+
+
+_LWE_KEYSWITCH_CUDA = None
+_COMBINE_MUX_LWE_CUDA = None
+
+
+class _ExtractedLweView:
+    """Lightweight view over workspace-owned extracted LWE buffers for key switching."""
+
+    __slots__ = ('a', 'b', '_memory_pool')
+
+    def __init__(self, a, b):
+        self.a = a
+        self.b = b
+        self._memory_pool = None
+
+
+def _lwe_keyswitch_mux(thr, result: LweSampleArray, ks, ext_a, ext_b, mux_const: int):
+    """Combine workspace-extracted (2*B) MUX branches with mux_const and key-switch into result."""
+    batch_len = result.b.size
+    if ext_b.size != 2 * batch_len:
+        raise ValueError("MUX key-switch expects twice as many extracted lanes as result lanes")
+    if batch_len == 0:
+        return
+    device_id = getattr(thr, 'device_id', None)
+    with track_pooled_use(result, getattr(ks, 'lwe', None)):
+        if isinstance(ks, SeededLweKeyswitchKey):
+            global _COMBINE_MUX_LWE_CUDA
+            if _COMBINE_MUX_LWE_CUDA is None:
+                from .nvidia.primitives import combine_mux_lwe_cuda
+                _COMBINE_MUX_LWE_CUDA = combine_mux_lwe_cuda
+            from .nvidia.seeded_keyswitch import keyswitch
+            _COMBINE_MUX_LWE_CUDA(
+                ext_a,
+                ext_b,
+                mux_const=int(mux_const),
+                batch_len=batch_len,
+                input_size=ks.input_size,
+                device_id=device_id)
+            keyswitch(result, ks, _ExtractedLweView(ext_a[:batch_len], ext_b[:batch_len]))
+            return
+        global _LWE_KEYSWITCH_CUDA
+        if _LWE_KEYSWITCH_CUDA is None:
+            from .nvidia.primitives import lwe_keyswitch_cuda
+            _LWE_KEYSWITCH_CUDA = lwe_keyswitch_cuda
+
+        _LWE_KEYSWITCH_CUDA(
+            result.a,
+            result.b,
+            result.current_variances,
+            ks.lwe.a,
+            ks.lwe.b,
+            ks.lwe.current_variances,
+            ext_a,
+            ext_b,
+            input_size=ks.input_size,
+            output_size=ks.output_size,
+            decomp_length=ks.decomp_length,
+            mux_const=int(mux_const),
+            device_id=device_id)
+
+
+def lwe_keyswitch(thr, result: LweSampleArray, ks: LweKeyswitchKey, sample: LweSampleArray):
+    """
+    Translate the message of the result sample by -sum(a[i].s[i]) where s is the secret.
+    """
+    if sample.b.size != result.b.size:
+        raise ValueError("Key-switch source and destination must have the same number of lanes")
+    limit = _planner().keyswitch_lane_limit(ks, getattr(thr, 'device_id', None))
+    # Fused extraction supplies disjoint, workspace-owned mask/body buffers.
+    if isinstance(sample, LweSampleArray) and _needs_snapshot(result, sample, allow_inplace=False):
+        sample = sample.copy()
+    if result.b.size <= limit:
+        _lwe_keyswitch_tile(thr, result, ks, sample)
+        return
+
+    for index in _planner().batch_slices(result.shape, limit):
+        dest = result[index]
+        if sample.shape == result.shape:
+            src = sample[index]
+        else:
+            # Each destination tile is a contiguous interval in logical C order,
+            # even for strided storage and when all full tiles precede the tails.
+            start = int(numpy.ravel_multi_index(tuple(s.start or 0 for s in index), result.shape))
+            stop = start + dest.b.size
+            if len(sample.shape) == 1:
+                src = sample[start:stop]
+            else:
+                xp = numpy if isinstance(sample.b, numpy.ndarray) else cupy
+                src = sample[xp.unravel_index(xp.arange(start, stop), sample.shape)]
+        _lwe_keyswitch_tile(thr, dest, ks, src)
+
+
+def _lwe_keyswitch_tile(thr, result, ks, sample):
+    with track_pooled_use(result, sample, getattr(ks, 'lwe', None)):
+        if isinstance(ks, SeededLweKeyswitchKey):
+            from .nvidia.seeded_keyswitch import keyswitch
+            keyswitch(result, ks, sample)
+            return
+        global _LWE_KEYSWITCH_CUDA
+        if _LWE_KEYSWITCH_CUDA is None:
+            from .nvidia.primitives import lwe_keyswitch_cuda
+            _LWE_KEYSWITCH_CUDA = lwe_keyswitch_cuda
+
+        _LWE_KEYSWITCH_CUDA(
+            result.a,
+            result.b,
+            result.current_variances,
+            ks.lwe.a,
+            ks.lwe.b,
+            ks.lwe.current_variances,
+            sample.a,
+            sample.b,
+            input_size=ks.input_size,
+            output_size=ks.output_size,
+            decomp_length=ks.decomp_length,
+            device_id=getattr(thr, 'device_id', None))
+
+
+def lwe_encrypt(thr, rng, result: LweSampleArray, messages, noise: float, key: LweKey):
+    """
+    Encrypt a message with the secret key, with stdev `noise`.
+    """
+    with track_pooled_use(result):
+        noises_b = rand_gaussian_torus32(thr, rng, 0, noise, messages.shape)
+        noises_a = rand_uniform_torus32(thr, rng, messages.shape + (key.params.size,))
+        result.a[...] = noises_a
+        result.b[...] = _wrap_torus32(
+            cupy.asarray(messages, dtype=cupy.int64)
+            + cupy.asarray(noises_b, dtype=cupy.int64)
+            + (
+                cupy.asarray(noises_a, dtype=cupy.int64)
+                * cupy.asarray(key.key, dtype=cupy.int64)
+                ).sum(axis=-1, dtype=cupy.int64))
+        result.current_variances.fill(noise**2)
+
+
+def lwe_decrypt(thr, sample: LweSampleArray, key: LweKey):
+    """
+    Decrypt an LWE array with the secret key.
+    """
+    with track_pooled_use(sample):
+        result = _wrap_torus32(
+            cupy.asarray(sample.b, dtype=cupy.int64)
+            - (
+                cupy.asarray(sample.a, dtype=cupy.int64)
+                * cupy.asarray(key.key, dtype=cupy.int64)
+                ).sum(axis=-1, dtype=cupy.int64))
+        return cupy.asnumpy(result)
+
+
+def lwe_noiseless_trivial(thr, result: LweSampleArray, mus):
+    """
+    Initialize LWE samples with `(0, mu)` for each `mu` in `mus`.
+    """
+    with track_pooled_use(result):
+        result.a.fill(0)
+        result.b[...] = mus
+        result.current_variances.fill(0)
+
+
+def lwe_noiseless_trivial_constant(thr, result: LweSampleArray, mu):
+    """
+    Initialize LWE samples with `(0, mu)`.
+    """
+    with track_pooled_use(result):
+        result.a.fill(0)
+        result.b.fill(mu)
+        result.current_variances.fill(0)
+
+
+# Arithmetic operations on LWE samples
+
+
+def lwe_negate(thr, result: LweSampleArray, source: LweSampleArray):
+    """
+    result = -sample
+    """
+    _lwe_linear_direct(thr, result, source, -1, False)
+
+
+def lwe_copy(thr, result: LweSampleArray, source: LweSampleArray):
+    """
+    result = sample
+    """
+    _lwe_linear_direct(thr, result, source, 1, False)
+
+
+def lwe_add_to(thr, result: LweSampleArray, source: LweSampleArray):
+    """
+    result += sample
+    """
+    _lwe_linear_direct(thr, result, source, 1, True)
+
+
+def lwe_add_mul_to(thr, result: LweSampleArray, p: int, source: LweSampleArray):
+    """
+    result += p * sample
+    """
+    _lwe_linear_direct(thr, result, source, p, True)
+
+
+def lwe_sub_to(thr, result: LweSampleArray, source: LweSampleArray):
+    """
+    result -= sample
+    """
+    _lwe_linear_direct(thr, result, source, -1, True)
+
+
+def lwe_sub_mul_to(thr, result: LweSampleArray, p: int, source: LweSampleArray):
+    """
+    result -= p * sample
+    """
+    _lwe_linear_direct(thr, result, source, -p, True)
+
+
+def concatenate(lwe_sample_arrays, axis=0, out=None):
+    """
+    Concatenates several ciphertext arrays along ``axis``.
+    """
+    if len(lwe_sample_arrays) == 0:
+        raise ValueError("Need at least one ciphertext to concatenate")
+
+    params = lwe_sample_arrays[0].params
+    lwes_a = [lwe.a for lwe in lwe_sample_arrays]
+    lwes_b = [lwe.b for lwe in lwe_sample_arrays]
+    lwes_cv = [lwe.current_variances for lwe in lwe_sample_arrays]
+    with track_pooled_use(out, *lwe_sample_arrays):
+        if out is None:
+            out = LweSampleArray(
+                params,
+                cupy.concatenate(lwes_a, axis=axis),
+                cupy.concatenate(lwes_b, axis=axis),
+                cupy.concatenate(lwes_cv, axis=axis))
+        else:
+            cupy.concatenate(lwes_a, axis=axis, out=out.a)
+            cupy.concatenate(lwes_b, axis=axis, out=out.b)
+            cupy.concatenate(lwes_cv, axis=axis, out=out.current_variances)
+
+    return out
+
+
+def stack(lwe_sample_arrays, axis=0, *, xp=None):
+    """
+    Stacks several ciphertext arrays along logical batch ``axis`` while fencing
+    pooled source buffers against cross-stream reuse.
+    """
+    if len(lwe_sample_arrays) == 0:
+        raise ValueError("Need at least one ciphertext to stack")
+
+    mod = cupy if xp is None else xp
+    params = lwe_sample_arrays[0].params
+    a_axis = axis - 1 if axis < 0 else axis
+    with track_pooled_use(*lwe_sample_arrays):
+        return LweSampleArray(
+            params,
+            mod.stack([sample.a for sample in lwe_sample_arrays], axis=a_axis),
+            mod.stack([sample.b for sample in lwe_sample_arrays], axis=axis),
+            mod.stack([sample.current_variances for sample in lwe_sample_arrays], axis=axis),
+        )

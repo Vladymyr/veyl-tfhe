@@ -1,0 +1,178 @@
+{
+  "generated_at_utc": "2026-12-03T15:37:29.562839+00:00",
+  "source_commit": "v0.1.0",
+  "estimator_commit": "53da5982597709ba0fdf94ea37a84d822310fd84",
+  "security_profile": "integer-128",
+  "instances": [
+    {
+      "degree": 2048,
+      "lwe_dimension": 1088,
+      "tlwe_dimension": 2048,
+      "modulus": 4294967296,
+      "secret_distribution": "binary",
+      "lwe_noise_stddev_torus": 2.6973983046972182e-06,
+      "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+      "bootstrap_decomp_length": 2,
+      "bootstrap_log2_base": 10,
+      "keyswitch_decomp_length": 16
+    }
+  ],
+  "estimated_at_utc": "2026-12-03T16:06:12.904791+00:00",
+  "sage_version": "10.7",
+  "estimator_tree_sha256": "11fc323e05f163626ee738fe1ae2d81a1b4619e306291a54c246a4e1adcc2bb0",
+  "sample_count": "unbounded",
+  "attack_coverage": "LWE.estimate with default attacks and no exclusions",
+  "ring_model": "TLWE flattened to an LWE instance; ring structure is not assessed",
+  "results": [
+    {
+      "degree": 2048,
+      "key": "lwe",
+      "model": "classical",
+      "reduction_cost_model": "ADPS16(classical)",
+      "attacks": {
+        "bkw": {
+          "log2_rop": 241.15064879842404,
+          "details": "         rop: \u22482^241.2\n           m: \u22482^227.6\n         mem: \u22482^228.6\n           b:        7\n          t1:        0\n          t2:       24\n           \u2113:        6\n        #cod:      950\n        #top:        0\n       #test:      145\n         tag: coded-bkw"
+        },
+        "usvp": {
+          "log2_rop": 154.468,
+          "details": "         rop: \u22482^154.5\n         red: \u22482^154.5\n           \u03b4: 1.003270\n           \u03b2:      529\n           d:     1960\n         tag:     usvp"
+        },
+        "bdd": {
+          "log2_rop": 155.3293749872288,
+          "details": "         rop: \u22482^155.3\n         red: \u22482^154.5\n         svp: \u22482^154.2\n           \u03b2:      529\n           \u03b7:      527\n           d:     1981\n         tag:      bdd"
+        },
+        "bdd_hybrid": {
+          "log2_rop": 155.3293749872288,
+          "details": "         rop: \u22482^155.3\n         red: \u22482^154.5\n         svp: \u22482^154.2\n           \u03b2:      529\n           \u03b7:      527\n           \u03b6:        0\n         |S|:        1\n           d:     2011\n        prob:      1.0\n           \u21bb:        1\n         tag:   hybrid"
+        },
+        "bdd_mitm_hybrid": {
+          "log2_rop": 204.09053693346033,
+          "details": "         rop: \u22482^204.1\n         red: \u22482^202.1\n         svp: \u22482^203.7\n           \u03b2:      529\n           \u03b7:        2\n           \u03b6:      269\n         |S|: \u22482^269.0\n           d:     1745\n        prob: \u22482^-45.4\n           \u21bb: \u22482^47.6\n         tag:   hybrid"
+        },
+        "dual": {
+          "log2_rop": 158.55599999999998,
+          "details": "         rop: \u22482^158.6\n         mem: \u22482^121.8\n           m:      942\n           \u03b2:      543\n           d:     2030\n           \u21bb:        1\n         tag:     dual"
+        },
+        "dual_hybrid": {
+          "log2_rop": 145.30748934443056,
+          "details": "         rop: \u22482^145.3\n         red: \u22482^144.8\n       guess: \u22482^143.5\n           \u03b2:      496\n           p:        2\n           \u03b6:       10\n           t:      110\n          \u03b2':      496\n           N: \u22482^101.7\n           m:     1088"
+        }
+      },
+      "minimum_log2_rop": 145.30748934443056
+    },
+    {
+      "degree": 2048,
+      "key": "lwe",
+      "model": "quantum",
+      "reduction_cost_model": "ADPS16(quantum)",
+      "attacks": {
+        "bkw": {
+          "log2_rop": 241.15064879842404,
+          "details": "         rop: \u22482^241.2\n           m: \u22482^227.6\n         mem: \u22482^228.6\n           b:        7\n          t1:        0\n          t2:       24\n           \u2113:        6\n        #cod:      950\n        #top:        0\n       #test:      145\n         tag: coded-bkw"
+        },
+        "usvp": {
+          "log2_rop": 140.185,
+          "details": "         rop: \u22482^140.2\n         red: \u22482^140.2\n           \u03b4: 1.003270\n           \u03b2:      529\n           d:     1960\n         tag:     usvp"
+        },
+        "bdd": {
+          "log2_rop": 141.05857599799415,
+          "details": "         rop: \u22482^141.1\n         red: \u22482^140.2\n         svp: \u22482^139.9\n           \u03b2:      529\n           \u03b7:      527\n           d:     1981\n         tag:      bdd"
+        },
+        "bdd_hybrid": {
+          "log2_rop": 141.05857599799415,
+          "details": "         rop: \u22482^141.1\n         red: \u22482^140.2\n         svp: \u22482^139.9\n           \u03b2:      529\n           \u03b7:      527\n           \u03b6:        0\n         |S|:        1\n           d:     2011\n        prob:      1.0\n           \u21bb:        1\n         tag:   hybrid"
+        },
+        "bdd_mitm_hybrid": {
+          "log2_rop": 202.28835966077884,
+          "details": "         rop: \u22482^202.3\n         red: \u22482^196.9\n         svp: \u22482^202.3\n           \u03b2:      529\n           \u03b7:        2\n           \u03b6:      248\n         |S|: \u22482^248.0\n           d:     1767\n        prob: \u22482^-54.5\n           \u21bb: \u22482^56.7\n         tag:   hybrid"
+        },
+        "dual": {
+          "log2_rop": 143.89500000035332,
+          "details": "         rop: \u22482^143.9\n         mem: \u22482^121.8\n           m:      942\n           \u03b2:      543\n           d:     2030\n           \u21bb:        1\n         tag:     dual"
+        },
+        "dual_hybrid": {
+          "log2_rop": 132.8167959249743,
+          "details": "         rop: \u22482^132.8\n         red: \u22482^132.8\n       guess: \u22482^128.0\n           \u03b2:      501\n           p:        2\n           \u03b6:        0\n           t:      110\n          \u03b2':      501\n           N: \u22482^103.5\n           m:     1088"
+        }
+      },
+      "minimum_log2_rop": 132.8167959249743
+    },
+    {
+      "degree": 2048,
+      "key": "tlwe",
+      "model": "classical",
+      "reused_from_sha256": "1ab41205e3b6ecb3ee677ea98092313c778bbaede781f70245accb256c92c081",
+      "reduction_cost_model": "ADPS16(classical)",
+      "attacks": {
+        "bkw": {
+          "log2_rop": 371.6911467607658,
+          "details": "         rop: \u22482^371.7\n           m: \u22482^356.4\n         mem: \u22482^357.4\n           b:       11\n          t1:        0\n          t2:       43\n           \u2113:       10\n        #cod:     1825\n        #top:        0\n       #test:      224\n         tag: coded-bkw"
+        },
+        "usvp": {
+          "log2_rop": 197.392,
+          "details": "         rop: \u22482^197.4\n         red: \u22482^197.4\n           \u03b4: 1.002737\n           \u03b2:      676\n           d:     3772\n         tag:     usvp"
+        },
+        "bdd": {
+          "log2_rop": 197.9972347950528,
+          "details": "         rop: \u22482^198.0\n         red: \u22482^197.7\n         svp: \u22482^195.6\n           \u03b2:      677\n           \u03b7:      669\n           d:     3824\n         tag:      bdd"
+        },
+        "bdd_hybrid": {
+          "log2_rop": 197.9972347950528,
+          "details": "         rop: \u22482^198.0\n         red: \u22482^197.7\n         svp: \u22482^195.6\n           \u03b2:      677\n           \u03b7:      669\n           \u03b6:        0\n         |S|:        1\n           d:     3884\n        prob:      1.0\n           \u21bb:        1\n         tag:   hybrid"
+        },
+        "bdd_mitm_hybrid": {
+          "log2_rop": 252.3377689107631,
+          "details": "         rop: \u22482^252.3\n         red: \u22482^250.8\n         svp: \u22482^251.7\n           \u03b2:      677\n           \u03b7:        2\n           \u03b6:      350\n         |S|: \u22482^350.0\n           d:     3536\n        prob: \u22482^-50.9\n           \u21bb: \u22482^53.1\n         tag:   hybrid"
+        },
+        "dual": {
+          "log2_rop": 200.60399999999998,
+          "details": "         rop: \u22482^200.6\n         mem: \u22482^152.0\n           m:     1857\n           \u03b2:      687\n           d:     3905\n           \u21bb:        1\n         tag:     dual"
+        },
+        "dual_hybrid": {
+          "log2_rop": 187.3162338246538,
+          "details": "         rop: \u22482^187.3\n         red: \u22482^187.2\n       guess: \u22482^183.9\n           \u03b2:      641\n           p:        2\n           \u03b6:       10\n           t:      150\n          \u03b2':      641\n           N: \u22482^130.8\n           m: \u22482^11.0"
+        }
+      },
+      "minimum_log2_rop": 187.3162338246538
+    },
+    {
+      "degree": 2048,
+      "key": "tlwe",
+      "model": "quantum",
+      "reused_from_sha256": "1ab41205e3b6ecb3ee677ea98092313c778bbaede781f70245accb256c92c081",
+      "reduction_cost_model": "ADPS16(quantum)",
+      "attacks": {
+        "bkw": {
+          "log2_rop": 371.6911467607658,
+          "details": "         rop: \u22482^371.7\n           m: \u22482^356.4\n         mem: \u22482^357.4\n           b:       11\n          t1:        0\n          t2:       43\n           \u2113:       10\n        #cod:     1825\n        #top:        0\n       #test:      224\n         tag: coded-bkw"
+        },
+        "usvp": {
+          "log2_rop": 179.14000000000001,
+          "details": "         rop: \u22482^179.1\n         red: \u22482^179.1\n           \u03b4: 1.002737\n           \u03b2:      676\n           d:     3772\n         tag:     usvp"
+        },
+        "bdd": {
+          "log2_rop": 179.75711743211076,
+          "details": "         rop: \u22482^179.8\n         red: \u22482^179.4\n         svp: \u22482^177.6\n           \u03b2:      677\n           \u03b7:      669\n           d:     3824\n         tag:      bdd"
+        },
+        "bdd_hybrid": {
+          "log2_rop": 179.75711743211076,
+          "details": "         rop: \u22482^179.8\n         red: \u22482^179.4\n         svp: \u22482^177.6\n           \u03b2:      677\n           \u03b7:      669\n           \u03b6:        0\n         |S|:        1\n           d:     3884\n        prob:      1.0\n           \u21bb:        1\n         tag:   hybrid"
+        },
+        "bdd_mitm_hybrid": {
+          "log2_rop": 249.11284364300064,
+          "details": "         rop: \u22482^249.1\n         red: \u22482^240.4\n         svp: \u22482^249.1\n           \u03b2:      677\n           \u03b7:        2\n           \u03b6:      329\n         |S|: \u22482^329.0\n           d:     3558\n        prob: \u22482^-58.8\n           \u21bb: \u22482^61.0\n         tag:   hybrid"
+        },
+        "dual": {
+          "log2_rop": 182.05500000000032,
+          "details": "         rop: \u22482^182.1\n         mem: \u22482^152.0\n           m:     1857\n           \u03b2:      687\n           d:     3905\n           \u21bb:        1\n         tag:     dual"
+        },
+        "dual_hybrid": {
+          "log2_rop": 170.9402841605637,
+          "details": "         rop: \u22482^170.9\n         red: \u22482^170.7\n       guess: \u22482^168.4\n           \u03b2:      644\n           p:        2\n           \u03b6:        0\n           t:      150\n          \u03b2':      644\n           N: \u22482^133.4\n           m: \u22482^11.0"
+        }
+      },
+      "minimum_log2_rop": 170.9402841605637
+    }
+  ]
+}
