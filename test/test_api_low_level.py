@@ -5,6 +5,7 @@ import numpy
 import pytest
 
 from veyl_tfhe import *
+from veyl_tfhe.api_high_level import VirtualMachine
 from veyl_tfhe.api_low_level import bool_to_t32, t32_to_bool
 
 
@@ -37,6 +38,42 @@ def test_boolean_phase_decision(phases):
     assert bits.shape == phases.shape
     assert bits.dtype == numpy.bool_
     numpy.testing.assert_array_equal(bits, phases > 0)
+
+
+@pytest.fixture
+def host_vm():
+    class HostThread:
+        array = staticmethod(numpy.empty)
+        to_device = staticmethod(numpy.asarray)
+
+    return VirtualMachine(HostThread(), VeylCloudKey(VeylParameters(), None, None))
+
+
+@pytest.mark.parametrize('bits, shape', [
+    (True, ()),
+    (((True, False), (False, True)), (2, 2)),
+    ([True, False], (2,)),
+])
+def test_constant_shape_inference(host_vm, bits, shape):
+    result = host_vm.gate_constant(bits)
+    assert result.shape == shape
+    numpy.testing.assert_array_equal(t32_to_bool(result.b), bits)
+
+
+def test_constant_destination(host_vm):
+    dest = host_vm.empty_ciphertext((3, 2))
+    assert host_vm.gate_constant((True, False), dest=dest) is dest
+    numpy.testing.assert_array_equal(t32_to_bool(dest.b), [[True, False]] * 3)
+    assert host_vm.gate_constant(False, dest=dest) is dest
+    assert not t32_to_bool(dest.b).any()
+    with pytest.raises(ValueError, match="destination shape"):
+        host_vm.gate_constant((True,), dest=dest)
+
+
+def test_constant_rejects_ciphertext(host_vm):
+    ciphertext = host_vm.gate_constant(True)
+    with pytest.raises(TypeError, match="plaintext"):
+        host_vm.gate_constant(ciphertext)
 
 
 @pytest.fixture(scope='module', params=[False, True], ids=['to_file', 'to_string'])

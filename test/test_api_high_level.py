@@ -132,21 +132,22 @@ def test_empty_boolean_arrays(context_and_key_pair, shape):
 
 
 def test_vm_gate_constant(context_and_key_pair):
-    """
-    A regression for the result shape derivation in VM gate wrappers.
-    The low-level ``gate_constant()`` accepts lists as arguments,
-    but its VM wrapper did not.
-    """
-
     ctx, secret_key, cloud_key = context_and_key_pair
-
-    bits = [True, False, False, True]
-
     vm = ctx.make_virtual_machine(cloud_key)
-    result = vm.gate_constant(bits)
-    result_bits = ctx.decrypt(secret_key, result)
 
-    assert (result_bits == bits).all()
+    for bits in (True, (False, True), [True, False, False, True]):
+        result = vm.gate_constant(bits)
+        assert result.shape == numpy.shape(bits)
+        numpy.testing.assert_array_equal(ctx.decrypt(secret_key, result), bits)
+
+    dest = vm.empty_ciphertext((3, 2))
+    assert vm.gate_constant((True, False), dest=dest) is dest
+    numpy.testing.assert_array_equal(ctx.decrypt(secret_key, dest), [[True, False]] * 3)
+    assert vm.gate_constant(False, dest=dest) is dest
+    numpy.testing.assert_array_equal(ctx.decrypt(secret_key, dest), numpy.zeros((3, 2), dtype=bool))
+
+    with pytest.raises(ValueError, match="destination shape"):
+        vm.gate_constant((True,), dest=dest)
 
 
 def test_vm_gate_broadcasting(context_and_key_pair):

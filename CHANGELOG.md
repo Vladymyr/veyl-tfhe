@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Infer the shape of scalar and tuple constants in `vm.gate_constant`.
 - Breaking change. `encrypt_signed_uint`, `PlaintextSignedEvaluator.encrypt_uint`
   and `split_uint_to_bits` raise `ValueError` for integers outside
   `[0, 2**bit_width)`. To keep wrapping, apply `value & ((1 << bit_width) - 1)`

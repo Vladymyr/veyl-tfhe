@@ -197,8 +197,8 @@ def gate_constant(
     Fill each bit of the ciphertext ``result`` with the trivial encryption
     of the plaintext values from ``vals`` (which will be converted to ``bool``).
 
-    ``vals`` should be an array or a list with a shape broadcastable to the shape of ``result``,
-    or a scalar value.
+    A scalar fills the entire result. An array, tuple or list must match
+    the trailing dimensions of ``result``.
 
     .. note::
 
@@ -211,9 +211,10 @@ def gate_constant(
     :param thr: an NVIDIA ``NvidiaThread`` object.
     :param cloud_key: the cloud key.
     :param result: an empty ciphertext where the result will be stored.
-        Must be the same shape as the ``vals`` array.
     :param vals: a ``numpy.bool`` array (or anything castable to it) used to fill the ciphertext.
     """
+    if isinstance(vals, LweSampleArray):
+        raise TypeError("gate_constant requires plaintext values")
     vals = numpy.asarray(vals)
     vals = bool_to_t32(vals)
 
