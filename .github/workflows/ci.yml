@@ -40,6 +40,11 @@ jobs:
           test/test_transform/test_ntt_cpu.py
           test/test_transform_choice.py
           test/test_memory_pool.py::TestGPUMemoryPool
+          test/test_nvidia_planner.py
+          test/test_nvidia_config.py
+          test/test_integer_cpu.py
+          test/test_keyswitch_naf_cpu.py
+          test/test_benchmark_cuda_gates.py
       - name: Strict API documentation
         run: python -m sphinx -b html -n -W --keep-going docs/source /tmp/veyl-tfhe-docs
       - name: Build distributions
