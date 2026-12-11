@@ -1,9 +1,3 @@
-try:
-    from .cuda_env import ensure_cuda_path as _ensure_cuda_path
-    _ensure_cuda_path()
-except Exception:
-    pass
-
 from .api_low_level import (
     make_key_pair,
     encrypt,

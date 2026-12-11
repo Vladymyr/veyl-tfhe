@@ -8,6 +8,10 @@ import itertools
 import threading
 import weakref
 
+from ..cuda_env import ensure_cuda_path
+
+ensure_cuda_path()
+
 import cupy
 
 

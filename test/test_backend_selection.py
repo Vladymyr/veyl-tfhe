@@ -1,5 +1,9 @@
 import io
+import os
+from pathlib import Path
 import pickle
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,6 +14,8 @@ import veyl_tfhe.api_high_level as api_module
 from veyl_tfhe.bootstrap import BootstrapKey
 from veyl_tfhe.transform_bench import benchmark_fft_ntt
 from veyl_tfhe.performance import choose_transform
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize('api', [None, 'NVIDIA', 'CUDA'])
@@ -82,3 +88,35 @@ def test_unsupported_key_format_fails_before_allocation(marked, cloud):
 def test_transform_tools_reject_opencl(selector):
     with pytest.raises(ValueError, match='Only the NVIDIA CUDA backend'):
         selector(1024, 'opencl')
+
+
+@pytest.mark.parametrize('block_cuda, root_exists', [
+    (True, False),
+    (True, True),
+    (False, True),
+])
+def test_fresh_import_defers_cuda_path_and_backend_modules(block_cuda, root_exists):
+    env = {k: v for k, v in os.environ.items() if k not in ('CUDA_PATH', 'CUDA_HOME')}
+    script = f"""
+import os, pathlib, sys
+if {block_cuda!r}:
+    sys.modules.update(dict.fromkeys(('cuda', 'cupy', 'cupyx', 'nvmath')))
+orig_exists = pathlib.Path.exists
+def fake_exists(self):
+    if str(self) in ('/usr/local/cuda', '/usr'):
+        return {root_exists!r}
+    return orig_exists(self)
+pathlib.Path.exists = fake_exists
+import veyl_tfhe
+assert 'CUDA_PATH' not in os.environ, os.environ.get('CUDA_PATH')
+assert 'veyl_tfhe.nvidia.tgsw' not in sys.modules
+assert 'veyl_tfhe.nvidia._driver' not in sys.modules
+"""
+    result = subprocess.run(
+        [sys.executable, '-c', script],
+        cwd=str(_REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout

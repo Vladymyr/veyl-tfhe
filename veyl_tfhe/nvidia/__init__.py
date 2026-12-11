@@ -5,8 +5,6 @@ from importlib import import_module
 
 from ..cuda_env import ensure_cuda_path
 
-ensure_cuda_path()
-
 _EXPORTS = {
     'NvidiaDeviceInfo': 'runtime',
     'NvidiaMemoryInfo': 'runtime',

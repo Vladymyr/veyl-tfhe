@@ -147,7 +147,7 @@ more memory than the retention budget.
 
 Set initialization controls before importing `veyl_tfhe` and creating backends.
 Use the benchmark's `--ab-env` option only for controls read on each call.
-On import, `veyl_tfhe/cuda_env.py` reads `CUDA_PATH` first, falls back to `CUDA_HOME`, and then probes `/usr/local/cuda` and `/usr` to populate `CUDA_PATH`.
+When the NVIDIA backend loads, `veyl_tfhe/cuda_env.py` reads `CUDA_PATH`, then `CUDA_HOME`, and finally probes `/usr/local/cuda` and `/usr` to set `CUDA_PATH`.
 
 | Variable | Default / effect | Read timing |
 | --- | --- | --- |

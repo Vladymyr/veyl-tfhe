@@ -2,6 +2,10 @@
 
 from functools import lru_cache
 
+from ..cuda_env import ensure_cuda_path
+
+ensure_cuda_path()
+
 import cupy
 import numpy
 

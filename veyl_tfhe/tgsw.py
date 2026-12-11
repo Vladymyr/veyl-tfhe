@@ -5,11 +5,14 @@ Torus Gentry, Sahai & Waters bootstrapping functions.
 from collections import OrderedDict, deque
 from contextlib import nullcontext
 from functools import partial
+from importlib.util import find_spec
+import sys
 from threading import Event, RLock
 
 import numpy
 
 from ._deferred_cleanup import DeferredCleanup
+from .cuda_env import ensure_cuda_path
 from .memory_management import _POOL_CLEANUP, track_pooled_use
 from .numeric_functions import Torus32
 from .tlwe import (
@@ -19,12 +22,43 @@ from .tlwe import (
     tlwe_encrypt_zero,
     )
 
-try:
-    from .nvidia import NvidiaRuntime, NvidiaTGswNTT, NvidiaTransformedTGswSampleArray
-except Exception:  # pragma: no cover - optional dependency
-    NvidiaRuntime = None
-    NvidiaTGswNTT = None
-    NvidiaTransformedTGswSampleArray = None
+NvidiaRuntime = None
+NvidiaTGswNTT = None
+NvidiaTransformedTGswSampleArray = None
+
+
+def _import_cupy():
+    cached = sys.modules.get('cupy')
+    if cached is not None:
+        return cached
+    if 'cupy' not in sys.modules and find_spec('cupy') is not None:
+        ensure_cuda_path()
+    import cupy
+    return cupy
+
+
+def _resolve_nvidia_runtime():
+    global NvidiaRuntime
+    if NvidiaRuntime is None:
+        from .nvidia import NvidiaRuntime as runtime_cls
+        NvidiaRuntime = runtime_cls
+    return NvidiaRuntime
+
+
+def _resolve_nvidia_tgsw_ntt():
+    global NvidiaTGswNTT
+    if NvidiaTGswNTT is None:
+        from .nvidia import NvidiaTGswNTT as ntt_cls
+        NvidiaTGswNTT = ntt_cls
+    return NvidiaTGswNTT
+
+
+def _resolve_nvidia_transformed_sample_array():
+    global NvidiaTransformedTGswSampleArray
+    if NvidiaTransformedTGswSampleArray is None:
+        from .nvidia import NvidiaTransformedTGswSampleArray as sample_cls
+        NvidiaTransformedTGswSampleArray = sample_cls
+    return NvidiaTransformedTGswSampleArray
 
 
 class TGswParams:
@@ -98,25 +132,30 @@ def _host_array(array, dtype=None):
 
 
 def nvidia_tgsw_available():
-    if NvidiaRuntime is None or NvidiaTGswNTT is None or NvidiaTransformedTGswSampleArray is None:
-        return False
-
     try:
-        return NvidiaRuntime.device_count() > 0
+        runtime_cls = _resolve_nvidia_runtime()
+        if runtime_cls.device_count() <= 0:
+            return False
+        _resolve_nvidia_tgsw_ntt()
+        _resolve_nvidia_transformed_sample_array()
+        return True
     except Exception:
         return False
 
 
 def is_nvidia_transformed_sample_array(sample):
-    return NvidiaTransformedTGswSampleArray is not None and isinstance(
-        sample, NvidiaTransformedTGswSampleArray)
+    sample_cls = NvidiaTransformedTGswSampleArray
+    if sample_cls is None:
+        nvidia_tgsw = sys.modules.get('veyl_tfhe.nvidia.tgsw')
+        sample_cls = getattr(nvidia_tgsw, 'NvidiaTransformedTGswSampleArray', None)
+    return sample_cls is not None and isinstance(sample, sample_cls)
 
 
 def nvidia_transform_tgsw_samples(source: TGswSampleArray, *, device_id=None, return_device=True):
     if not nvidia_tgsw_available():
         raise RuntimeError("The NVIDIA TGSW backend is not available")
 
-    import cupy
+    cupy = _import_cupy()
 
     scope = cupy.cuda.Device(int(device_id)) if device_id is not None else nullcontext()
     with scope, track_pooled_use(source):
@@ -255,7 +294,7 @@ def _acquire_backend_locked(key, backend, retain, borrow):
 
 
 def _nvidia_tgsw_backend(params: TGswParams, device_id=None, *, retain=None, borrow=False):
-    import cupy
+    cupy = _import_cupy()
     if device_id is None:
         device_id = cupy.cuda.runtime.getDevice()
     device_id = int(device_id)
@@ -265,9 +304,10 @@ def _nvidia_tgsw_backend(params: TGswParams, device_id=None, *, retain=None, bor
         if backend is not None and not backend._closed:
             return _acquire_backend_locked(key, backend, retain, borrow)
 
+    backend_cls = _resolve_nvidia_tgsw_ntt()
     _BACKEND_CLEANUP.start()
     with cupy.cuda.Device(device_id):
-        created = NvidiaTGswNTT(params, device_id=device_id)
+        created = backend_cls(params, device_id=device_id)
     with _NVIDIA_BACKEND_LOCK:
         backend = _NVIDIA_BACKENDS.get(key)
         if backend is not None and not backend._closed:
@@ -353,22 +393,12 @@ def clear_nvidia_caches(*, free_cupy_pool: bool = True):
 
     from .tlwe import _MULTIPLIER_DEVICES, _nvidia_polynomial_multiplier
 
-    if NvidiaTGswNTT is not None:
-        from .nvidia.ntt import _DEVICE_TABLE_DEVICES, _device_tables
-        from .nvidia.tgsw import (
-            _SHARED_TABLE_DEVICES,
-            _shared_ntt_1024_device_tables,
-            _shared_ntt_1024_fused_device_tables,
-            _shared_ntt_2048_device_tables,
-            _shared_ntt_2048_fused_device_tables,
-            _shared_ntt_2048_crt28_device_tables,
-            _shared_ntt_4096_device_tables,
-            _shared_ntt_4096_fused_device_tables,
-            _shared_ntt_8192_fused_device_tables,
-            )
-    else:
-        _DEVICE_TABLE_DEVICES = set()
-        _SHARED_TABLE_DEVICES = set()
+    nvidia_ntt = sys.modules.get('veyl_tfhe.nvidia.ntt')
+    nvidia_tgsw = sys.modules.get('veyl_tfhe.nvidia.tgsw')
+    _DEVICE_TABLE_DEVICES = (
+        nvidia_ntt._DEVICE_TABLE_DEVICES if nvidia_ntt is not None else set())
+    _SHARED_TABLE_DEVICES = (
+        nvidia_tgsw._SHARED_TABLE_DEVICES if nvidia_tgsw is not None else set())
 
     with _NVIDIA_BACKEND_LOCK:
         unowned_devices = set()
@@ -393,7 +423,7 @@ def clear_nvidia_caches(*, free_cupy_pool: bool = True):
         devices_to_sync.update(_MULTIPLIER_DEVICES)
 
     if devices_to_sync:
-        import cupy
+        cupy = _import_cupy()
         for device_id in sorted(devices_to_sync):
             dev = cupy.cuda.Device(device_id)
             with dev:
@@ -424,34 +454,36 @@ def clear_nvidia_caches(*, free_cupy_pool: bool = True):
         raise error
 
     if clear_tables and not active:
-        if NvidiaTGswNTT is not None:
-            _shared_ntt_1024_device_tables.cache_clear()
-            _shared_ntt_1024_fused_device_tables.cache_clear()
-            _shared_ntt_2048_device_tables.cache_clear()
-            _shared_ntt_2048_fused_device_tables.cache_clear()
-            _shared_ntt_2048_crt28_device_tables.cache_clear()
-            _shared_ntt_4096_device_tables.cache_clear()
-            _shared_ntt_4096_fused_device_tables.cache_clear()
-            _shared_ntt_8192_fused_device_tables.cache_clear()
-            _device_tables.cache_clear()
-            _DEVICE_TABLE_DEVICES.clear()
-            _SHARED_TABLE_DEVICES.clear()
+        if nvidia_tgsw is not None:
+            nvidia_tgsw._shared_ntt_1024_device_tables.cache_clear()
+            nvidia_tgsw._shared_ntt_1024_fused_device_tables.cache_clear()
+            nvidia_tgsw._shared_ntt_2048_device_tables.cache_clear()
+            nvidia_tgsw._shared_ntt_2048_fused_device_tables.cache_clear()
+            nvidia_tgsw._shared_ntt_2048_crt28_device_tables.cache_clear()
+            nvidia_tgsw._shared_ntt_4096_device_tables.cache_clear()
+            nvidia_tgsw._shared_ntt_4096_fused_device_tables.cache_clear()
+            nvidia_tgsw._shared_ntt_8192_fused_device_tables.cache_clear()
+            nvidia_tgsw._SHARED_TABLE_DEVICES.clear()
+        if nvidia_ntt is not None:
+            nvidia_ntt._device_tables.cache_clear()
+            nvidia_ntt._DEVICE_TABLE_DEVICES.clear()
         _nvidia_polynomial_multiplier.cache_clear()
         _MULTIPLIER_DEVICES.clear()
 
     if free_cupy_pool:
-        try:
-            import cupy
-            cupy.get_default_memory_pool().free_all_blocks()
-            cupy.get_default_pinned_memory_pool().free_all_blocks()
-        except Exception:
-            pass
+        cupy = sys.modules.get('cupy')
+        if cupy is not None:
+            try:
+                cupy.get_default_memory_pool().free_all_blocks()
+                cupy.get_default_pinned_memory_pool().free_all_blocks()
+            except Exception:
+                pass
     return nvidia_cache_diagnostics()
 
 
 # result += message * H
 def tgsw_add_message(thr, result: TGswSampleArray, messages):
-    import cupy
+    cupy = _import_cupy()
 
     with track_pooled_use(result):
         mask_size = result.params.tlwe_params.mask_size
@@ -492,7 +524,7 @@ def tgsw_transformed_external_mul(
     if is_nvidia_transformed_sample_array(bootstrap_key):
         device_id = getattr(thr, 'device_id', None) if thr is not None else None
         if device_id is not None and getattr(thr, 'nvidia_backend', False):
-            import cupy
+            cupy = _import_cupy()
             scope = cupy.cuda.Device(int(device_id))
         else:
             scope = nullcontext()
