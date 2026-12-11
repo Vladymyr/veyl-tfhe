@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.2.0
 
 - Breaking change. `encrypt_signed_uint`, `PlaintextSignedEvaluator.encrypt_uint`
   and `split_uint_to_bits` raise `ValueError` for integers outside
