@@ -446,8 +446,7 @@ def plan_cuda_fullstack(
     elif available_for_execution < estimate.gate_workspace_fixed_bytes or not can_build_keys:
         recommended_max_batch_size = 0
     else:
-        recommended_max_batch_size = max(
-            1,
+        recommended_max_batch_size = (
             (available_for_execution - estimate.gate_workspace_fixed_bytes)
             // estimate.gate_workspace_per_sample_bytes)
 

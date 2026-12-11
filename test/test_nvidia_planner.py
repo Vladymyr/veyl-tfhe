@@ -322,3 +322,53 @@ def test_plan_cuda_fullstack_propagates_missing_cuda_bindings(monkeypatch):
         NvidiaRuntime.device_count()
     with pytest.raises(ModuleNotFoundError):
         NvidiaRuntime(0)
+
+
+@pytest.mark.parametrize('lanes, delta, expected_max', [
+    (1, -1, 0),
+    (1, 0, 1),
+    (1, 1, 1),
+    (2, -1, 1),
+    (2, 0, 2),
+    (2, 1, 2),
+])
+def test_planner_capacity_boundaries(mocked_planner, monkeypatch, lanes, delta, expected_max):
+    estimate = mocked_planner.plan_cuda_fullstack().estimate
+    usable = estimate.total_resident_bytes(lanes) + delta
+    monkeypatch.setattr(
+        mocked_planner.NvidiaRuntime, 'get_memory_info',
+        lambda device_id: SimpleNamespace(free_bytes=usable),
+    )
+
+    plan = mocked_planner.plan_cuda_fullstack(
+        batch_size=max(1, expected_max), memory_fraction=1.0, reserved_bytes=0)
+    assert plan.usable_bytes == usable
+    assert plan.can_build_keys is True
+    assert plan.recommended_max_batch_size == expected_max
+    if expected_max > 0:
+        assert plan.fits_requested_batch is True
+    else:
+        assert plan.fits_requested_batch is False
+
+    next_plan = mocked_planner.plan_cuda_fullstack(
+        batch_size=expected_max + 1, memory_fraction=1.0, reserved_bytes=0)
+    assert next_plan.recommended_max_batch_size == expected_max
+    assert next_plan.fits_requested_batch is False
+
+
+def test_planner_reports_zero_when_keys_cannot_fit_despite_execution_headroom(
+        mocked_planner, monkeypatch):
+    monkeypatch.setattr(mocked_planner, 'workspace_cache_budget_bytes', lambda device_id: 0)
+    estimate = mocked_planner.plan_cuda_fullstack().estimate
+    usable = estimate.keygen_peak_bytes - 1
+    assert usable > estimate.total_resident_bytes(1)
+
+    monkeypatch.setattr(
+        mocked_planner.NvidiaRuntime, 'get_memory_info',
+        lambda device_id: SimpleNamespace(free_bytes=usable),
+    )
+    plan = mocked_planner.plan_cuda_fullstack(
+        batch_size=1, memory_fraction=1.0, reserved_bytes=0)
+    assert plan.can_build_keys is False
+    assert plan.recommended_max_batch_size == 0
+    assert plan.fits_requested_batch is False
