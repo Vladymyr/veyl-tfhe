@@ -327,14 +327,12 @@ def make_key_pair(thr, rng, **params):
 _1s8 = phase_to_t32(1, 8)
 
 
-@numpy.vectorize
 def bool_to_t32(bit):
-    return _1s8 if bit else -_1s8
+    return numpy.where(bit, _1s8, -_1s8)
 
 
-@numpy.vectorize
 def t32_to_bool(mu):
-    return mu > 0
+    return numpy.asarray(numpy.greater(mu, 0))
 
 
 def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):

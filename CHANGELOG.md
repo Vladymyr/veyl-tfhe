@@ -6,6 +6,7 @@
   and `split_uint_to_bits` raise `ValueError` for integers outside
   `[0, 2**bit_width)`. To keep wrapping, apply `value & ((1 << bit_width) - 1)`
   before encryption. Ciphertext arithmetic stays modular.
+- Preserve empty Boolean array shapes during phase conversion.
 
 ## 0.1.1
 

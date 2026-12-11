@@ -117,6 +117,20 @@ def test_rngs(rng_cls):
         assert all(result_bits == reference)
 
 
+@pytest.mark.parametrize('shape', [(), (0,), (2, 0)], ids=['scalar', 'empty', 'empty-matrix'])
+def test_empty_boolean_arrays(context_and_key_pair, shape):
+    ctx, secret_key, cloud_key = context_and_key_pair
+    vm = ctx.make_virtual_machine(cloud_key)
+    bits = numpy.ones(shape, dtype=numpy.bool_)
+    for ciphertext in (ctx.encrypt(secret_key, bits), vm.gate_constant(bits)):
+        assert ciphertext.shape == shape
+        restored = ctx.decrypt(secret_key, ciphertext)
+        assert isinstance(restored, numpy.ndarray)
+        assert restored.dtype == numpy.bool_
+        assert restored.shape == shape
+        numpy.testing.assert_array_equal(restored, bits)
+
+
 def test_vm_gate_constant(context_and_key_pair):
     """
     A regression for the result shape derivation in VM gate wrappers.

@@ -1,9 +1,42 @@
 import io
 import random
 
+import numpy
 import pytest
 
 from veyl_tfhe import *
+from veyl_tfhe.api_low_level import bool_to_t32, t32_to_bool
+
+
+@pytest.mark.parametrize('bits', [
+    numpy.array(False), numpy.array(True),
+    numpy.empty((0,), dtype=bool), numpy.empty((2, 0), dtype=bool),
+    numpy.array([True, True, False, False])[::2],
+])
+def test_boolean_phase_round_trip(bits):
+    phases = bool_to_t32(bits)
+    assert isinstance(phases, numpy.ndarray)
+    assert phases.shape == bits.shape
+    assert phases.dtype == numpy.int32
+    numpy.testing.assert_array_equal(phases, numpy.where(bits, 1 << 29, -(1 << 29)))
+
+    restored = t32_to_bool(phases)
+    assert isinstance(restored, numpy.ndarray)
+    assert restored.shape == bits.shape
+    assert restored.dtype == numpy.bool_
+    numpy.testing.assert_array_equal(restored, bits)
+
+
+@pytest.mark.parametrize('phases', [
+    numpy.array([-1, 0, 1], dtype=numpy.int32),
+    numpy.empty((0,), dtype=numpy.int32), numpy.empty((2, 0), dtype=numpy.int32),
+])
+def test_boolean_phase_decision(phases):
+    bits = t32_to_bool(phases)
+    assert isinstance(bits, numpy.ndarray)
+    assert bits.shape == phases.shape
+    assert bits.dtype == numpy.bool_
+    numpy.testing.assert_array_equal(bits, phases > 0)
 
 
 @pytest.fixture(scope='module', params=[False, True], ids=['to_file', 'to_string'])
