@@ -211,3 +211,114 @@ def test_seeded_keyswitch_planner_counts_only_seed_and_bodies(monkeypatch):
     assert estimate.keyswitch_key_bytes == 2048 * 14 * 4 + 32
     assert estimate.keyswitch_temp_bytes == 0
     assert estimate.cloud_key_resident_bytes == estimate.bootstrap_key_bytes + estimate.keyswitch_key_bytes
+
+
+@pytest.mark.parametrize('missing_name', ['cuda', 'cuda.bindings', 'cuda.bindings.runtime'])
+def test_offline_estimate_uses_fallback_and_preserves_overrides(monkeypatch, missing_name):
+    from veyl_tfhe.nvidia import _workspace
+
+    def raise_missing(device_id=0):
+        raise ModuleNotFoundError(f"No module named '{missing_name}'", name=missing_name)
+
+    monkeypatch.setattr(_workspace.NvidiaRuntime, 'get_device_info', staticmethod(raise_missing))
+    monkeypatch.delenv('VEYL_WORKSPACE_CACHE_MB', raising=False)
+    _workspace.device_info.cache_clear()
+    _workspace._cache_budget.cache_clear()
+    try:
+        offline = estimate_cuda_fullstack_memory(2048)
+        assert offline.workspace_cache_budget_bytes == 64 * 1024**2
+
+        explicit = estimate_cuda_fullstack_memory(2048, workspace_cache_budget_bytes=128 * 1024**2)
+        assert explicit.workspace_cache_budget_bytes == 128 * 1024**2
+
+        monkeypatch.setenv('VEYL_WORKSPACE_CACHE_MB', '96')
+        env_override = estimate_cuda_fullstack_memory(2048)
+        assert env_override.workspace_cache_budget_bytes == 96 * 1024**2
+    finally:
+        _workspace.device_info.cache_clear()
+        _workspace._cache_budget.cache_clear()
+
+
+@pytest.mark.parametrize('exc', [
+    ImportError('libcudart.so.12: cannot open shared object file'),
+    ModuleNotFoundError("No module named 'broken_cuda_dep'", name='broken_cuda_dep'),
+])
+def test_offline_estimate_reraises_broken_cuda_import(monkeypatch, exc):
+    from veyl_tfhe.nvidia import _workspace
+
+    def raise_broken(device_id=0):
+        raise exc
+
+    monkeypatch.setattr(_workspace.NvidiaRuntime, 'get_device_info', staticmethod(raise_broken))
+    monkeypatch.delenv('VEYL_WORKSPACE_CACHE_MB', raising=False)
+    _workspace.device_info.cache_clear()
+    _workspace._cache_budget.cache_clear()
+    try:
+        with pytest.raises(type(exc)):
+            estimate_cuda_fullstack_memory(2048)
+    finally:
+        _workspace.device_info.cache_clear()
+        _workspace._cache_budget.cache_clear()
+
+
+@pytest.mark.parametrize('error_type', [RuntimeError, ValueError])
+def test_device_info_recovers_after_runtime_or_value_error(monkeypatch, error_type):
+    from veyl_tfhe import clear_nvidia_caches
+    from veyl_tfhe.nvidia import _workspace
+
+    real_device = SimpleNamespace(device_id=0, multiprocessors=16, total_global_mem=16 * 1024**3)
+    state = {'fail': True}
+
+    def get_info(device_id=0):
+        if state['fail']:
+            raise error_type('temporary cuda failure')
+        return real_device
+
+    monkeypatch.setattr(_workspace.NvidiaRuntime, 'get_device_info', staticmethod(get_info))
+    monkeypatch.delenv('VEYL_WORKSPACE_CACHE_MB', raising=False)
+    monkeypatch.delenv('CUDA_PATH', raising=False)
+    monkeypatch.delenv('CUDA_HOME', raising=False)
+    _workspace.device_info.cache_clear()
+    _workspace._cache_budget.cache_clear()
+    try:
+        assert _workspace.device_info(0) is None
+        assert _workspace.workspace_cache_budget_bytes(0) == 64 * 1024**2
+
+        state['fail'] = False
+        monkeypatch.setenv('CUDA_PATH', '/custom/cuda')
+        assert _workspace.device_info(0) is real_device
+        assert _workspace.workspace_cache_budget_bytes(0) == 256 * 1024**2
+
+        state['fail'] = True
+        _workspace.device_info.cache_clear()
+        _workspace._cache_budget.cache_clear()
+        assert _workspace.device_info(0) is None
+        state['fail'] = False
+        clear_nvidia_caches(free_cupy_pool=False)
+        assert _workspace.device_info(0) is real_device
+    finally:
+        _workspace.device_info.cache_clear()
+        _workspace._cache_budget.cache_clear()
+
+
+def test_plan_cuda_fullstack_propagates_missing_cuda_bindings(monkeypatch):
+    import sys
+    from pathlib import Path
+    from veyl_tfhe.nvidia import NvidiaRuntime, plan_cuda_fullstack
+
+    for name in ('cuda', 'cuda.bindings', 'cuda.bindings.runtime'):
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.delenv('CUDA_PATH', raising=False)
+    monkeypatch.delenv('CUDA_HOME', raising=False)
+    orig_exists = Path.exists
+    monkeypatch.setattr(
+        Path, 'exists',
+        lambda self: False if str(self) in ('/usr/local/cuda', '/usr') else orig_exists(self),
+    )
+
+    with pytest.raises(ModuleNotFoundError):
+        plan_cuda_fullstack()
+    with pytest.raises(ModuleNotFoundError):
+        NvidiaRuntime.device_count()
+    with pytest.raises(ModuleNotFoundError):
+        NvidiaRuntime(0)

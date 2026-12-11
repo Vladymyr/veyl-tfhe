@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+from importlib.util import find_spec
 import math
 import os
+import sys
 
 import numpy
 
@@ -15,6 +17,7 @@ from .._keygen import (
     keyswitch_chunk_row_bytes,
     seeded_keyswitch_enabled,
 )
+from ..cuda_env import ensure_cuda_path
 from ..parameter_tuning import recommended_decomposition_parameters
 from . import _workspace
 from ._workspace import workspace_cache_budget_bytes
@@ -231,6 +234,8 @@ def _auto_uses_monolithic_blind_rotate(
 @lru_cache(maxsize=128)
 def _device_supports_default_monolithic_blind_rotate(degree, polynomials, levels, *, device_id):
     try:
+        if 'cupy' not in sys.modules and find_spec('cupy') is not None:
+            ensure_cuda_path()
         import cupy
         attrs = cupy.cuda.Device(device_id).attributes
     except Exception:

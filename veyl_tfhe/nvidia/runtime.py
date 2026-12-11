@@ -1,10 +1,29 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-
-from cuda.bindings import runtime
+from importlib.util import find_spec
+import sys
 
 from ..cuda_env import ensure_cuda_path
+
+
+_CUDA_RUNTIME_MODULES = ('cuda', 'cuda.bindings', 'cuda.bindings.runtime')
+
+
+def _cuda_runtime():
+    cached = sys.modules.get('cuda.bindings.runtime')
+    if cached is not None:
+        return cached
+    if (
+        any(name in sys.modules and sys.modules[name] is None
+            for name in _CUDA_RUNTIME_MODULES)
+        or ('cuda' not in sys.modules and find_spec('cuda') is None)
+    ):
+        from cuda.bindings import runtime
+        return runtime
+    ensure_cuda_path()
+    from cuda.bindings import runtime
+    return runtime
 
 
 def _cuda_error_code(err) -> int:
@@ -41,7 +60,6 @@ class NvidiaMemoryInfo:
 
 class NvidiaRuntime:
     def __init__(self, device_id: int = 0):
-        ensure_cuda_path()
         self.device_id = device_id
 
         device_count = self.device_count()
@@ -50,13 +68,15 @@ class NvidiaRuntime:
 
     @staticmethod
     def device_count() -> int:
-        err, count = runtime.cudaGetDeviceCount()
+        rt = _cuda_runtime()
+        err, count = rt.cudaGetDeviceCount()
         _check_cuda(err, 'cudaGetDeviceCount')
         return count
 
     @staticmethod
     def get_device_info(device_id: int = 0) -> NvidiaDeviceInfo:
-        err, props = runtime.cudaGetDeviceProperties(device_id)
+        rt = _cuda_runtime()
+        err, props = rt.cudaGetDeviceProperties(device_id)
         _check_cuda(err, 'cudaGetDeviceProperties')
 
         name = bytes(props.name).split(b'\x00', 1)[0].decode()
@@ -73,16 +93,17 @@ class NvidiaRuntime:
 
     @staticmethod
     def get_memory_info(device_id: int = 0) -> NvidiaMemoryInfo:
-        err, current_device = runtime.cudaGetDevice()
+        rt = _cuda_runtime()
+        err, current_device = rt.cudaGetDevice()
         _check_cuda(err, 'cudaGetDevice')
 
         switched = current_device != device_id
         if switched:
-            err = runtime.cudaSetDevice(device_id)[0]
+            err = rt.cudaSetDevice(device_id)[0]
             _check_cuda(err, 'cudaSetDevice')
 
         try:
-            err, free_bytes, total_bytes = runtime.cudaMemGetInfo()
+            err, free_bytes, total_bytes = rt.cudaMemGetInfo()
             _check_cuda(err, 'cudaMemGetInfo')
             return NvidiaMemoryInfo(
                 device_id=device_id,
@@ -90,15 +111,16 @@ class NvidiaRuntime:
                 total_bytes=int(total_bytes))
         finally:
             if switched:
-                err = runtime.cudaSetDevice(current_device)[0]
+                err = rt.cudaSetDevice(current_device)[0]
                 _check_cuda(err, 'cudaSetDevice')
 
     def synchronize(self, stream=None):
+        rt = _cuda_runtime()
         if stream is None:
-            result = runtime.cudaDeviceSynchronize()
+            result = rt.cudaDeviceSynchronize()
             err = result[0]
             _check_cuda(err, 'cudaDeviceSynchronize')
         else:
-            result = runtime.cudaStreamSynchronize(stream)
+            result = rt.cudaStreamSynchronize(stream)
             err = result[0]
             _check_cuda(err, 'cudaStreamSynchronize')

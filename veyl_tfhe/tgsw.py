@@ -469,6 +469,10 @@ def clear_nvidia_caches(*, free_cupy_pool: bool = True):
             nvidia_ntt._DEVICE_TABLE_DEVICES.clear()
         _nvidia_polynomial_multiplier.cache_clear()
         _MULTIPLIER_DEVICES.clear()
+        nvidia_workspace = sys.modules.get('veyl_tfhe.nvidia._workspace')
+        if nvidia_workspace is not None:
+            nvidia_workspace.device_info.cache_clear()
+            nvidia_workspace._cache_budget.cache_clear()
 
     if free_cupy_pool:
         cupy = sys.modules.get('cupy')
