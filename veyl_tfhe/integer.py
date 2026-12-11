@@ -119,7 +119,10 @@ def decode_bits_t32(phases) -> numpy.ndarray:
 
 
 def split_uint_to_bits(values, bit_width: int) -> numpy.ndarray:
-    """Split unsigned integers into LSB-first boolean arrays of shape ``(..., bit_width)``."""
+    """Split unsigned integers into LSB-first boolean arrays of shape ``(..., bit_width)``.
+
+    Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``.
+    """
     if isinstance(bit_width, bool) or not isinstance(bit_width, (int, numpy.integer)):
         raise ValueError(f"bit_width must be a positive integer, got {bit_width!r}")
     width = int(bit_width)
@@ -135,12 +138,14 @@ def split_uint_to_bits(values, bit_width: int) -> numpy.ndarray:
         if any(int(v) < 0 or int(v) >= (1 << width) for v in flat):
             raise ValueError(f"values must be in [0, 2**{width})")
         vals = numpy.asarray([int(v) for v in flat], dtype=numpy.uint64).reshape(exact.shape)
-    if vals.dtype == numpy.uint64:
-        shifts = numpy.arange(width, dtype=numpy.uint64)
-        return (((vals[..., None] >> shifts) & numpy.uint64(1)) != 0)
-    vals64 = numpy.asarray(vals, dtype=numpy.int64)
-    shifts = numpy.arange(width, dtype=numpy.int64)
-    return (((vals64[..., None] >> shifts) & numpy.int64(1)) != 0)
+    elif vals.size:
+        limits = numpy.iinfo(vals.dtype)
+        if ((limits.min < 0 and int(vals.min()) < 0)
+                or (limits.max >= (1 << width) and int(vals.max()) >= (1 << width))):
+            raise ValueError(f"values must be in [0, 2**{width})")
+    vals64 = numpy.asarray(vals, dtype=numpy.uint64)
+    shifts = numpy.arange(width, dtype=numpy.uint64)
+    return (((vals64[..., None] >> shifts) & numpy.uint64(1)) != 0)
 
 
 def combine_bits_to_uint(bits, bit_width: int | None = None) -> numpy.ndarray:
@@ -331,7 +336,10 @@ def encrypt_signed_uint(
         *,
         encoding: Encoding | str = Encoding.SIGNED,
         memory_pool=None) -> BitArray:
-    """Encrypt unsigned integers as LSB-first bits under ``encoding``."""
+    """Encrypt unsigned integers as LSB-first bits under ``encoding``.
+
+    Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``.
+    """
     enc = _as_encoding(encoding)
     bits = split_uint_to_bits(values, bit_width)
     encoded = encode_bits_t32(bits, enc)
@@ -453,6 +461,7 @@ class PlaintextSignedEvaluator:
 
     def encrypt_uint(
             self, values, bit_width: int, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+        """Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``."""
         enc = _as_encoding(encoding)
         bits = split_uint_to_bits(values, bit_width)
         return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=int(bit_width))

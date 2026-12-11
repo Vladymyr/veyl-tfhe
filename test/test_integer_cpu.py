@@ -111,12 +111,38 @@ def test_split_and_combine_bits_validation():
     values = [0, 2**63 + 1, 2**64 - 1]
     assert combine_bits_to_uint(split_uint_to_bits(values, 64), 64).tolist() == values
 
+    for dtype in (numpy.uint64, numpy.dtype(numpy.uint64).newbyteorder()):
+        vals = numpy.array(values, dtype=dtype)
+        numpy.testing.assert_array_equal(combine_bits_to_uint(split_uint_to_bits(vals, 64)), vals)
+    for vals in (numpy.array(255), numpy.array([0, 255]), numpy.array([]),
+                 numpy.empty((2, 0), dtype=numpy.int16)):
+        bits = split_uint_to_bits(vals, 8)
+        assert bits.shape == vals.shape + (8,)
+        restored = combine_bits_to_uint(bits)
+        assert restored.shape == vals.shape
+        numpy.testing.assert_array_equal(restored, vals)
+    assert combine_bits_to_uint(split_uint_to_bits([True, 1], 8)).tolist() == [1, 1]
+
     with pytest.raises(ValueError):
         split_uint_to_bits(numpy.array([1]), 0)
     with pytest.raises(ValueError):
         combine_bits_to_uint(numpy.zeros((4, 8), dtype=numpy.bool_), bit_width=7)
     with pytest.raises(ValueError, match='integers'):
         split_uint_to_bits([0.5, 2**63], 64)
+
+
+@pytest.mark.parametrize('values,width', [
+    ([0, -1], 8), ([0, 256], 8),
+    (numpy.array([0, -1]), 8), (numpy.array([0, 256]), 8),
+    (numpy.array([0, -1], dtype=object), 8), (numpy.array([0, 256], dtype=object), 8),
+    (numpy.array([0, 256], dtype=numpy.uint16), 8),
+    (numpy.uint64(2**63), 63), (numpy.int64(-1), 64),
+    (2**64, 64), (numpy.array([2**64], dtype=object), 64),
+    ([True], 8), ([1.0], 8), ([0.5], 8),
+])
+def test_encrypt_uint_rejects_invalid_values(values, width):
+    with pytest.raises(ValueError):
+        PlaintextSignedEvaluator().encrypt_uint(values, width)
 
 
 def test_all_16_two_input_and_3input_gates_all_encodings():

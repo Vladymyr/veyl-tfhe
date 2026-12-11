@@ -1,5 +1,12 @@
 # Release notes
 
+## Unreleased
+
+- Breaking change. `encrypt_signed_uint`, `PlaintextSignedEvaluator.encrypt_uint`
+  and `split_uint_to_bits` raise `ValueError` for integers outside
+  `[0, 2**bit_width)`. To keep wrapping, apply `value & ((1 << bit_width) - 1)`
+  before encryption. Ciphertext arithmetic stays modular.
+
 ## 0.1.1
 
 - Import `veyl_tfhe` without the CUDA extras. The NVIDIA backend loads on first
