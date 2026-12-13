@@ -1,8 +1,6 @@
 import sys
 from threading import Lock
 
-import numpy
-
 from .cuda_env import thread_device as _thread_device
 from .lwe import LweSampleArray
 from .api_low_level import (
@@ -523,14 +521,17 @@ class VirtualMachine:
 
     def _gate(self, name, *args, dest: LweSampleArray=None):
         with _thread_device(self.thread):
+            if name == 'gate_constant':
+                phases = gates._constant_phases(*args)
+                args = (phases,)
             if dest is None:
                 from .nvidia.profiling import stage as profile_stage
                 with profile_stage('output_allocation'):
-                    if name == 'gate_constant':
-                        shape = numpy.shape(args[0])
-                    else:
-                        shape = result_shape(*(get_shape(arg) for arg in args))
+                    shape = result_shape(*(get_shape(arg) for arg in args))
                     dest = self.empty_ciphertext(shape)
+            if name == 'gate_constant':
+                gates._fill_constant(self.thread, dest, phases)
+                return dest
             gate_func = getattr(gates, name)
             gate_func(self.thread, self.cloud_key, dest, *args, memory_pool=self.memory_pool)
             return dest

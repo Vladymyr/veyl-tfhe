@@ -213,11 +213,25 @@ def gate_constant(
     :param result: an empty ciphertext where the result will be stored.
     :param vals: a ``numpy.bool`` array (or anything castable to it) used to fill the ciphertext.
     """
-    if isinstance(vals, LweSampleArray):
-        raise TypeError("gate_constant requires plaintext values")
-    vals = numpy.asarray(vals)
-    vals = bool_to_t32(vals)
+    _fill_constant(thr, result, _constant_phases(vals))
 
+
+def _constant_phases(vals):
+    def validate(value):
+        if isinstance(value, LweSampleArray) or hasattr(value, '__cuda_array_interface__'):
+            raise TypeError("gate_constant requires plaintext values on the host")
+        if isinstance(value, numpy.ndarray) and value.dtype.kind == 'O':
+            for item in value.flat:
+                validate(item)
+        elif isinstance(value, (tuple, list)):
+            for item in value:
+                validate(item)
+
+    validate(vals)
+    return bool_to_t32(numpy.asarray(vals))
+
+
+def _fill_constant(thr, result, vals):
     check_shape(result, vals)
 
     if vals.ndim == 0:

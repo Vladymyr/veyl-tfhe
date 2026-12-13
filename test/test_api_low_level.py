@@ -70,10 +70,28 @@ def test_constant_destination(host_vm):
         host_vm.gate_constant((True,), dest=dest)
 
 
-def test_constant_rejects_ciphertext(host_vm):
+def test_constant_rejects_nonplaintext_before_allocation(host_vm, monkeypatch):
+    class DeviceArray:
+        __cuda_array_interface__ = {}
+
+        def __array__(self, *args, **kwargs):
+            pytest.fail("unexpected host conversion")
+
     ciphertext = host_vm.gate_constant(True)
-    with pytest.raises(TypeError, match="plaintext"):
-        host_vm.gate_constant(ciphertext)
+
+    def unexpected_allocation(shape):
+        pytest.fail(f"unexpected ciphertext allocation for {shape}")
+
+    monkeypatch.setattr(host_vm, "empty_ciphertext", unexpected_allocation)
+    wrapped = numpy.array([ciphertext], dtype=object)
+    for value in (ciphertext, [ciphertext], wrapped, DeviceArray(), [DeviceArray()]):
+        with pytest.raises(TypeError, match="plaintext"):
+            host_vm.gate_constant(value)
+
+
+def test_constant_requires_value(host_vm):
+    with pytest.raises(TypeError):
+        host_vm.gate_constant()
 
 
 @pytest.fixture(scope='module', params=[False, True], ids=['to_file', 'to_string'])

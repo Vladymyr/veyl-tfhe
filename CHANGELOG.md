@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- `vm.gate_constant` rejects invalid inputs before it allocates a ciphertext.
+
 ## 0.2.0
 
 - Breaking change. `encrypt_signed_uint`, `PlaintextSignedEvaluator.encrypt_uint`

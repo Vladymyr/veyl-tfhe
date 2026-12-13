@@ -132,6 +132,8 @@ def test_empty_boolean_arrays(context_and_key_pair, shape):
 
 
 def test_vm_gate_constant(context_and_key_pair):
+    import cupy
+
     ctx, secret_key, cloud_key = context_and_key_pair
     vm = ctx.make_virtual_machine(cloud_key)
 
@@ -148,6 +150,11 @@ def test_vm_gate_constant(context_and_key_pair):
 
     with pytest.raises(ValueError, match="destination shape"):
         vm.gate_constant((True,), dest=dest)
+
+    with pytest.raises(TypeError, match="plaintext"):
+        vm.gate_constant(dest)
+    with pytest.raises(TypeError, match="plaintext"):
+        vm.gate_constant(cupy.array([True, False]))
 
 
 def test_vm_gate_broadcasting(context_and_key_pair):
