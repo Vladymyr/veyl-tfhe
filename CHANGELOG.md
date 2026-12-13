@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.2.1
 
 - `vm.gate_constant` rejects invalid inputs before it allocates a ciphertext.
 
