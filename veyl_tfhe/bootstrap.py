@@ -144,7 +144,8 @@ class BootstrapKey:
             raise ValueError("Only NVIDIA threads are supported; use api='NVIDIA'")
 
         from .nvidia import NvidiaTransformedTGswSampleArray
-        tgsw = NvidiaTransformedTGswSampleArray.load(file_obj)
+        with _thread_device(thr):
+            tgsw = NvidiaTransformedTGswSampleArray.load(file_obj)
 
         _check_bootstrap_key_backend(thr, tgsw)
         return cls(in_out_params, tgsw)

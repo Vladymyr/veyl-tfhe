@@ -137,3 +137,26 @@ def test_runtime_synchronizes_own_device_and_restores_caller(monkeypatch, error)
         target.synchronize()
     assert synced == [1]
     assert current == 0
+
+
+def test_bootstrap_key_load_scopes_device(monkeypatch, active_device):
+    import io
+    import pickle
+    from veyl_tfhe.bootstrap import BootstrapKey, _BOOTSTRAP_KEY_FORMAT_MARKER
+    from veyl_tfhe.nvidia import NvidiaTransformedTGswSampleArray
+
+    observed = []
+
+    def load(file_obj):
+        observed.append(active_device[-1])
+        raise EOFError
+
+    monkeypatch.setattr(NvidiaTransformedTGswSampleArray, 'load', load)
+    stream = io.BytesIO()
+    pickle.dump(None, stream)
+    pickle.dump(_BOOTSTRAP_KEY_FORMAT_MARKER + ('nvidia',), stream)
+    stream.seek(0)
+    with pytest.raises(EOFError):
+        BootstrapKey.load(stream, SimpleNamespace(nvidia_backend=True, device_id=1))
+    assert observed == [1]
+    assert active_device == [0]

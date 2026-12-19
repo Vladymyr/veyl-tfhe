@@ -142,6 +142,7 @@ class _HostArray(numpy.ndarray):
 ])
 def test_key_and_ciphertext_loaders_preserve_stored_parameters(monkeypatch, profile, to_file):
     import veyl_tfhe.tgsw as tgsw_module
+    import veyl_tfhe.cuda_env as cuda_env
     from veyl_tfhe.bootstrap import BootstrapKey
     from veyl_tfhe.lwe import LweKey, LweKeyswitchKey, LweSampleArray
 
@@ -179,6 +180,7 @@ def test_key_and_ciphertext_loaders_preserve_stored_parameters(monkeypatch, prof
     nvidia = ModuleType('veyl_tfhe.nvidia')
     nvidia.NvidiaTransformedTGswSampleArray = HostTransformedSamples
     monkeypatch.setitem(sys.modules, 'veyl_tfhe.nvidia', nvidia)
+    monkeypatch.setattr(cuda_env, '_DEVICE_CONTEXT', device)
     monkeypatch.setattr(tgsw_module, 'NvidiaTransformedTGswSampleArray', HostTransformedSamples)
 
     expected = VeylParameters(security_profile=profile)
