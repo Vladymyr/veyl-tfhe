@@ -109,3 +109,28 @@ def test_ntt_rejects_unusable_output(method, dtype):
     for out in (cupy.empty(128, dtype=dtype)[::2], cupy.empty(64, dtype=cupy.float32)):
         with pytest.raises(ValueError, match='output'):
             getattr(ntt, method)(values, out=out)
+
+
+def test_ntt_chunks_flat_launches(monkeypatch):
+    from veyl_tfhe.nvidia import ntt
+
+    degree = 64
+    limit = 2 * degree
+    original = ntt._launch_1d
+
+    def checked(kernel, total, *args):
+        assert total <= limit
+        return original(kernel, total, *args)
+
+    monkeypatch.setattr(ntt, '_MAX_ELEMENTS', limit, raising=False)
+    monkeypatch.setattr(ntt, '_launch_1d', checked)
+    values = numpy.arange(5 * degree, dtype=numpy.int32).reshape(5, degree)
+    transform = NegacyclicNTT(RingConfig(degree))
+    numpy.testing.assert_array_equal(transform.multiply(values, values),
+                                     negacyclic_convolution_reference(values, values))
+    transformed = transform.forward(values, return_device=True)
+    output = cupy.empty_like(transformed, dtype=cupy.int32)
+    transform._inverse_device_add_torus32(
+        transformed, cupy.empty_like(transformed), cupy.asarray(values), output,
+        stream_ptr=cupy.cuda.get_current_stream().ptr)
+    numpy.testing.assert_array_equal(output.get(), values * 2)

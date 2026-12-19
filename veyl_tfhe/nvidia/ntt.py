@@ -23,6 +23,7 @@ from ..transform import ntt_cpu
 
 
 _BLOCK_SIZE = 256
+_MAX_ELEMENTS = 2**31 - 1
 _FIELD_MODULUS = 2**64 - 2**32 + 1
 
 _KERNEL_SOURCE = GOLDILOCKS_PRELUDE + r"""
@@ -321,6 +322,12 @@ class NegacyclicNTT:
     def _validate_pair_bounds(self, lhs, rhs):
         self.ring.validate_ntt_bounds(lhs, rhs)
 
+    def _chunks(self, batches):
+        # Stage indices address entire polynomials, even for half-size butterfly grids.
+        step = _MAX_ELEMENTS // self.ring.degree
+        for start in range(0, batches, step):
+            yield slice(start, start + step)
+
     def _batch_params(self, batches: int):
         params = self._batch_cache.get(batches)
         if params is not None:
@@ -344,6 +351,12 @@ class NegacyclicNTT:
                 f"Expected coefficient matrix shape (batch, {self.ring.degree}), got {coeffs.shape}")
         if output.shape != coeffs.shape:
             raise ValueError(f"Expected output shape {coeffs.shape}, got {output.shape}")
+
+        if coeffs.size > _MAX_ELEMENTS:
+            for part in self._chunks(coeffs.shape[0]):
+                self._forward_device(
+                    coeffs[part], output[part], stream_ptr=stream_ptr)
+            return output
 
         batch_params = self._batch_params(coeffs.shape[0])
         if coeffs.dtype == numpy.dtype(numpy.int64):
@@ -386,6 +399,12 @@ class NegacyclicNTT:
         if result64.shape != transformed.shape:
             raise ValueError(
                 f"Expected inverse output shape {transformed.shape}, got {result64.shape}")
+
+        if transformed.size > _MAX_ELEMENTS:
+            for part in self._chunks(transformed.shape[0]):
+                self._inverse_device(
+                    transformed[part], work[part], result64[part], stream_ptr=stream_ptr)
+            return result64
 
         batch_params = self._batch_params(transformed.shape[0])
         _launch_1d(
@@ -435,6 +454,12 @@ class NegacyclicNTT:
             raise ValueError(f"Expected int32 addend dtype, got {addend.dtype}")
         if output.dtype != numpy.dtype(numpy.int32):
             raise ValueError(f"Expected int32 output dtype, got {output.dtype}")
+
+        if transformed.size > _MAX_ELEMENTS:
+            for part in self._chunks(transformed.shape[0]):
+                self._inverse_device_add_torus32(
+                    transformed[part], work[part], addend[part], output[part], stream_ptr=stream_ptr)
+            return output
 
         batch_params = self._batch_params(transformed.shape[0])
         _launch_1d(
@@ -527,17 +552,17 @@ class NegacyclicNTT:
             if original_shape != rhs_shape:
                 raise ValueError(f"Expected matching shapes, got {original_shape} and {rhs_shape}")
 
-            total = int(lhs_tr.size)
             stream_ptr = int(cupy.cuda.get_current_stream().ptr)
             product = lhs_tr.copy()
-
-            _launch_1d(
-                self._kernels.pointwise_mul_inplace,
-                total,
-                stream_ptr,
-                product,
-                rhs_tr,
-                numpy.array(total, dtype=numpy.int32))
+            for part in self._chunks(product.shape[0]):
+                chunk = product[part]
+                _launch_1d(
+                    self._kernels.pointwise_mul_inplace,
+                    chunk.size,
+                    stream_ptr,
+                    chunk,
+                    rhs_tr[part],
+                    numpy.array(chunk.size, dtype=numpy.int32))
 
             return self.inverse(product.reshape(original_shape), return_device=return_device)
 
