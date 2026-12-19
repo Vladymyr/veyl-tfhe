@@ -74,3 +74,15 @@ def test_cufft_wraps_int32_results():
     values = numpy.full(ring.degree, 100000)
     expected = negacyclic_convolution_reference(values, values).astype(numpy.int32)
     numpy.testing.assert_array_equal(NegacyclicCuFFTMultiplier(ring).multiply(values, values), expected)
+
+
+@pytest.mark.parametrize('degree', [512, 1024, 2048, 4096, 8192])
+@pytest.mark.parametrize('fft_dtype', [numpy.complex64, numpy.complex128])
+def test_cufft_at_coefficient_limit(degree, fft_dtype):
+    ring = RingConfig(degree, fft_dtype=fft_dtype)
+    limit = ring.max_exact_coefficient
+    assert limit > 0
+    values = numpy.full((2, degree), limit, dtype=numpy.int64)
+    values[1, 1::2] *= -1
+    expected = (2 * numpy.arange(1, degree + 1) - degree) * limit * values
+    numpy.testing.assert_array_equal(NegacyclicCuFFTMultiplier(ring).multiply(values, values), expected)

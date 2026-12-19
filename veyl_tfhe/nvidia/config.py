@@ -51,10 +51,15 @@ class RingConfig:
         return 52 if self.fft_dtype == numpy.dtype(numpy.complex128) else 23
 
     @property
+    def _fft_limit(self) -> int:
+        # Budget two rounding errors per stage for each of three FFTs,
+        # plus the pointwise product and the final subtraction.
+        stages = int(math.log2(self.fft_length))
+        return (1 << self.mantissa_bits) // (6 * stages + 2)
+
+    @property
     def max_exact_coefficient(self) -> int:
-        # For negacyclic convolution, each output term accumulates at most `degree`
-        # products. Keep the total within the exact integer range of the FFT mantissa.
-        return int(math.isqrt(((1 << self.mantissa_bits) - 1) // self.degree))
+        return math.isqrt((self._fft_limit - 1) // self.degree)
 
     @property
     def ntt_modulus(self) -> int:
@@ -74,7 +79,7 @@ class RingConfig:
                 f"Expected the last axis to have length {self.degree}, got {lhs_arr.shape[-1]}")
 
         lhs_max, rhs_max = self._pair_abs_max(lhs_arr, rhs_arr)
-        exact_limit = 1 << self.mantissa_bits
+        exact_limit = self._fft_limit
         worst_case = self.degree * lhs_max * rhs_max
 
         if worst_case >= exact_limit:
