@@ -189,3 +189,31 @@ def test_pickle_pooled_ciphertext(context_and_key_pair):
         restored = pickle.loads(pickle.dumps(sample))
         assert restored == sample
         assert restored._memory_pool is None
+
+
+def test_encrypt_requires_host_plaintext(context_and_key_pair):
+    import cupy
+
+    ctx, key, _ = context_and_key_pair
+    ciphertext = ctx.encrypt(key, True)
+    for value in (ciphertext, [ciphertext], cupy.asarray([1])):
+        with pytest.raises(TypeError, match='plaintext'):
+            ctx.encrypt(key, value)
+
+
+@pytest.mark.parametrize('shape,axis', [((), -1), ((2,), 1), ((2,), -2)])
+def test_invalid_roll_axis(context_and_key_pair, shape, axis):
+    ctx, key, _ = context_and_key_pair
+    with pytest.raises(ValueError, match='axis'):
+        ctx.encrypt(key, numpy.ones(shape)).roll(1, axis=axis)
+
+
+def test_unknown_gate(context_and_key_pair):
+    ctx, _, cloud = context_and_key_pair
+    assert not hasattr(ctx.make_virtual_machine(cloud), 'gate_unknown')
+
+
+def test_vm_load_bytes(context_and_key_pair):
+    ctx, key, cloud = context_and_key_pair
+    ciphertext = ctx.encrypt(key, [True])
+    assert ctx.make_virtual_machine(cloud).load_ciphertext(ciphertext.dumps()) == ciphertext

@@ -17,7 +17,7 @@ from .lwe import (
     lwe_negate,
     lwe_copy,
     )
-from .api_low_level import VeylCloudKey, bool_to_t32
+from .api_low_level import VeylCloudKey, bool_to_t32, _validate_plaintext
 from .bootstrap import _direct_fused_gate_enabled, bootstrap, bootstrap_fused_gate
 from .nvidia.profiling import stage as _profile_stage
 
@@ -221,17 +221,7 @@ def gate_constant(
 
 
 def _constant_phases(vals):
-    def validate(value):
-        if isinstance(value, LweSampleArray) or hasattr(value, '__cuda_array_interface__'):
-            raise TypeError("gate_constant requires plaintext values on the host")
-        if isinstance(value, numpy.ndarray) and value.dtype.kind == 'O':
-            for item in value.flat:
-                validate(item)
-        elif isinstance(value, (tuple, list)):
-            for item in value:
-                validate(item)
-
-    validate(vals)
+    _validate_plaintext(vals)
     return bool_to_t32(numpy.asarray(vals))
 
 

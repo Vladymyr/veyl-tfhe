@@ -350,6 +350,20 @@ def t32_to_bool(mu):
     return numpy.asarray(numpy.greater(mu, 0))
 
 
+def _validate_plaintext(vals):
+    def validate(value):
+        if isinstance(value, LweSampleArray) or hasattr(value, '__cuda_array_interface__'):
+            raise TypeError("Expected plaintext values on the host")
+        if isinstance(value, numpy.ndarray) and value.dtype.kind == 'O':
+            for item in value.flat:
+                validate(item)
+        elif isinstance(value, (tuple, list)):
+            for item in value:
+                validate(item)
+
+    validate(vals)
+
+
 def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):
     """
     Encrypts a message.
@@ -360,6 +374,7 @@ def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):
         if the ``dtype`` is not ``numpy.bool``, it will be converted to ``numpy.bool``.
     :returns: an :py:class:`LweSampleArray` object with the same `shape` as the given array.
     """
+    _validate_plaintext(message)
     message = numpy.asarray(message)
     result = empty_ciphertext(thr, key.params, message.shape, memory_pool=memory_pool)
     mus = thr.to_device(bool_to_t32(message))

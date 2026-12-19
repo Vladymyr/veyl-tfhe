@@ -553,6 +553,8 @@ class VirtualMachine:
         """
         self._check_open()
         with _thread_device(self.thread):
+            if isinstance(file, bytes):
+                return LweSampleArray.loads(file, self.thread)
             return LweSampleArray.load(file, self.thread)
 
     def _gate(self, name, *args, dest: LweSampleArray=None):
@@ -574,7 +576,7 @@ class VirtualMachine:
             return dest
 
     def __getattr__(self, name):
-        if name.startswith('gate_'):
+        if name.startswith('gate_') and hasattr(gates, name):
             return lambda *args, **kwds: self._gate(name, *args, **kwds)
         else:
             raise AttributeError(name)

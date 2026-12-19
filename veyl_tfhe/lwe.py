@@ -390,6 +390,8 @@ class LweSampleArray:
 
         Works equivalently to ``numpy.roll`` (except ``axis=None`` is not supported).
         """
+        if not -len(self.shape) <= axis < len(self.shape):
+            raise ValueError(f"Invalid roll axis {axis} for shape {self.shape}")
         if shift == 0:
             return
 
