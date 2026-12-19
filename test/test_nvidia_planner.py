@@ -400,3 +400,11 @@ def test_blank_lane_override(monkeypatch, blank):
 def test_invalid_planner_dimensions(field, value):
     with pytest.raises(ValueError, match=field):
         estimate_cuda_fullstack_memory(1024, **{field: value})
+
+
+def test_2048_workspace_excludes_exchange_above_cooperative_cap():
+    estimate = estimate_cuda_fullstack_memory(2048, lwe_dimension=500,
+                                             use_monolithic_blind_rotate=True)
+    slots = 2 * (2 * 2048 + 500) * 4
+    extracted = (2048 + 1) * 4
+    assert estimate.gate_workspace_bytes(16) == 2 * 500 * 4 + 16 * (slots + extracted)

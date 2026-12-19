@@ -27,6 +27,8 @@ from .runtime import NvidiaDeviceInfo, NvidiaMemoryInfo, NvidiaRuntime
 
 _DEFAULT_LWE_DIMENSION = 500
 _DEFAULT_TLWE_MASK_SIZE = 1
+# Matches the cooperative kernel dispatch cap in nvidia/tgsw.py.
+_COOP_2048_MAX_BATCH = 8
 
 _MIB = 1024 * 1024
 _INT32_BYTES = numpy.dtype(numpy.int32).itemsize
@@ -192,11 +194,15 @@ class CudaFullStackMemoryEstimate:
     ntt_table_bytes: int
     expected_graph_runtime_overhead_bytes: int
     workspace_cache_budget_bytes: int
+    coop_2048_per_sample_bytes: int = 0
 
     def gate_workspace_bytes(self, batch_size: int) -> int:
         if batch_size < 0:
             raise ValueError(f"batch_size must be non-negative, got {batch_size}")
-        return self.gate_workspace_fixed_bytes + self.gate_workspace_per_sample_bytes * batch_size
+        per_sample = self.gate_workspace_per_sample_bytes
+        if batch_size > _COOP_2048_MAX_BATCH:
+            per_sample -= self.coop_2048_per_sample_bytes
+        return self.gate_workspace_fixed_bytes + per_sample * batch_size
 
     def total_resident_bytes(self, batch_size: int) -> int:
         return (
@@ -360,15 +366,18 @@ def estimate_cuda_fullstack_memory(
             bootstrap_key_bytes + keyswitch_key_bytes + keyswitch_temp_bytes)
         + secret_key_bytes + ntt_table_bytes + _KEYGEN_ALLOCATOR_HEADROOM_BYTES)
 
+    coop_2048_per_sample_bytes = 0
     gate_workspace_per_sample_bytes = _workspace_per_lane(
         tlwe_polynomial_degree, output_polynomials, bootstrap_decomp_length,
         lwe_dimension, use_monolithic_blind_rotate)
     if use_monolithic_blind_rotate:
         gate_workspace_fixed_bytes = 2 * lwe_dimension * _INT32_BYTES
         if tlwe_polynomial_degree in (1024, 2048):
-            # Tile capacity depends on kernel occupancy. Budget for cooperative slot zero.
-            gate_workspace_per_sample_bytes += (
-                4 * tlwe_polynomial_degree * _UINT64_BYTES + 32 * _INT32_BYTES)
+            exchange_and_barrier = 4 * tlwe_polynomial_degree * _UINT64_BYTES + 32 * _INT32_BYTES
+            gate_workspace_per_sample_bytes += exchange_and_barrier
+            # The fused 1024 tile depends on occupancy and has no fixed cap.
+            if tlwe_polynomial_degree == 2048:
+                coop_2048_per_sample_bytes = exchange_and_barrier
     else:
         # Small cooperative batches may also allocate ten padded barrier counters.
         if (
@@ -396,6 +405,7 @@ def estimate_cuda_fullstack_memory(
         keygen_peak_bytes=keygen_peak_bytes,
         gate_workspace_fixed_bytes=gate_workspace_fixed_bytes,
         gate_workspace_per_sample_bytes=gate_workspace_per_sample_bytes,
+        coop_2048_per_sample_bytes=coop_2048_per_sample_bytes,
         ntt_table_bytes=ntt_table_bytes,
         expected_graph_runtime_overhead_bytes=_EXPECTED_GRAPH_RUNTIME_OVERHEAD_BYTES,
         workspace_cache_budget_bytes=workspace_cache_budget_bytes,
@@ -454,9 +464,11 @@ def plan_cuda_fullstack(
     elif available_for_execution < estimate.gate_workspace_fixed_bytes or not can_build_keys:
         recommended_max_batch_size = 0
     else:
-        recommended_max_batch_size = (
-            (available_for_execution - estimate.gate_workspace_fixed_bytes)
-            // estimate.gate_workspace_per_sample_bytes)
+        available = available_for_execution - estimate.gate_workspace_fixed_bytes
+        recommended_max_batch_size = available // (
+            estimate.gate_workspace_per_sample_bytes - estimate.coop_2048_per_sample_bytes)
+        if recommended_max_batch_size <= _COOP_2048_MAX_BATCH:
+            recommended_max_batch_size = available // estimate.gate_workspace_per_sample_bytes
 
     fits_requested_batch = can_build_keys and (
         estimate.total_resident_bytes(batch_size) <= usable_bytes)
