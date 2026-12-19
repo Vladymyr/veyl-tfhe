@@ -920,8 +920,9 @@ __device__ inline void shared_store_bitreverse_4096(
     __syncthreads();
 }
 
-__device__ inline void shared_inverse_add_torus32_4096(
-        int *shared_accum,
+__device__ inline void shared_inverse_store_add_torus32_4096(
+        int *dest_accum,
+        const int *shared_accum,
         int shared_base,
         const unsigned long long *input,
         const unsigned long long *__restrict__ inverse_twist_scaled,
@@ -932,7 +933,7 @@ __device__ inline void shared_inverse_add_torus32_4096(
         unsigned long long value = mul_mod(input[i], __ldg(inverse_twist_scaled + i));
         unsigned int addend_low = (unsigned int)shared_accum[shared_base | (int)i];
         unsigned int value_low = (unsigned int)ff_to_i32(value);
-        shared_accum[shared_base | (int)i] = (int)(addend_low + value_low);
+        dest_accum[shared_base | (int)i] = (int)(addend_low + value_low);
     }
 
     __syncthreads();
@@ -1545,18 +1546,23 @@ extern "C" __global__ void blind_rotate_chunk_4096_2x2(
 
             shared_store_bitreverse_4096(transform_buffer, output_regs, bitrev, tid);
             shared_ntt_inplace_4096(transform_buffer, inverse_twiddles, tid);
-            shared_inverse_add_torus32_4096(
+            shared_inverse_store_add_torus32_4096(
+                dest_accum + batch_base,
                 shared_accum,
                 mask_out << 12,
                 transform_buffer,
                 inverse_twist_scaled,
                 tid);
         }
-    }
 
-    for (unsigned int i = tid; i < 8192U; i += blockDim.x)
-    {
-        dest_accum[batch_base + i] = shared_accum[i];
+        if (local_step + 1 < chunk_size)
+        {
+            for (unsigned int i = tid; i < 8192U; i += blockDim.x)
+            {
+                shared_accum[i] = dest_accum[batch_base + i];
+            }
+            __syncthreads();
+        }
     }
 }
 

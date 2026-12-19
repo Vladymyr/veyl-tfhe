@@ -426,3 +426,30 @@ def test_goldilocks_inplace_layout_and_serialization(degree):
     key.set_layout(False)
     assert key.storage.data.ptr == pointer
     numpy.testing.assert_array_equal(key.storage.get(), host)
+
+
+def test_blind_rotate_4096_matches_generic():
+    from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
+
+    params = VeylParameters(
+        security_profile=None, tlwe_polynomial_degree=4096,
+        bootstrap_decomp_length=2, bootstrap_log2_base=10).tgsw_params
+    backend = NvidiaTGswNTT(params)
+    try:
+        if backend._blind_rotate_variant(1) != '4096':
+            pytest.skip('Degree-4096 monolithic kernel unavailable')
+        backend._monolithic_chunk_size = 2
+        rng = numpy.random.default_rng(4096)
+        coeffs = rng.integers(0, 2**64 - 2**32 + 1, (2, 2, 2, 2, 4096), numpy.uint64)
+        key = NvidiaTransformedTGswSampleArray(params, cupy.asarray(coeffs), backend.ring)
+        accum = rng.integers(-2**31, 2**31, (1, 2, 4096), numpy.int32)
+        powers = numpy.array([[123, 4567]], numpy.int32)
+        actual = backend.blind_rotate(accum.copy(), key, powers)
+        assert backend._last_blind_rotate_variant == '4096'
+        backend._use_monolithic_blind_rotate = False
+        backend._monolithic_blind_rotate_variant = None
+        expected = backend.blind_rotate(accum.copy(), key, powers)
+        assert backend._last_blind_rotate_variant == 'generic'
+        numpy.testing.assert_array_equal(actual, expected)
+    finally:
+        backend.close()
