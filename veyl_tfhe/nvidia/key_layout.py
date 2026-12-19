@@ -41,6 +41,8 @@ def _kernel():
 
 
 def convert_key_layout(coeffs, *, fused):
+    if coeffs.size == 0:
+        return
     degree = coeffs.shape[-1]
     low = _LOW_BITS[degree]
     high = degree.bit_length() - 1 - low

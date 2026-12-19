@@ -642,3 +642,12 @@ def test_launch_helpers_dispatch_properties(make_rotation_backend, monkeypatch):
         module.NvidiaTGswNTT._launch_coop_large_fused(
             blarge, wslarge[0], wslarge[1], klarge, variant=f'generic_coop16_{degree}_fused', stream_ptr=17)
         assert coop.call_args.args[0] == f'coop{degree}'
+
+
+def test_empty_key_layout_skips_kernel(monkeypatch):
+    from veyl_tfhe.nvidia import key_layout
+
+    kernel = Mock()
+    monkeypatch.setattr(key_layout, '_kernel', kernel)
+    key_layout.convert_key_layout(SimpleNamespace(shape=(0, 2, 2, 2, 1024), size=0), fused=True)
+    kernel.assert_not_called()
