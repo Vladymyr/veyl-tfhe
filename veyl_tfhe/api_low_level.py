@@ -79,6 +79,9 @@ class VeylParameters:
                         f'{name}={values[name]!r} conflicts with '
                         f'security_profile={security_profile!r} (requires {expected!r}); '
                         'use security_profile=None for research/custom parameters')
+                if isinstance(expected, int) and values[name] is not None and (
+                        not isinstance(values[name], int) or isinstance(values[name], bool)):
+                    raise ValueError(f'{name} must be an integer')
             values.update(profile)
         tlwe_mask_size = values['tlwe_mask_size'] if values['tlwe_mask_size'] is not None else 1
         tlwe_polynomial_degree = (values['tlwe_polynomial_degree']
@@ -88,10 +91,13 @@ class VeylParameters:
         bootstrap_log2_base = values['bootstrap_log2_base']
         keyswitch_decomp_length = values['keyswitch_decomp_length']
 
-        assert transform_type in ('FFT', 'NTT')
-        assert tlwe_mask_size >= 1
-        assert tlwe_polynomial_degree >= 2
-        assert tlwe_polynomial_degree & (tlwe_polynomial_degree - 1) == 0
+        if transform_type not in ('FFT', 'NTT'):
+            raise ValueError("transform_type must be FFT or NTT")
+        if not isinstance(tlwe_mask_size, int) or isinstance(tlwe_mask_size, bool) or tlwe_mask_size < 1:
+            raise ValueError("tlwe_mask_size must be a positive integer")
+        if (not isinstance(tlwe_polynomial_degree, int) or tlwe_polynomial_degree < 2
+                or tlwe_polynomial_degree & (tlwe_polynomial_degree - 1)):
+            raise ValueError("tlwe_polynomial_degree must be a power of two >= 2")
 
         if not isinstance(lwe_dimension, int) or isinstance(lwe_dimension, bool) or lwe_dimension < 1:
             raise ValueError(f'lwe_dimension must be a positive integer, got {lwe_dimension!r}')
@@ -123,6 +129,11 @@ class VeylParameters:
             raise ValueError(
                 'Decomposition length and base log must be positive with product at most 32, '
                 f'got decomp_length={bootstrap_decomp_length!r}, log2_base={bootstrap_log2_base!r}')
+        # Each signed external-product coefficient must fit below half the Goldilocks prime.
+        terms = (tlwe_mask_size + 1) * bootstrap_decomp_length * tlwe_polynomial_degree
+        bound = terms * (1 << (bootstrap_log2_base - 1)) * (1 << 31)
+        if bootstrap_log2_base > 31 or 2 * bound >= 2**64 - 2**32 + 1:
+            raise ValueError("Bootstrap decomposition exceeds int32 mask or Goldilocks NTT bounds")
         if not (isinstance(keyswitch_decomp_length, int) and not isinstance(keyswitch_decomp_length, bool)
                 and 1 <= keyswitch_decomp_length <= 31):
             raise ValueError(

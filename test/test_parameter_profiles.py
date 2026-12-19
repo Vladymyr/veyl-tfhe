@@ -228,3 +228,16 @@ def test_key_and_ciphertext_loaders_preserve_stored_parameters(monkeypatch, prof
             assert loaded.bootstrap_key == cloud.bootstrap_key and loaded.keyswitch_key == cloud.keyswitch_key
         else:
             assert loaded == ciphertext
+
+
+@pytest.mark.parametrize('kwargs', [
+    dict(transform_type='invalid'), dict(tlwe_mask_size=True), dict(tlwe_mask_size=1.5),
+    dict(tlwe_mask_size=0), dict(tlwe_polynomial_degree=1), dict(tlwe_polynomial_degree=6),
+    dict(tlwe_polynomial_degree=1024.0),
+    dict(bootstrap_decomp_length=1, bootstrap_log2_base=32),
+    dict(bootstrap_decomp_length=1, bootstrap_log2_base=23),
+    dict(bootstrap_decomp_length=1, bootstrap_log2_base=21, tlwe_mask_size=3),
+])
+def test_invalid_custom_ring_or_decomposition(kwargs):
+    with pytest.raises(ValueError):
+        VeylParameters(security_profile=None, **kwargs)
