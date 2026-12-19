@@ -510,8 +510,6 @@ class GPUMemoryPool:
                 view = buffer[:elements_needed]
 
                 state = self._touch_stream(owner, stream)
-                if self._stream_has_events(stream):
-                    state.owner_dirty = True
                 state.live_count += 1
                 self._stats['allocations'] += 1
                 if allocated_new:
@@ -525,9 +523,11 @@ class GPUMemoryPool:
                 # The caller may reshape this view; the device pointer survives that.
                 self._allocated_buffers[_device_pointer(view)] = _AllocatedBuffer(key, buffer)
 
-                if allocated_new and (
-                        len(self._stream_state) > 1 or self._retained_bytes > self.pool_size_bytes):
+                if (self._retained_bytes > self.pool_size_bytes
+                        or (allocated_new and len(self._stream_state) > 1)):
                     self._reap_and_reclaim(current_owner=owner)
+                if self._stream_has_events(stream):
+                    state.owner_dirty = True
                 return view
 
     def _allocate_base_buffer(self, key, aligned_size, dtype):
@@ -573,20 +573,20 @@ class GPUMemoryPool:
                 ptr = _device_pointer(view)
                 self._tiny_slab_allocated[ptr] = _AllocatedTiny(owner, offset, aligned_size)
                 state = self._touch_stream(owner, stream)
-                if self._stream_has_events(stream):
-                    state.owner_dirty = True
                 state.live_count += 1
 
                 if slab_just_created:
                     self._stats['new_buffers'] += 1
-                    if (len(self._stream_state) > 1
-                            or self._retained_bytes > self.pool_size_bytes):
-                        self._reap_and_reclaim(current_owner=owner)
                 else:
                     self._stats['reused_buffers'] += 1
                 self._stats['current_usage_bytes'] += aligned_size
                 if self._stats['current_usage_bytes'] > self._stats['peak_usage_bytes']:
                     self._stats['peak_usage_bytes'] = self._stats['current_usage_bytes']
+                if (self._retained_bytes > self.pool_size_bytes
+                        or (slab_just_created and len(self._stream_state) > 1)):
+                    self._reap_and_reclaim(current_owner=owner)
+                if self._stream_has_events(stream):
+                    state.owner_dirty = True
                 return view
 
         return None  # Slab exhausted. Use the regular bucket.

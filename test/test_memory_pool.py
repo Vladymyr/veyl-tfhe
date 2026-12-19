@@ -181,3 +181,37 @@ def test_keygen_scratch_releases_temporary_blocks_and_falls_back_on_oom(monkeypa
     with keygen_scratch(cupy):
         assert int(cupy.zeros(1024, dtype=cupy.int32).sum()) == 0
     assert cupy.cuda.get_allocator() == pool.malloc
+
+
+@pytest.mark.parametrize('size', [1024, 128 * 1024])
+def test_active_stream_trims_only_completed_buffers(size):
+    pool = GPUMemoryPool(_HostThread(), pool_size_mb=1, enable_prealloc=False)
+    stream = MagicMock()
+    pool._current_stream = lambda: (stream, 0)
+    event = stream.record.return_value
+    event.done = False
+    pool.return_buffer(pool.get_buffer(1024 * 1024))
+    pool.return_buffer(pool.get_buffer(512 * 1024))
+    assert pool._retained_bytes == 1536 * 1024
+
+    event.done = True
+    buf = pool.get_buffer(size)
+    assert pool._retained_bytes <= pool.pool_size_bytes
+    pool.return_buffer(buf)
+
+
+@pytest.mark.gpu
+def test_active_stream_reclaims_gate_outputs_after_sync():
+    with Context(memory_pool_size_mb=1) as ctx:
+        key, cloud = ctx.make_key_pair(security_profile=None, tlwe_polynomial_degree=1024)
+        vm = ctx.make_virtual_machine(cloud)
+        pool = ctx.memory_pool
+        for size in (128, 256, 512, 1024):
+            bits = ctx.encrypt(key, np.zeros(size, dtype=bool))
+            result = vm.gate_nand(bits, bits)
+            del result
+            ctx.thread.synchronize()
+            # A single output can exceed the cap until the next pool operation.
+            buf = pool.get_buffer(1024)
+            assert pool._retained_bytes <= pool.pool_size_bytes
+            pool.return_buffer(buf)
