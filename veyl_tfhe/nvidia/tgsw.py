@@ -4753,6 +4753,9 @@ class NvidiaTGswNTT:
         self._workspace_group_cap = env_int('VEYL_WORKSPACE_CACHE_GROUPS', 8, minimum=1)
         self._workspace_byte_budget = workspace_cache_budget_bytes(self._device_id)
         self._workspace_group_order = []
+        from ..tgsw import _BACKEND_CLEANUP
+        _BACKEND_CLEANUP.start()
+        self._retire_on_del = _BACKEND_CLEANUP.submit
 
     @staticmethod
     def _configure_2048_function(function):
@@ -5080,7 +5083,7 @@ class NvidiaTGswNTT:
 
     def __del__(self):
         retire = getattr(self, '_retire_on_del', None)
-        if retire is not None and not sys.is_finalizing():
+        if retire is not None and not getattr(self, '_close_complete', False) and not sys.is_finalizing():
             self._retire_on_del = None
             retire(self.close)
 

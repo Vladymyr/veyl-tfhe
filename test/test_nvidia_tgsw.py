@@ -453,3 +453,29 @@ def test_blind_rotate_4096_matches_generic():
         numpy.testing.assert_array_equal(actual, expected)
     finally:
         backend.close()
+
+
+def test_direct_backend_gc_destroys_graph(monkeypatch):
+    import gc
+    from veyl_tfhe.tgsw import _BACKEND_CLEANUP
+
+    params = VeylParameters(security_profile=None, tlwe_polynomial_degree=1024).tgsw_params
+    backend = NvidiaTGswNTT(params)
+    key = backend.transform_samples(numpy.zeros((1, 2, 2, 2, 1024), numpy.int32), return_device=True)
+    backend.external_product(numpy.zeros((1, 2, 1024), numpy.int32), key, 0)
+    if not backend.diagnostics()['graph_count']:
+        backend.close()
+        pytest.skip('External product graph capture unavailable')
+    destroyed = []
+    destroy = NvidiaTGswNTT._destroy_graph_state
+
+    def record_destroy(self, state, **kwargs):
+        destroy(self, state, **kwargs)
+        destroyed.append(state)
+
+    monkeypatch.setattr(NvidiaTGswNTT, '_destroy_graph_state', record_destroy)
+    backend.cycle = backend
+    del backend
+    gc.collect()
+    _BACKEND_CLEANUP.drain()
+    assert destroyed
