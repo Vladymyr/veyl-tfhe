@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.util import find_spec
 import sys
@@ -58,6 +59,24 @@ class NvidiaMemoryInfo:
     total_bytes: int
 
 
+@contextmanager
+def _runtime_device(rt, device_id):
+    err, current_device = rt.cudaGetDevice()
+    _check_cuda(err, 'cudaGetDevice')
+
+    switched = current_device != device_id
+    if switched:
+        err = rt.cudaSetDevice(device_id)[0]
+        _check_cuda(err, 'cudaSetDevice')
+
+    try:
+        yield
+    finally:
+        if switched:
+            err = rt.cudaSetDevice(current_device)[0]
+            _check_cuda(err, 'cudaSetDevice')
+
+
 class NvidiaRuntime:
     def __init__(self, device_id: int = 0):
         self.device_id = device_id
@@ -94,32 +113,19 @@ class NvidiaRuntime:
     @staticmethod
     def get_memory_info(device_id: int = 0) -> NvidiaMemoryInfo:
         rt = _cuda_runtime()
-        err, current_device = rt.cudaGetDevice()
-        _check_cuda(err, 'cudaGetDevice')
-
-        switched = current_device != device_id
-        if switched:
-            err = rt.cudaSetDevice(device_id)[0]
-            _check_cuda(err, 'cudaSetDevice')
-
-        try:
+        with _runtime_device(rt, device_id):
             err, free_bytes, total_bytes = rt.cudaMemGetInfo()
             _check_cuda(err, 'cudaMemGetInfo')
             return NvidiaMemoryInfo(
                 device_id=device_id,
                 free_bytes=int(free_bytes),
                 total_bytes=int(total_bytes))
-        finally:
-            if switched:
-                err = rt.cudaSetDevice(current_device)[0]
-                _check_cuda(err, 'cudaSetDevice')
 
     def synchronize(self, stream=None):
         rt = _cuda_runtime()
         if stream is None:
-            result = rt.cudaDeviceSynchronize()
-            err = result[0]
-            _check_cuda(err, 'cudaDeviceSynchronize')
+            with _runtime_device(rt, self.device_id):
+                _check_cuda(rt.cudaDeviceSynchronize()[0], 'cudaDeviceSynchronize')
         else:
             result = rt.cudaStreamSynchronize(stream)
             err = result[0]

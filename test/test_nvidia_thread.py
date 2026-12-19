@@ -55,6 +55,7 @@ def test_nvidia_interactive_selection_rejects_invalid_index(two_nvidia_devices, 
 @pytest.fixture
 def active_device(monkeypatch):
     from contextlib import contextmanager
+    from veyl_tfhe.nvidia import streams
 
     active = [0]
 
@@ -66,7 +67,7 @@ def active_device(monkeypatch):
         finally:
             active.pop()
 
-    monkeypatch.setattr(thread_module.cupy.cuda, 'Device', device)
+    monkeypatch.setattr(streams.cupy.cuda, 'Device', device)
     return active
 
 
@@ -106,3 +107,33 @@ def test_negacyclic_shift_prepares_on_requested_device(monkeypatch, active_devic
         primitives.negacyclic_shift_cuda(None, 0, None, device_id=1)
     assert observed == [1]
     assert active_device == [0]
+
+
+@pytest.mark.parametrize('error', [0, 1])
+def test_runtime_synchronizes_own_device_and_restores_caller(monkeypatch, error):
+    from veyl_tfhe.nvidia import runtime
+
+    current = 0
+    synced = []
+
+    def switch(device_id):
+        nonlocal current
+        current = device_id
+        return (0,)
+
+    def synchronize():
+        synced.append(current)
+        return (error,)
+
+    rt = SimpleNamespace(
+        cudaGetDeviceCount=lambda: (0, 2), cudaGetDevice=lambda: (0, current),
+        cudaSetDevice=switch, cudaDeviceSynchronize=synchronize)
+    monkeypatch.setattr(runtime, '_cuda_runtime', lambda: rt)
+    target = NvidiaRuntime(1)
+    if error:
+        with pytest.raises(RuntimeError, match='cudaDeviceSynchronize'):
+            target.synchronize()
+    else:
+        target.synchronize()
+    assert synced == [1]
+    assert current == 0
