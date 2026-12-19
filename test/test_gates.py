@@ -186,3 +186,25 @@ def test_gate_over_view(thread, key_pair):
     answer_bits_view = answer_bits[result_slices]
 
     assert (answer_bits_view == reference).all()
+
+
+@pytest.mark.parametrize('dtype,width', [(numpy.uint8, 16), (numpy.int16, 32), (numpy.uint32, 64)])
+def test_decode_narrow_integer_bits(dtype, width):
+    bits = numpy.zeros((1, width), dtype=dtype)
+    bits[0, 0] = 1
+    assert bitarray_to_uintarray(bits).item() == 1 << (width - 1)
+
+
+@pytest.mark.parametrize('shape', [(), (2, 0)])
+def test_uint_bit_roundtrip_scalar_and_empty(shape):
+    values = numpy.full(shape, 42, dtype=numpy.uint16)
+    bits = uintarray_to_bitarray(values)
+    assert bits.shape == shape + (16,) and bits.dtype == numpy.bool_
+    decoded = bitarray_to_uintarray(bits)
+    assert decoded.dtype == values.dtype
+    numpy.testing.assert_array_equal(decoded, values)
+
+
+def test_zero_width_bits():
+    bits = uintarray_to_bitarray(numpy.array([0], dtype=numpy.uint8), itemsize=0)
+    assert bits.shape == (1, 0) and bits.dtype == numpy.bool_

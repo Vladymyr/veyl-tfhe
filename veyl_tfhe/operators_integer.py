@@ -15,7 +15,7 @@ def _uint_to_bits(x, bitsize):
 def _bits_to_uint(bits, dtype):
     int_answer = 0
     for i in range(bits.size):
-        int_answer = int_answer | (bits[i] << (bits.size - i - 1))
+        int_answer = int_answer | (int(bool(bits[i])) << (bits.size - i - 1))
     return dtype(int_answer)
 
 
@@ -23,6 +23,8 @@ def uintarray_to_bitarray(xs, itemsize=None):
     if itemsize is None:
         itemsize = xs.itemsize * 8
     assert numpy.issubdtype(xs.dtype, numpy.unsignedinteger)
+    if xs.size == 0 or itemsize == 0:
+        return numpy.empty(xs.shape + (itemsize,), dtype=numpy.bool_)
     # np.vstack needs a real sequence, not a generator
     rows = [_uint_to_bits(x, itemsize) for x in xs.flatten()]
     res = numpy.vstack(rows)
@@ -39,10 +41,10 @@ def bitarray_to_uintarray(xs):
         64: numpy.uint64}[itemsize]
 
     ints = []
-    flat_xs = xs.reshape(numpy.prod(xs.shape[:-1]), xs.shape[-1])
+    flat_xs = xs.reshape(-1, itemsize)
     for j in range(flat_xs.shape[0]):
         ints.append(_bits_to_uint(flat_xs[j], dtype))
-    return numpy.array(ints).reshape(xs.shape[:-1])
+    return numpy.array(ints, dtype=dtype).reshape(xs.shape[:-1])
 
 
 def uint_min(thread, cloud_key, answer, a, b, memory_pool=None):
