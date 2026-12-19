@@ -141,3 +141,16 @@ def test_closed_context_rejects_work_on_borrowed_thread():
 def test_device_filter_requires_sequence_of_names(name, value):
     with pytest.raises(TypeError, match='filter'):
         veyl_tfhe.find_devices(**{name: value})
+
+
+@pytest.mark.parametrize('blank', ['', '  '])
+def test_blank_cuda_settings_use_defaults(monkeypatch, blank):
+    from veyl_tfhe._env import env_mode_with_fallback
+    from veyl_tfhe.cuda_env import ensure_cuda_path
+
+    monkeypatch.setenv('CUDA_PATH', blank)
+    monkeypatch.setenv('CUDA_HOME', '/cuda')
+    monkeypatch.setenv('PRIMARY', blank)
+    monkeypatch.setenv('FALLBACK', blank)
+    assert ensure_cuda_path() == os.environ['CUDA_PATH'] == '/cuda'
+    assert env_mode_with_fallback('PRIMARY', 'FALLBACK') == '1'

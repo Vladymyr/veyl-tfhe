@@ -24,7 +24,7 @@ def env_flag_strict_on(name: str) -> bool:
 def env_mode_with_fallback(primary: str, fallback: str) -> str:
     """Read ``primary``, falling back to ``fallback`` (default ``'1'``)."""
     raw = os.environ.get(primary, '').strip().lower()
-    return raw or os.environ.get(fallback, '1').strip().lower()
+    return raw or os.environ.get(fallback, '').strip().lower() or '1'
 
 
 def env_int(

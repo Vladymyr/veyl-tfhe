@@ -9,9 +9,9 @@ _DEVICE_CONTEXT = None
 
 
 def ensure_cuda_path() -> str:
-    cuda_path = os.environ.get('CUDA_PATH') or os.environ.get('CUDA_HOME')
+    cuda_path = os.environ.get('CUDA_PATH', '').strip() or os.environ.get('CUDA_HOME', '').strip()
     if cuda_path:
-        os.environ.setdefault('CUDA_PATH', cuda_path)
+        os.environ['CUDA_PATH'] = cuda_path
         return os.environ['CUDA_PATH']
 
     for candidate in (Path('/usr/local/cuda'), Path('/usr')):
