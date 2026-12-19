@@ -318,3 +318,23 @@ def test_cuda_4096_two_level_monolithic_and_fullstack_planner():
         assert plans[0].recommended_max_batch_size >= plans[1].recommended_max_batch_size >= plans[2].recommended_max_batch_size
         supported = ctx.supported_cuda_fullstack_ring_degrees(candidate_degrees=(2048, 4096, 8192))
         assert tuple(p.estimate.tlwe_polynomial_degree for p in supported) == (2048, 4096, 8192)
+
+
+def test_empty_rotations_preserve_crt28_gates(monkeypatch):
+    monkeypatch.setenv('VEYL_NVIDIA_DIRECT_ACCUMULATOR', '0')
+    monkeypatch.setenv('VEYL_NVIDIA_NTT2048_FIELD', 'crt28')
+    with veyl_tfhe.Context(enable_memory_pool=False) as ctx:
+        secret, cloud = ctx.make_key_pair(security_profile='balanced-128')
+        vm = ctx.make_virtual_machine(cloud)
+        key = cloud.bootstrap_key.tgsw
+        backend = _nvidia_tgsw_backend(key.params, ctx.thread.device_id)
+        bara = cupy.empty((2, 0, secret.params.in_out_params.size), cupy.int32)
+        barb = cupy.empty((2, 0), cupy.int32)
+        shape = (2, 0, 2, 2048)
+        assert backend.blind_rotate_from_mu(1, barb, bara, key).shape == shape
+        tv = cupy.zeros(2048, cupy.int32)
+        assert backend.blind_rotate_from_test_vector(tv, barb, bara, key).shape == shape
+        empty = vm.empty_ciphertext((2, 0))
+        assert vm.gate_nand(empty, empty).shape == (2, 0)
+        x = ctx.encrypt(secret, numpy.array([True, False]))
+        numpy.testing.assert_array_equal(ctx.decrypt(secret, vm.gate_nand(x, x)), [False, True])

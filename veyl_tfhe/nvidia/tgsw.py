@@ -6491,6 +6491,8 @@ class NvidiaTGswNTT:
             ntt_field=NTT2048_FIELD_GOLDILOCKS, counters_cleared: bool = False,
             extract_out=None, extract_to_workspace: bool = False,
             stream_ptr: int | None = None):
+        if batch_len == 0:
+            return workspaces[0]
         if stream_ptr is None:
             stream_ptr = int(cupy.cuda.get_current_stream().ptr)
         key_field = normalize_ntt2048_field(ntt_field)
@@ -7011,6 +7013,8 @@ class NvidiaTGswNTT:
                 f"Expected bara length {key_rows}, got {steps}")
 
         batch_len = _product(batch_shape)
+        if batch_len == 0:
+            return accum_arr if return_device else cupy.asnumpy(accum_arr)
         with self._workspace_lock:
             with self._workspace_submission(self._use_monolithic_blind_rotate, batch_len, steps):
                 workspace_factory = (
@@ -7075,6 +7079,11 @@ class NvidiaTGswNTT:
             raise ValueError(f"Expected bara length {key_coeffs.shape[0]}, got {steps}")
 
         batch_len = _product(batch_shape)
+        if batch_len == 0:
+            result = cupy.empty(batch_shape + (output_polynomials, polynomial_degree), cupy.int32)
+            if consume is not None:
+                return consume(result)
+            return result if return_device else cupy.asnumpy(result)
         with self._workspace_lock:
             with self._workspace_submission(self._use_monolithic_blind_rotate, batch_len, steps):
                 workspace_factory = (
