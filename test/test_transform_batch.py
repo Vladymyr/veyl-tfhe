@@ -73,13 +73,13 @@ def test_batch_poly_mul_nvidia_dispatch_and_fft_fallback(monkeypatch):
     monkeypatch.setattr(batch_module, '_nvidia_backend_available', lambda: True)
     monkeypatch.setattr(batch_module, '_build_nvidia_multiplier', fake_build)
     results = batch_poly_mul(poly_a, poly_b, method='NTT', batch_size=2)
-    assert len(results) == 3 and calls == [(degree, 'NTT', np.dtype(np.int32))] * 2
+    assert len(results) == 3 and calls == [(degree, 'NTT', np.dtype(np.int32))]
 
     calls.clear()
     fail_fft[0] = True
     monkeypatch.setattr(batch_module, '_resolve_transform_method', lambda *a, **kw: 'FFT')
-    results2 = batch_poly_mul(poly_a[:2], poly_b[:2], method='auto', batch_size=4)
-    assert len(results2) == 2 and [m for _, m, _ in calls] == ['FFT', 'NTT']
+    results2 = batch_poly_mul(poly_a, poly_b, method='auto', batch_size=1)
+    assert len(results2) == 3 and [m for _, m, _ in calls] == ['FFT', 'NTT']
 
 
 @pytest.mark.parametrize("degree", [32, 256, 1024])
@@ -120,3 +120,32 @@ def test_batch_consistency_api_variants_and_edge_cases(monkeypatch):
     out = batch_poly_mul(a2048, b2048, batch_size=1)
     assert len(out) == 2 and all(r.shape == (2048,) and r.dtype == np.int32 for r in out)
     assert not np.all(out[0] == 0)
+
+
+def test_degree_one_auto_uses_reference(monkeypatch):
+    monkeypatch.setattr(batch_module, '_nvidia_backend_available', lambda: True)
+    monkeypatch.setattr(batch_module, '_resolve_transform_method', lambda *args: 'FFT')
+    values = np.array([3])
+    np.testing.assert_array_equal(batch_poly_mul(values, values)[0], [9])
+
+
+def test_uint32_preserves_high_bit(monkeypatch):
+    monkeypatch.setattr(batch_module, '_nvidia_backend_available', lambda: False)
+    values = np.array([2**31 + 5, 0], dtype=np.uint32)
+    result = batch_poly_mul(values, np.array([1, 0], dtype=np.int32))[0]
+    assert result.dtype == np.int64
+    np.testing.assert_array_equal(result, values)
+
+
+@pytest.mark.parametrize('method', ['FFT', 'NTT', 'auto'])
+def test_batch_propagates_bound_errors(monkeypatch, method):
+    class RejectingMultiplier:
+        def multiply(self, lhs, rhs):
+            raise ValueError('too large')
+
+    monkeypatch.setattr(batch_module, '_nvidia_backend_available', lambda: True)
+    monkeypatch.setattr(batch_module, '_resolve_transform_method', lambda *args: 'NTT' if method == 'auto' else method)
+    monkeypatch.setattr(batch_module, '_build_nvidia_multiplier', lambda *args: RejectingMultiplier())
+    values = np.full(64, 10**10, dtype=np.int64)
+    with pytest.raises(ValueError, match='too large'):
+        batch_poly_mul(values, values, method=method)

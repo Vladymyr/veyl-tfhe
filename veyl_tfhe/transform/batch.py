@@ -25,7 +25,7 @@ def get_default_batch_size() -> int:
 
 
 def _is_power_of_two(value: int) -> bool:
-    return value > 0 and (value & (value - 1)) == 0
+    return value >= 2 and (value & (value - 1)) == 0
 
 
 @lru_cache(maxsize=1)
@@ -74,7 +74,8 @@ def _normalize_polynomial_inputs(
     if not numpy.issubdtype(batch_a.dtype, numpy.integer) or not numpy.issubdtype(batch_b.dtype, numpy.integer):
         raise TypeError("Polynomial coefficients must be integer-valued")
 
-    output_dtype = numpy.dtype(numpy.int64 if max(batch_a.dtype.itemsize, batch_b.dtype.itemsize) > 4 else numpy.int32)
+    fits_int32 = all(numpy.can_cast(batch.dtype, numpy.int32) for batch in (batch_a, batch_b))
+    output_dtype = numpy.dtype(numpy.int32 if fits_int32 else numpy.int64)
     batch_a = numpy.asarray(batch_a, dtype=output_dtype)
     batch_b = numpy.asarray(batch_b, dtype=output_dtype)
 
@@ -136,31 +137,12 @@ def _build_nvidia_multiplier(polynomial_degree: int, method: str, coeff_dtype: n
 
 
 def _nvidia_batch_multiplication(
-        batch_a: numpy.ndarray, batch_b: numpy.ndarray, method: str, output_dtype: numpy.dtype) -> List[numpy.ndarray]:
-    multiplier = _build_nvidia_multiplier(batch_a.shape[-1], method, output_dtype)
+        batch_a: numpy.ndarray, batch_b: numpy.ndarray, multiplier, output_dtype: numpy.dtype) -> List[numpy.ndarray]:
     result = multiplier.multiply(batch_a, batch_b)
     result_array = numpy.asarray(result, dtype=output_dtype)
     if result_array.ndim == 1:
         result_array = result_array[numpy.newaxis, :]
     return [result_array[index].copy() for index in range(result_array.shape[0])]
-
-
-def _multiply_batch_slice(
-        batch_a: numpy.ndarray,
-        batch_b: numpy.ndarray,
-        requested_method: str,
-        resolved_method: str,
-        output_dtype: numpy.dtype) -> List[numpy.ndarray]:
-    if _nvidia_backend_available() and _is_power_of_two(batch_a.shape[-1]):
-        try:
-            return _nvidia_batch_multiplication(batch_a, batch_b, resolved_method, output_dtype)
-        except ValueError:
-            if requested_method.lower() == 'auto' and resolved_method == 'FFT':
-                return _nvidia_batch_multiplication(batch_a, batch_b, 'NTT', output_dtype)
-        except Exception:
-            pass
-
-    return _reference_batch_multiplication(batch_a, batch_b, output_dtype)
 
 
 def batch_poly_mul(
@@ -190,17 +172,29 @@ def batch_poly_mul(
         raise ValueError(f"batch_size must be positive, got {batch_size}")
 
     resolved_method = _resolve_transform_method(method, polynomial_degree)
-    total_pairs = batch_a.shape[0]
+    use_gpu = _is_power_of_two(polynomial_degree) and _nvidia_backend_available()
+    multiplier = None
     results = []
+    for start in range(0, batch_a.shape[0], batch_size):
+        lhs = batch_a[start:start + batch_size]
+        rhs = batch_b[start:start + batch_size]
+        if use_gpu:
+            try:
+                if multiplier is None:
+                    multiplier = _build_nvidia_multiplier(polynomial_degree, resolved_method, output_dtype)
+                results.extend(_nvidia_batch_multiplication(lhs, rhs, multiplier, output_dtype))
+                continue
+            except ValueError:
+                if method.lower() != 'auto' or resolved_method != 'FFT':
+                    raise
+                resolved_method = 'NTT'
+                multiplier = _build_nvidia_multiplier(polynomial_degree, resolved_method, output_dtype)
+                results.extend(_nvidia_batch_multiplication(lhs, rhs, multiplier, output_dtype))
+                continue
+            except Exception:
+                use_gpu = False
 
-    for start_idx in range(0, total_pairs, batch_size):
-        end_idx = min(start_idx + batch_size, total_pairs)
-        results.extend(_multiply_batch_slice(
-            batch_a[start_idx:end_idx],
-            batch_b[start_idx:end_idx],
-            method,
-            resolved_method,
-            output_dtype))
+        results.extend(_reference_batch_multiplication(lhs, rhs, output_dtype))
 
     return results
 
