@@ -1,5 +1,55 @@
 # Release notes
 
+## Unreleased
+
+Correctness:
+
+- The degree-4096 blind rotation with two decomposition levels returns correct
+  results. Before, gates on that path decrypted to wrong bits.
+- An empty batch no longer turns off the CRT28 kernels for later gates on the
+  same backend.
+- `ct[..., i]` and other indexes that use `...` select ciphertext axes only.
+  Before, they could return a corrupted ciphertext.
+- Integer `add_uint`, `sub_uint`, `lt_uint` and `le_uint` accept `gate_mux`
+  outputs passed with `l1_norm=2`.
+- `bitarray_to_uintarray` decodes bit arrays of narrow integer types correctly.
+- cuFFT multiplication wraps results modulo 2**32 like the NTT. Its precision
+  limit now leaves room for rounding error, so `max_exact_coefficient` is
+  lower.
+- `batch_poly_mul` raises `ValueError` when inputs exceed the transform bounds,
+  instead of returning overflowed CPU results. `uint32` inputs keep their high
+  bit.
+
+Input checks. These calls now raise instead of returning wrong results:
+
+- Gates, `decrypt`, item assignment, `concatenate` and `stack` raise
+  `ValueError` when ciphertext or key parameters differ.
+- `VeylParameters` raises `ValueError` for invalid custom parameters, including
+  decompositions that overflow the NTT arithmetic. It no longer uses `assert`.
+- `Context` methods and its virtual machines raise `RuntimeError` after
+  `close()`.
+- `encrypt` rejects ciphertexts and device arrays. `concatenate` rejects
+  `axis=None`. `roll` rejects invalid axes. `find_devices` rejects a single
+  string as a filter. `BitArray` rejects a non-integer `l1_norm`.
+- `NegacyclicNTT.forward` and `inverse` write into `out=` or reject it. Before,
+  they could ignore it.
+
+Other fixes:
+
+- `concatenate` supports negative axes.
+- Ciphertexts from a memory pool can be pickled.
+- `VirtualMachine.load_ciphertext` accepts bytes.
+- The memory pool releases completed buffers to stay within `pool_size_mb`.
+- `estimate_cuda_fullstack_memory` counts the cooperative kernel workspace for
+  degrees 1024 and 2048.
+- Empty `CUDA_PATH`, `VEYL_MAX_GATE_LANES` and kernel mode variables count as
+  unset.
+- NTT calls split batches that exceed 32-bit indexing.
+- Kernel helpers, runtime synchronization and bootstrap key loading run on the
+  requested device when more than one GPU is present.
+- A directly created `NvidiaTGswNTT` releases its CUDA graphs when it is
+  garbage-collected.
+
 ## 0.2.1
 
 - `vm.gate_constant` rejects invalid inputs before it allocates a ciphertext.
