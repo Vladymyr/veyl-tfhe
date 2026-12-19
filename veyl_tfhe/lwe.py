@@ -184,7 +184,11 @@ class LweKey:
     @classmethod
     def load(cls, file_obj, thr):
         params = pickle.load(file_obj)
+        if not isinstance(params, LweParams):
+            raise ValueError("Expected LweParams for an LWE key")
         key = pickle.load(file_obj)
+        if not isinstance(key, numpy.ndarray) or key.shape != (params.size,) or key.dtype != numpy.int32:
+            raise ValueError("Invalid LWE key array")
         return cls(params, thr.to_device(key))
 
     def __eq__(self, other: 'LweKey'):

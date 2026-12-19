@@ -1,4 +1,5 @@
 import io
+import pickle
 import random
 
 import numpy
@@ -160,3 +161,16 @@ def test_gate_params(host_vm):
         host_vm.gate_constant(True, dest=b)
     with pytest.raises(ValueError, match='LWE parameters'):
         host_vm.gate_copy(a, dest=b)
+
+
+def test_reject_non_key_data(host_vm):
+    from veyl_tfhe.lwe import LweKey
+
+    ct = host_vm.gate_constant([True])
+    data = pickle.dumps(ct.params) + pickle.dumps(ct.a) + pickle.dumps(ct.b)
+    with pytest.raises(ValueError, match='VeylParameters'):
+        VeylSecretKey.loads(data, host_vm.thread)
+    with pytest.raises(ValueError, match='key array'):
+        LweKey.load(io.BytesIO(data), host_vm.thread)
+    with pytest.raises(ValueError, match='LweParams'):
+        LweKey.load(io.BytesIO(pickle.dumps(host_vm.params)), host_vm.thread)

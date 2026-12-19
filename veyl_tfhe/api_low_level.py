@@ -205,7 +205,11 @@ class VeylSecretKey:
         using the NVIDIA thread ``thr`` to store arrays.
         """
         params = pickle.load(file_obj)
+        if not isinstance(params, VeylParameters):
+            raise ValueError("Expected VeylParameters for a secret key")
         lwe_key = LweKey.load(file_obj, thr)
+        if lwe_key.params != params.in_out_params:
+            raise ValueError("Mismatched LWE parameters in secret key")
         return cls(params, lwe_key)
 
     @classmethod
