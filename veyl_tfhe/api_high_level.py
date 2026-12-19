@@ -88,6 +88,9 @@ def find_devices(api=None,
     :returns: a list of :py:class:`~veyl_tfhe.api_high_level.NvidiaDeviceID` objects.
     """
 
+    for masks in (include_devices, exclude_devices, include_platforms, exclude_platforms):
+        if isinstance(masks, (str, bytes)):
+            raise TypeError("Device and platform filters require a sequence of strings")
     _get_api_object(api)
 
     from .nvidia import NvidiaRuntime

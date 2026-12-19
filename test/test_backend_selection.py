@@ -133,3 +133,11 @@ def test_closed_context_rejects_work_on_borrowed_thread():
                  lambda: vm.empty_ciphertext(()), lambda: vm.load_ciphertext(b'')):
         with pytest.raises(RuntimeError, match='closed'):
             call()
+
+
+@pytest.mark.parametrize('name', ['include_devices', 'exclude_devices',
+                                  'include_platforms', 'exclude_platforms'])
+@pytest.mark.parametrize('value', ['GPU', b'GPU'])
+def test_device_filter_requires_sequence_of_names(name, value):
+    with pytest.raises(TypeError, match='filter'):
+        veyl_tfhe.find_devices(**{name: value})
