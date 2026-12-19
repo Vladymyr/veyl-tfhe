@@ -338,3 +338,20 @@ def test_empty_rotations_preserve_crt28_gates(monkeypatch):
         assert vm.gate_nand(empty, empty).shape == (2, 0)
         x = ctx.encrypt(secret, numpy.array([True, False]))
         numpy.testing.assert_array_equal(ctx.decrypt(secret, vm.gate_nand(x, x)), [False, True])
+
+
+def test_materialized_lut_indexes_single_vector(monkeypatch):
+    from veyl_tfhe.bootstrap import bootstrap_lut
+
+    monkeypatch.setenv('VEYL_NVIDIA_DIRECT_ACCUMULATOR', '0')
+    with veyl_tfhe.Context(enable_memory_pool=False) as ctx:
+        secret, cloud = ctx.make_key_pair(
+            security_profile=None, tlwe_polynomial_degree=1024, lwe_dimension=32,
+            bootstrap_decomp_length=2, bootstrap_log2_base=10, keyswitch_decomp_length=12)
+        bits = numpy.array([True, False, True, False])
+        x = ctx.encrypt(secret, bits)
+        dest = veyl_tfhe.empty_ciphertext(ctx.thread, secret.params, x.shape)
+        vector = numpy.full(1024, 1 << 29, numpy.int32)
+        bootstrap_lut(ctx.thread, dest, cloud.bootstrap_key, cloud.keyswitch_key,
+                      vector, x, lut_indices=numpy.zeros(bits.shape, numpy.int32))
+        numpy.testing.assert_array_equal(ctx.decrypt(secret, dest), bits)

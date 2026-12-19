@@ -416,7 +416,7 @@ def _bootstrap_lut_from_phases(
             thr, N, shape, memory_pool=memory_pool)
     if lut_indices is not None:
         idx_dev = cupy.asarray(lut_indices, dtype=numpy.int32).reshape(batch_len)
-        testvect.coeffs.reshape(batch_len, N)[...] = tv_dev[idx_dev]
+        testvect.coeffs.reshape(batch_len, N)[...] = tv_dev.reshape(-1, N)[idx_dev]
     elif tv_dev.size == N:
         testvect.coeffs.reshape(batch_len, N)[...] = tv_dev.reshape(1, N)
     else:
