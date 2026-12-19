@@ -120,3 +120,16 @@ assert 'veyl_tfhe.nvidia._driver' not in sys.modules
         text=True,
     )
     assert result.returncode == 0, result.stderr or result.stdout
+
+
+def test_closed_context_rejects_work_on_borrowed_thread():
+    thread = SimpleNamespace(nvidia_backend=True)
+    key = SimpleNamespace(params=None, bootstrap_key=SimpleNamespace(tgsw=None))
+    with veyl_tfhe.Context(thread=thread, enable_memory_pool=False) as ctx:
+        vm = ctx.make_virtual_machine(key)
+        gate = vm.gate_not
+    for call in (lambda: ctx.make_virtual_machine(key), lambda: ctx.encrypt(None, True),
+                 lambda: ctx.make_integer_evaluator(key), lambda: gate(None),
+                 lambda: vm.empty_ciphertext(()), lambda: vm.load_ciphertext(b'')):
+        with pytest.raises(RuntimeError, match='closed'):
+            call()

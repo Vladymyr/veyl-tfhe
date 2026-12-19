@@ -182,6 +182,12 @@ class Context:
             thread, pool_size_mb=memory_pool_size_mb,
             alignment=256, enable_prealloc=False) if enable_memory_pool else None
 
+    _closed = False
+
+    def _check_open(self):
+        if self._closed:
+            raise RuntimeError("Context is closed")
+
     def close(self):
         """
         Release the memory pool and retained NVIDIA backends. Safe to call more than once.
@@ -194,6 +200,7 @@ class Context:
         """
         with self._close_lock:
             self._close()
+            self._closed = True
 
     def _close(self):
         memory_pool = getattr(self, 'memory_pool', None)
@@ -212,6 +219,7 @@ class Context:
             self.thread = None
 
     def __enter__(self):
+        self._check_open()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
@@ -255,6 +263,7 @@ class Context:
 
         :returns: a :py:class:`VeylSecretKey` object.
         """
+        self._check_open()
         veyl_params = VeylParameters(**params)
         with _thread_device(self.thread):
             return VeylSecretKey.from_rng(self.thread, veyl_params, self.rng)
@@ -267,6 +276,7 @@ class Context:
 
         :returns: a :py:class:`VeylCloudKey` object.
         """
+        self._check_open()
         with _thread_device(self.thread):
             cloud_key = VeylCloudKey.from_rng(
                 self.thread, secret_key.params, self.rng, secret_key)
@@ -281,6 +291,7 @@ class Context:
 
         :returns: a tuple of a :py:class:`VeylSecretKey` and a :py:class:`VeylCloudKey` objects.
         """
+        self._check_open()
         secret_key = self.make_secret_key(**params)
         cloud_key = self.make_cloud_key(secret_key)
         return secret_key, cloud_key
@@ -293,6 +304,7 @@ class Context:
 
         :returns: an :py:class:`LweSampleArray` object with the same `shape` as the given array.
         """
+        self._check_open()
         with _thread_device(self.thread):
             return encrypt(self.thread, self.rng, secret_key, message)
 
@@ -305,6 +317,7 @@ class Context:
         :returns: a ``numpy.ndarray`` object of the type ``numpy.bool``
             and the same `shape` as ``ciphertext``.
         """
+        self._check_open()
         with _thread_device(self.thread):
             return decrypt(self.thread, secret_key, ciphertext)
 
@@ -315,9 +328,11 @@ class Context:
 
         :returns: a :py:class:`~veyl_tfhe.api_high_level.VirtualMachine` object.
         """
+        self._check_open()
         self._retain_nvidia_backend(cloud_key)
-        return VirtualMachine(
-            self.thread, cloud_key, memory_pool=self.memory_pool)
+        vm = VirtualMachine(self.thread, cloud_key, memory_pool=self.memory_pool)
+        vm._context = self
+        return vm
 
     def make_integer_evaluator(
             self, cloud_key: VeylCloudKey, *, max_gain: int = 9,
@@ -329,6 +344,7 @@ class Context:
 
         :returns: a :py:class:`~veyl_tfhe.integer.SignedIntegerEvaluator` object.
         """
+        self._check_open()
         from .integer import SignedIntegerEvaluator
 
         evaluator = SignedIntegerEvaluator(
@@ -362,6 +378,7 @@ class Context:
 
         :returns: an :py:class:`LweSampleArray` object
         """
+        self._check_open()
         with _thread_device(self.thread):
             if isinstance(file_or_bytestring, bytes):
                 return LweSampleArray.loads(file_or_bytestring, self.thread)
@@ -378,6 +395,7 @@ class Context:
 
         :returns: a :py:class:`VeylSecretKey` object
         """
+        self._check_open()
         with _thread_device(self.thread):
             if isinstance(file_or_bytestring, bytes):
                 return VeylSecretKey.loads(file_or_bytestring, self.thread)
@@ -394,6 +412,7 @@ class Context:
 
         :returns: a :py:class:`VeylCloudKey` object
         """
+        self._check_open()
         with _thread_device(self.thread):
             if isinstance(file_or_bytestring, bytes):
                 cloud_key = VeylCloudKey.loads(file_or_bytestring, self.thread)
@@ -409,6 +428,7 @@ class Context:
         :returns: Dictionary with memory pool performance statistics,
                  or None if memory pooling is disabled.
         """
+        self._check_open()
         if self.memory_pool is not None:
             return self.memory_pool.get_statistics()
         return None
@@ -417,6 +437,7 @@ class Context:
         """
         Print GPU memory pool statistics to stdout, or report that pooling is disabled.
         """
+        self._check_open()
         if self.memory_pool is not None:
             self.memory_pool.print_statistics()
         else:
@@ -436,6 +457,7 @@ class Context:
         Omitted parameters use :py:class:`VeylParameters` defaults. Supply an
         explicit ``parameters`` object for research/custom parameters.
         """
+        self._check_open()
         if not getattr(self.thread, 'nvidia_backend', False):
             raise RuntimeError("plan_cuda_fullstack() requires the NVIDIA CUDA backend")
 
@@ -459,6 +481,7 @@ class Context:
         Estimate research parameter memory fit for candidate CUDA ring degrees.
         These plans do not describe the default security profile.
         """
+        self._check_open()
         if not getattr(self.thread, 'nvidia_backend', False):
             raise RuntimeError(
                 "supported_cuda_fullstack_ring_degrees() requires the NVIDIA CUDA backend")
@@ -498,12 +521,21 @@ class VirtualMachine:
         self.cloud_key = cloud_key
         self.memory_pool = memory_pool
 
+    _context = None
+
+    def _check_open(self):
+        if self._context is not None:
+            self._context._check_open()
+        elif getattr(self.thread, '_closed', False):
+            raise RuntimeError("Thread is closed")
+
     def empty_ciphertext(self, shape):
         """
         Returns an uninitialized ciphertext (an :py:class:`~veyl_tfhe.LweSampleArray` object).
 
         The low-level analogue: :py:func:`empty_ciphertext`.
         """
+        self._check_open()
         with _thread_device(self.thread):
             return empty_ciphertext(self.thread, self.params, shape, memory_pool=self.memory_pool)
 
@@ -516,10 +548,12 @@ class VirtualMachine:
 
         :returns: an :py:class:`~veyl_tfhe.LweSampleArray` object
         """
+        self._check_open()
         with _thread_device(self.thread):
             return LweSampleArray.load(file, self.thread)
 
     def _gate(self, name, *args, dest: LweSampleArray=None):
+        self._check_open()
         with _thread_device(self.thread):
             if name == 'gate_constant':
                 phases = gates._constant_phases(*args)
