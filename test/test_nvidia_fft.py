@@ -86,3 +86,20 @@ def test_cufft_at_coefficient_limit(degree, fft_dtype):
     values[1, 1::2] *= -1
     expected = (2 * numpy.arange(1, degree + 1) - degree) * limit * values
     numpy.testing.assert_array_equal(NegacyclicCuFFTMultiplier(ring).multiply(values, values), expected)
+
+
+def test_cufft_validates_before_narrowing():
+    ring = RingConfig(64, coeff_dtype=numpy.int32)
+    values = numpy.full(ring.degree, 2**32 + 1, dtype=numpy.int64)
+    with pytest.raises(ValueError, match='too large'):
+        NegacyclicCuFFTMultiplier(ring).multiply(values, values)
+
+
+@pytest.mark.parametrize('return_device', [False, True])
+def test_cufft_empty_batch(return_device):
+    ring = RingConfig(64, coeff_dtype=numpy.int32)
+    values = numpy.empty((0, 64), dtype=numpy.int64)
+    result = NegacyclicCuFFTMultiplier(ring).multiply(values, values, return_device=return_device)
+    assert isinstance(result, cupy.ndarray if return_device else numpy.ndarray)
+    assert result.shape == values.shape
+    assert result.dtype == ring.coeff_dtype

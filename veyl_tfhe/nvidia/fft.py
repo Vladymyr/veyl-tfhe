@@ -93,11 +93,13 @@ class NegacyclicCuFFTMultiplier:
         return plans.inverse.execute(direction=FFTDirection.INVERSE)
 
     def multiply(self, lhs, rhs, *, return_device: bool = False):
-        lhs_dev = cupy.asarray(lhs, dtype=self.ring.coeff_dtype)
-        rhs_dev = cupy.asarray(rhs, dtype=self.ring.coeff_dtype)
-        self.ring.validate_precision(lhs_dev, rhs_dev)
-        lhs_dev = cupy.ascontiguousarray(lhs_dev)
-        rhs_dev = cupy.ascontiguousarray(rhs_dev)
+        self.ring.validate_precision(lhs, rhs)
+        lhs_dev = cupy.asarray(lhs, dtype=numpy.int64)
+        rhs_dev = cupy.asarray(rhs, dtype=numpy.int64)
+        if not lhs_dev.size:
+            xp = cupy if return_device else numpy
+            return xp.empty(lhs_dev.shape, dtype=self.ring.coeff_dtype)
+
         padded_shape = lhs_dev.shape[:-1] + (self.ring.fft_length,)
 
         lhs_padded = cupy.zeros(padded_shape, dtype=self.ring.fft_dtype)
