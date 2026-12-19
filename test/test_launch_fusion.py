@@ -300,6 +300,7 @@ def test_keyswitch_launch_fusion_and_mux_plans(monkeypatch):
             return FakeArr(shape, self.dtype, self.data.ptr)
 
     prims = primitives.NvidiaKernelPrimitives.__new__(primitives.NvidiaKernelPrimitives)
+    prims.device_id = None
     prims._kernels = SimpleNamespace(
         lwe_keyswitch_init='ks_init_fn', lwe_keyswitch_init_mux='ks_init_mux_fn',
         combine_mux_lwe='combine_mux_fn',

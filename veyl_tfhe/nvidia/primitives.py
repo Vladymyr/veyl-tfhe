@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import ctypes
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, wraps
 
 import numpy
 
 from .._env import env_flag_enabled
 from ._driver import (
     NULL_PTR,
+    cached_kernel_compiler,
     compile_module as _compile_module,
     launch_1d as _launch_1d,
     launch_blockwise as _launch_blockwise,
@@ -16,6 +17,7 @@ from ._driver import (
 from .naf import NAF_SOURCE
 from .profiling import stage as _profile_stage
 from .runtime import NvidiaRuntime, ensure_cuda_path
+from .streams import device_context
 
 ensure_cuda_path()
 
@@ -2105,7 +2107,7 @@ class _KernelBundle:
     negacyclic_shift: object
 
 
-@lru_cache(maxsize=8)
+@cached_kernel_compiler
 def _compile_kernels(device_id: int, arch: str):
     module, load = _compile_module(
         device_id, arch, _KERNEL_SOURCE, 'veyl_primitives.cu',
@@ -2185,6 +2187,22 @@ def _padded_shape_ll4(shape):
     )
 
 
+def _with_device(method):
+    @wraps(method)
+    def scoped(self, *args, **kwargs):
+        with device_context(self.device_id):
+            return method(self, *args, **kwargs)
+    return scoped
+
+
+def _with_requested_device(helper):
+    @wraps(helper)
+    def scoped(*args, **kwargs):
+        with device_context(kwargs.get('device_id')):
+            return helper(*args, **kwargs)
+    return scoped
+
+
 class NvidiaKernelPrimitives:
     def __init__(self, device_id: int | None = None):
         self.device_id = cupy.cuda.runtime.getDevice() if device_id is None else device_id
@@ -2193,6 +2211,7 @@ class NvidiaKernelPrimitives:
             self.device_id,
             f'compute_{device.major}{device.minor}')
 
+    @_with_device
     def fused_gate_phases(
             self, bara, barb, source0_a, source0_b, source1_a, source1_b, *,
             result_shape, gate_constant: int, coefficients, mspace_size: int, mux_else=None):
@@ -2257,6 +2276,7 @@ class NvidiaKernelPrimitives:
             source1_dims[:4], source1_dims[4:],
             *sources[-1], else_dims[:4], else_dims[4:])
 
+    @_with_device
     def fused_gate_phases_init_accum(
             self,
             accum,
@@ -2414,6 +2434,7 @@ class NvidiaKernelPrimitives:
             mux_else_b_arr if mux_else_b_arr is not None else NULL_PTR,
             mux_else_lo, mux_else_hi)
 
+    @_with_device
     def modulus_switch_init_accum(
             self,
             accum,
@@ -2470,6 +2491,7 @@ class NvidiaKernelPrimitives:
             ctypes.c_uint32(interval),
             int(interval_log2))
 
+    @_with_device
     def modulus_switch_init_accum_lut(
             self,
             accum,
@@ -2547,6 +2569,7 @@ class NvidiaKernelPrimitives:
             ctypes.c_uint32(interval),
             int(interval_log2))
 
+    @_with_device
     def extract_lwe_from_tlwe(
             self,
             result_a,
@@ -2573,6 +2596,7 @@ class NvidiaKernelPrimitives:
             int(mask_size),
             int(degree))
 
+    @_with_device
     def modulus_switch_phases(
             self, bara, barb, source_a, source_b, *, mspace_size: int):
         if mspace_size < 2 or (mspace_size & (mspace_size - 1)) != 0:
@@ -2611,6 +2635,7 @@ class NvidiaKernelPrimitives:
         if barb_original is not None:
             barb_original[...] = barb_work.reshape(barb_original.shape)
 
+    @_with_device
     def init_blind_rotate_accumulator(
             self, accum, powers0, powers1, bara, barb, *, mu: int):
         accum_arr = cupy.asarray(accum)
@@ -2648,6 +2673,7 @@ class NvidiaKernelPrimitives:
             int(degree),
             int(total))
 
+    @_with_device
     def init_blind_rotate_accumulator_lut(
             self, accum, powers0, powers1, bara, barb, test_vectors, *, lut_indices=None):
         accum_arr = cupy.asarray(accum)
@@ -2711,6 +2737,7 @@ class NvidiaKernelPrimitives:
             int(degree),
             int(total))
 
+    @_with_device
     def combine_mux_lwe(
             self,
             ext_a,
@@ -2735,6 +2762,7 @@ class NvidiaKernelPrimitives:
             ctypes.c_int64(total_in_a),
             ctypes.c_int64(batch_len))
 
+    @_with_device
     def lwe_keyswitch(
             self,
             result_a,
@@ -2915,6 +2943,7 @@ class NvidiaKernelPrimitives:
         if result_cv_original is not None:
             result_cv_original[...] = result_cv_work.reshape(result_cv_original.shape)
 
+    @_with_device
     def negacyclic_shift(
             self,
             result,
@@ -2966,6 +2995,7 @@ def _primitives_for_device(device_id: int):
     return NvidiaKernelPrimitives(device_id=device_id)
 
 
+@_with_requested_device
 def combine_mux_lwe_cuda(
         ext_a,
         ext_b,
@@ -2985,6 +3015,7 @@ def combine_mux_lwe_cuda(
         stream_ptr=stream_ptr)
 
 
+@_with_requested_device
 def lwe_keyswitch_cuda(
         result_a,
         result_b,
@@ -3017,6 +3048,7 @@ def lwe_keyswitch_cuda(
         mux_const=mux_const)
 
 
+@_with_requested_device
 def fused_gate_phases_cuda(
         bara,
         barb,
@@ -3050,6 +3082,7 @@ def fused_gate_phases_cuda(
     return True
 
 
+@_with_requested_device
 def extract_lwe_from_tlwe_cuda(
         result_a,
         result_b,
@@ -3071,6 +3104,7 @@ def extract_lwe_from_tlwe_cuda(
         stream_ptr=stream_ptr)
 
 
+@_with_requested_device
 def modulus_switch_phases_cuda(
         bara,
         barb,
@@ -3088,12 +3122,14 @@ def modulus_switch_phases_cuda(
         mspace_size=mspace_size)
 
 
+@_with_requested_device
 def init_blind_rotate_accumulator_cuda(accum, powers0, powers1, bara, barb, *, mu: int, device_id: int | None = None):
     dev = cupy.cuda.runtime.getDevice() if device_id is None else int(device_id)
     _primitives_for_device(dev).init_blind_rotate_accumulator(
         accum, powers0, powers1, bara, barb, mu=mu)
 
 
+@_with_requested_device
 def init_blind_rotate_accumulator_lut_cuda(
         accum, powers0, powers1, bara, barb, test_vectors, *, lut_indices=None, device_id: int | None = None):
     dev = cupy.cuda.runtime.getDevice() if device_id is None else int(device_id)
@@ -3101,6 +3137,7 @@ def init_blind_rotate_accumulator_lut_cuda(
         accum, powers0, powers1, bara, barb, test_vectors, lut_indices=lut_indices)
 
 
+@_with_requested_device
 def negacyclic_shift_cuda(
         result,
         source,
@@ -3109,7 +3146,8 @@ def negacyclic_shift_cuda(
         powers_view: bool = False,
         powers_idx: int = 0,
         minus_one: bool = False,
-        invert_powers: bool = False):
+        invert_powers: bool = False,
+        device_id: int | None = None):
 
     source_arr = cupy.asarray(source)
     if source_arr.ndim == 0:
@@ -3130,7 +3168,8 @@ def negacyclic_shift_cuda(
 
     selected_powers = cupy.ascontiguousarray(selected_powers.astype(numpy.int32, copy=False))
 
-    _primitives_for_device(cupy.cuda.runtime.getDevice()).negacyclic_shift(
+    dev = cupy.cuda.runtime.getDevice() if device_id is None else int(device_id)
+    _primitives_for_device(dev).negacyclic_shift(
         result,
         source,
         selected_powers,

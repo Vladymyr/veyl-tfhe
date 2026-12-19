@@ -51,6 +51,7 @@ def test_mux_materializes_one_bootstrap_batch(monkeypatch, shapes):
 
 def test_fused_gate_phases_init_accum_mux_args_and_validation(monkeypatch):
     prims = primitives.NvidiaKernelPrimitives.__new__(primitives.NvidiaKernelPrimitives)
+    prims.device_id = None
     prims._kernels = SimpleNamespace(fused_gate_phases_init_accum='fused_init_fn')
     monkeypatch.setattr(primitives, 'cupy', SimpleNamespace(
         ndarray=numpy.ndarray, asarray=numpy.asarray,
@@ -199,6 +200,7 @@ def test_gate_mux_strided_else_makes_single_fused_attempt(monkeypatch, mux_keys)
     assert not c.a.flags.c_contiguous and not c.b.flags.c_contiguous
 
     prims = primitives.NvidiaKernelPrimitives.__new__(primitives.NvidiaKernelPrimitives)
+    prims.device_id = None
     prims._kernels = SimpleNamespace(fused_gate_phases_init_accum='fused_init_fn')
     monkeypatch.setattr(primitives, 'cupy', SimpleNamespace(
         ndarray=numpy.ndarray, asarray=numpy.asarray,

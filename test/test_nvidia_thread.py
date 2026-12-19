@@ -50,3 +50,59 @@ def test_nvidia_interactive_selection_rejects_invalid_index(two_nvidia_devices, 
     monkeypatch.setattr('builtins.input', lambda prompt: answer)
     with pytest.raises(ValueError, match='Device selection'):
         NvidiaAPI.Thread.create(interactive=True)
+
+
+@pytest.fixture
+def active_device(monkeypatch):
+    from contextlib import contextmanager
+
+    active = [0]
+
+    @contextmanager
+    def device(device_id):
+        active.append(device_id)
+        try:
+            yield
+        finally:
+            active.pop()
+
+    monkeypatch.setattr(thread_module.cupy.cuda, 'Device', device)
+    return active
+
+
+def test_primitives_scope_direct_and_helper_launches(monkeypatch, active_device):
+    from veyl_tfhe.nvidia import primitives
+
+    prim = primitives.NvidiaKernelPrimitives.__new__(primitives.NvidiaKernelPrimitives)
+    prim.device_id = 1
+    prim._kernels = SimpleNamespace(combine_mux_lwe=None)
+    observed = []
+
+    def lookup(device_id):
+        observed.append(active_device[-1])
+        return prim
+
+    monkeypatch.setattr(primitives, '_primitives_for_device', lookup)
+    monkeypatch.setattr(primitives, '_launch_1d', lambda *args: observed.append(active_device[-1]))
+    kwargs = dict(mux_const=0, batch_len=1, input_size=16, stream_ptr=0)
+    prim.combine_mux_lwe(None, None, **kwargs)
+    primitives.combine_mux_lwe_cuda(None, None, device_id=1, **kwargs)
+    assert observed == [1, 1, 1]
+    assert active_device == [0]
+
+
+def test_negacyclic_shift_prepares_on_requested_device(monkeypatch, active_device):
+    import numpy
+    from veyl_tfhe.nvidia import primitives
+
+    observed = []
+
+    def asarray(source):
+        observed.append(active_device[-1])
+        return numpy.asarray(source)
+
+    monkeypatch.setattr(primitives.cupy, 'asarray', asarray)
+    with pytest.raises(ValueError, match='scalar input'):
+        primitives.negacyclic_shift_cuda(None, 0, None, device_id=1)
+    assert observed == [1]
+    assert active_device == [0]
