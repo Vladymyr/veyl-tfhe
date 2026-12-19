@@ -8,7 +8,7 @@ def fft_transform_ref(data, inverse=False, i32_conversion=False):
         N = data.shape[-1] * 2
 
     batch_shape = data.shape[:-1]
-    data = data.reshape(numpy.prod(batch_shape), data.shape[-1])
+    data = data.reshape(numpy.prod(batch_shape, dtype=numpy.intp), data.shape[-1])
 
     coeffs = numpy.exp(-2j * numpy.pi * numpy.arange(N // 2) / N / 2)
 

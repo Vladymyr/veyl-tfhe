@@ -149,3 +149,13 @@ def test_batch_propagates_bound_errors(monkeypatch, method):
     values = np.full(64, 10**10, dtype=np.int64)
     with pytest.raises(ValueError, match='too large'):
         batch_poly_mul(values, values, method=method)
+
+
+def test_fft_reference_single_polynomial():
+    from veyl_tfhe.transform.fft import fft_transform_ref
+
+    values = np.arange(64, dtype=np.int32)
+    transformed = fft_transform_ref(values, i32_conversion=True)
+    assert transformed.shape == (32,)
+    restored = fft_transform_ref(transformed, inverse=True, i32_conversion=True)
+    np.testing.assert_array_equal(restored, values)
