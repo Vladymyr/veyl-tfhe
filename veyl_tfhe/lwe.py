@@ -235,6 +235,11 @@ class LweSampleArrayShapeInfo:
         return hash((self.__class__, self.a, self.b, self.current_variances))
 
 
+def _mask_index(index):
+    axes = index if isinstance(index, tuple) else (index,)
+    return axes + (slice(None),)
+
+
 class LweSampleArray:
     """
     A ciphertext object.
@@ -250,6 +255,8 @@ class LweSampleArray:
         self.a = a
         self.b = b
         self.current_variances = current_variances
+        if not a.shape or a.shape[-1] != params.size:
+            raise ValueError("Invalid LWE mask size")
         self.shape_info = LweSampleArrayShapeInfo(a, b, current_variances)
 
         # Track memory pool usage for cleanup
@@ -318,7 +325,7 @@ class LweSampleArray:
         needs_record = True
         failed = False
         try:
-            a_view = self.a[index]
+            a_view = self.a[_mask_index(index)]
             b_view = self.b[index]
             cv_view = self.current_variances[index]
             a_shared = _shares_root_base(a_view, self.a)
@@ -350,7 +357,7 @@ class LweSampleArray:
         if not isinstance(value, LweSampleArray):
             raise ValueError("Only assignment of ciphertexts is supported")
         with track_pooled_use(self, value):
-            self.a[index] = value.a
+            self.a[_mask_index(index)] = value.a
             self.b[index] = value.b
             self.current_variances[index] = value.current_variances
 

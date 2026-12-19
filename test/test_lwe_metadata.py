@@ -1,7 +1,7 @@
 import numpy
 import pytest
 
-from veyl_tfhe.lwe import LweSampleArrayShapeInfo
+from veyl_tfhe.lwe import LweParams, LweSampleArray, LweSampleArrayShapeInfo
 
 
 @pytest.mark.parametrize('shape', [(), (0,), (2, 3)])
@@ -41,3 +41,24 @@ def test_ciphertext_metadata_rejects_inconsistent_shapes(b_shape, variance_shape
             numpy.zeros((2, 4), dtype=numpy.int32),
             numpy.zeros(b_shape, dtype=numpy.int32),
             numpy.zeros(variance_shape, dtype=numpy.float32))
+
+
+def _sample(shape, noise=0.1):
+    params = LweParams(4, noise, 0.5)
+    b = numpy.zeros(shape, dtype=numpy.int32)
+    a = numpy.arange(b.size * params.size).reshape(shape + (params.size,))
+    return LweSampleArray(params, a, b, numpy.zeros(shape, dtype=numpy.float32))
+
+
+def test_logical_indexing():
+    ct = _sample((2, 3))
+    numpy.testing.assert_array_equal(ct[..., 0].a, ct.a[:, 0, :])
+    assert ct[..., None].a.shape == (2, 3, 1, 4)
+    ct[..., 1] = ct[..., 0]
+    numpy.testing.assert_array_equal(ct.a[:, 1], ct.a[:, 0])
+
+
+def test_invalid_mask_size():
+    ct = _sample((2,))
+    with pytest.raises(ValueError, match='mask size'):
+        LweSampleArray(ct.params, ct.a[:, :1], ct.b, ct.current_variances)
