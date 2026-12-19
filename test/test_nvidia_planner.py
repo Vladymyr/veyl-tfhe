@@ -372,3 +372,15 @@ def test_planner_reports_zero_when_keys_cannot_fit_despite_execution_headroom(
     assert plan.can_build_keys is False
     assert plan.recommended_max_batch_size == 0
     assert plan.fits_requested_batch is False
+
+
+@pytest.mark.parametrize('degree', [1024, 2048])
+def test_monolithic_cooperative_workspace(degree):
+    estimate = estimate_cuda_fullstack_memory(degree, lwe_dimension=500,
+                                             use_monolithic_blind_rotate=True)
+    slots = 2 * (2 * degree + 500) * 4
+    extracted = (degree + 1) * 4
+    exchange = 2 * 2 * degree * 8
+    barrier = 32 * 4
+    assert estimate.gate_workspace_bytes(8) == 2 * 500 * 4 + 8 * (
+        slots + extracted + exchange + barrier)

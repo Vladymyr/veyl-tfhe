@@ -361,6 +361,10 @@ def estimate_cuda_fullstack_memory(
         lwe_dimension, use_monolithic_blind_rotate)
     if use_monolithic_blind_rotate:
         gate_workspace_fixed_bytes = 2 * lwe_dimension * _INT32_BYTES
+        if tlwe_polynomial_degree in (1024, 2048):
+            # Tile capacity depends on kernel occupancy. Budget for cooperative slot zero.
+            gate_workspace_per_sample_bytes += (
+                4 * tlwe_polynomial_degree * _UINT64_BYTES + 32 * _INT32_BYTES)
     else:
         # Small cooperative batches may also allocate ten padded barrier counters.
         if (
