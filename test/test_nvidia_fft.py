@@ -103,3 +103,21 @@ def test_cufft_empty_batch(return_device):
     assert isinstance(result, cupy.ndarray if return_device else numpy.ndarray)
     assert result.shape == values.shape
     assert result.dtype == ring.coeff_dtype
+
+
+def test_plan_cache_separates_devices(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from veyl_tfhe.nvidia import fft
+
+    device = 0
+    fake = SimpleNamespace(zeros=numpy.zeros, cuda=SimpleNamespace(
+        runtime=SimpleNamespace(getDevice=lambda: device)))
+    monkeypatch.setattr(fft, 'cupy', fake)
+    monkeypatch.setattr(fft, 'FFT', lambda *args, **kwargs: Mock())
+    cache = fft.CuFFTPlanCache()
+    first = cache.get((64,), numpy.complex128)
+    device = 1
+    assert cache.get((64,), numpy.complex128) is not first
+    device = 0
+    assert cache.get((64,), numpy.complex128) is first

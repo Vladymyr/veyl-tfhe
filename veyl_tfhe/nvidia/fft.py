@@ -26,7 +26,7 @@ class CuFFTPlanCache:
     def get(self, shape, fft_dtype) -> _PlannedFFT:
         shape = tuple(shape)
         fft_dtype = numpy.dtype(fft_dtype)
-        key = (shape, fft_dtype.str)
+        key = (cupy.cuda.runtime.getDevice(), shape, fft_dtype.str)
 
         if key not in self._plans:
             template = cupy.zeros(shape, dtype=fft_dtype)
