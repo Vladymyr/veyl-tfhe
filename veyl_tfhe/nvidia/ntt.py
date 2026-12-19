@@ -567,8 +567,8 @@ class NegacyclicNTT:
             return self.inverse(product.reshape(original_shape), return_device=return_device)
 
     def multiply(self, lhs, rhs, *, return_device: bool = False):
-        self._validate_pair_bounds(lhs, rhs)
         with cupy.cuda.Device(self.device_id):
+            self._validate_pair_bounds(lhs, rhs)
             lhs_tr = self.forward(lhs, return_device=True)
             rhs_tr = self.forward(rhs, return_device=True)
             return self.multiply_transformed(lhs_tr, rhs_tr, return_device=return_device)

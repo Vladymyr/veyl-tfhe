@@ -74,9 +74,9 @@ class RingConfig:
 
         if lhs_arr.shape != rhs_arr.shape:
             raise ValueError(f"Expected matching shapes, got {lhs_arr.shape} and {rhs_arr.shape}")
-        if lhs_arr.shape[-1] != self.degree:
+        if not lhs_arr.shape or lhs_arr.shape[-1] != self.degree:
             raise ValueError(
-                f"Expected the last axis to have length {self.degree}, got {lhs_arr.shape[-1]}")
+                f"Expected the last axis to have length {self.degree}, got shape {lhs_arr.shape}")
 
         lhs_max, rhs_max = self._pair_abs_max(lhs_arr, rhs_arr)
         exact_limit = self._fft_limit
@@ -93,9 +93,9 @@ class RingConfig:
 
         if lhs_arr.shape != rhs_arr.shape:
             raise ValueError(f"Expected matching shapes, got {lhs_arr.shape} and {rhs_arr.shape}")
-        if lhs_arr.shape[-1] != self.degree:
+        if not lhs_arr.shape or lhs_arr.shape[-1] != self.degree:
             raise ValueError(
-                f"Expected the last axis to have length {self.degree}, got {lhs_arr.shape[-1]}")
+                f"Expected the last axis to have length {self.degree}, got shape {lhs_arr.shape}")
 
         lhs_max, rhs_max = self._pair_abs_max(lhs_arr, rhs_arr)
         worst_case = self.degree * lhs_max * rhs_max
@@ -109,9 +109,11 @@ class RingConfig:
     def _coefficient_pair(self, lhs, rhs):
         if cupy is not None and (
                 isinstance(lhs, cupy.ndarray) or isinstance(rhs, cupy.ndarray)):
-            return (
-                cupy.asarray(lhs, dtype=numpy.int64),
-                cupy.asarray(rhs, dtype=numpy.int64))
+            operand = lhs if isinstance(lhs, cupy.ndarray) else rhs
+            with cupy.cuda.Device(operand.device.id):
+                return (
+                    cupy.asarray(lhs, dtype=numpy.int64),
+                    cupy.asarray(rhs, dtype=numpy.int64))
 
         return (
             numpy.asarray(lhs, dtype=numpy.int64),
@@ -120,8 +122,9 @@ class RingConfig:
     def _pair_abs_max(self, lhs_arr, rhs_arr):
         # int64's minimum has magnitude 2**63; compare magnitudes as uint64.
         if cupy is not None and isinstance(lhs_arr, cupy.ndarray):
-            lhs_max = int(cupy.max(cupy.abs(lhs_arr).view(cupy.uint64)).item()) if lhs_arr.size else 0
-            rhs_max = int(cupy.max(cupy.abs(rhs_arr).view(cupy.uint64)).item()) if rhs_arr.size else 0
+            with cupy.cuda.Device(lhs_arr.device.id):
+                lhs_max = int(cupy.max(cupy.abs(lhs_arr).view(cupy.uint64)).item()) if lhs_arr.size else 0
+                rhs_max = int(cupy.max(cupy.abs(rhs_arr).view(cupy.uint64)).item()) if rhs_arr.size else 0
             return lhs_max, rhs_max
 
         lhs_max = int(numpy.max(numpy.abs(lhs_arr).view(numpy.uint64), initial=0))
