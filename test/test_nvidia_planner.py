@@ -384,3 +384,19 @@ def test_monolithic_cooperative_workspace(degree):
     barrier = 32 * 4
     assert estimate.gate_workspace_bytes(8) == 2 * 500 * 4 + 8 * (
         slots + extracted + exchange + barrier)
+
+
+@pytest.mark.parametrize('blank', ['', '   '])
+def test_blank_lane_override(monkeypatch, blank):
+    from veyl_tfhe.nvidia import planner
+
+    monkeypatch.setattr(planner, 'workspace_cache_budget_bytes', lambda device_id: 1024)
+    monkeypatch.setenv('VEYL_MAX_GATE_LANES', blank)
+    assert planner._lane_settings(0) == (1024, None)
+
+
+@pytest.mark.parametrize('field', ['tlwe_mask_size', 'lwe_dimension', 'bootstrap_decomp_length'])
+@pytest.mark.parametrize('value', [0, -1])
+def test_invalid_planner_dimensions(field, value):
+    with pytest.raises(ValueError, match=field):
+        estimate_cuda_fullstack_memory(1024, **{field: value})

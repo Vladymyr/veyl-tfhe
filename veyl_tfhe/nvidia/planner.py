@@ -53,7 +53,7 @@ def lane_limit(elements_per_lane):
 
 def _lane_settings(device_id):
     value = MAX_GATE_LANES if MAX_GATE_LANES is not None else os.getenv('VEYL_MAX_GATE_LANES')
-    if value is None:
+    if value is None or (isinstance(value, str) and not value.strip()):
         return workspace_cache_budget_bytes(device_id), None
     value = int(value)
     if value < 1:
@@ -263,6 +263,10 @@ def estimate_cuda_fullstack_memory(
     tuned = recommended_decomposition_parameters(tlwe_polynomial_degree)
     if bootstrap_decomp_length is None:
         bootstrap_decomp_length = tuned.bootstrap_decomp_length
+    for name, value in (('lwe_dimension', lwe_dimension), ('tlwe_mask_size', tlwe_mask_size),
+                        ('bootstrap_decomp_length', bootstrap_decomp_length)):
+        if value < 1:
+            raise ValueError(f"{name} must be positive, got {value}")
     if keyswitch_decomp_length is None:
         keyswitch_decomp_length = tuned.keyswitch_decomp_length
     if isinstance(keyswitch_decomp_length, bool) or not isinstance(keyswitch_decomp_length, int) or not (1 <= keyswitch_decomp_length <= 31):
