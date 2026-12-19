@@ -471,20 +471,24 @@ class NegacyclicNTT:
 
         return output
 
+    def _validate_output(self, out, shape, dtype):
+        if (not isinstance(out, cupy.ndarray) or out.device.id != self.device_id
+                or out.shape != shape or out.dtype != dtype or not out.flags.c_contiguous):
+            raise ValueError(
+                f"Expected contiguous output of shape {shape} and dtype {dtype} on device {self.device_id}")
+
     def forward(self, values, *, return_device: bool = False, out=None):
         with cupy.cuda.Device(self.device_id):
             coeffs, original_shape = self._reshape_coeffs(values)
             if out is None:
                 output = cupy.empty_like(coeffs, dtype=numpy.uint64)
             else:
-                output = cupy.asarray(out, dtype=numpy.uint64)
-                output = cupy.ascontiguousarray(output).reshape(-1, self.ring.degree)
-                if output.shape != coeffs.shape:
-                    raise ValueError(f"Expected output shape {coeffs.shape}, got {output.shape}")
+                self._validate_output(out, original_shape, numpy.uint64)
+                output = out.reshape(coeffs.shape)
             stream_ptr = int(cupy.cuda.get_current_stream().ptr)
             self._forward_device(coeffs, output, stream_ptr=stream_ptr)
 
-            output = output.reshape(original_shape)
+            output = out if out is not None else output.reshape(original_shape)
             return output if return_device else cupy.asnumpy(output)
 
     def inverse(self, values, *, return_device: bool = False, work=None, out=None):
@@ -498,18 +502,21 @@ class NegacyclicNTT:
                 if work.shape != transformed.shape:
                     raise ValueError(f"Expected inverse work shape {transformed.shape}, got {work.shape}")
 
-            if out is None:
+            if out is not None:
+                self._validate_output(out, original_shape, self.ring.coeff_dtype)
+            if out is None or out.dtype != numpy.int64:
                 result64 = cupy.empty(transformed.shape, dtype=numpy.int64)
             else:
-                result64 = cupy.asarray(out, dtype=numpy.int64)
-                result64 = cupy.ascontiguousarray(result64).reshape(-1, self.ring.degree)
-                if result64.shape != transformed.shape:
-                    raise ValueError(f"Expected inverse output shape {transformed.shape}, got {result64.shape}")
+                result64 = out.reshape(transformed.shape)
             stream_ptr = int(cupy.cuda.get_current_stream().ptr)
             self._inverse_device(transformed, work, result64, stream_ptr=stream_ptr)
 
             result = result64.reshape(original_shape)
-            if self.ring.coeff_dtype != numpy.dtype(numpy.int64):
+            if out is not None:
+                if out.dtype != numpy.int64:
+                    out[...] = result
+                result = out
+            elif self.ring.coeff_dtype != numpy.dtype(numpy.int64):
                 result = result.astype(self.ring.coeff_dtype)
             return result if return_device else cupy.asnumpy(result)
 

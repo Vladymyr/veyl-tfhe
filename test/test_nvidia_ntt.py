@@ -90,3 +90,22 @@ def test_negacyclic_ntt_rejects_device_int64_minimum(minimum_operand):
 
     with pytest.raises(ValueError, match='too large'):
         NegacyclicNTT(ring).multiply(*operands)
+
+
+def test_ntt_writes_int32_output():
+    ntt = NegacyclicNTT(RingConfig(64, coeff_dtype=numpy.int32))
+    values = cupy.arange(64, dtype=cupy.int32)
+    transformed = cupy.empty(64, dtype=cupy.uint64)
+    output = cupy.zeros_like(values)
+    assert ntt.forward(values, out=transformed, return_device=True) is transformed
+    assert ntt.inverse(transformed, out=output, return_device=True) is output
+    cupy.testing.assert_array_equal(output, values)
+
+
+@pytest.mark.parametrize('method,dtype', [('forward', numpy.uint64), ('inverse', numpy.int64)])
+def test_ntt_rejects_unusable_output(method, dtype):
+    ntt = NegacyclicNTT(RingConfig(64))
+    values = cupy.zeros(64, dtype=cupy.int64)
+    for out in (cupy.empty(128, dtype=dtype)[::2], cupy.empty(64, dtype=cupy.float32)):
+        with pytest.raises(ValueError, match='output'):
+            getattr(ntt, method)(values, out=out)
