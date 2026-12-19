@@ -527,3 +527,18 @@ def test_forced_subwaves_mixed_luts_cpu_production_path(monkeypatch):
     for shape, idx in calls[:-1]:
         assert shape == (2,) + x.shape and numpy.array_equal(idx, want_mixed_idx)
     assert calls[-1][0] == x.shape and calls[-1][1] is None
+
+
+@pytest.mark.parametrize('norms', [(2, 1), (1, 2), (2, 2)])
+def test_boolean_mux_ripple_refresh(norms):
+    ev = PlaintextSignedEvaluator()
+    x, y = numpy.array([1, 6, 3]), numpy.array([2, 4, 3])
+    a, b = (ev.encrypt_uint(v, 3, encoding=Encoding.BOOLEAN) for v in (x, y))
+    a.l1_norm, b.l1_norm = norms
+    for op, expected in ((add_uint, (x + y) & 7), (sub_uint, (x - y) & 7),
+                         (lt_uint, x < y), (le_uint, x <= y)):
+        ev.reset_stats()
+        out = op(ev, a, b)
+        assert ev.stats['waves'][0] == 3 * norms.count(2)
+        decode = ev.decrypt_bits if op in (lt_uint, le_uint) else ev.decrypt_uint
+        numpy.testing.assert_array_equal(decode(out), expected)

@@ -225,3 +225,13 @@ def test_gpu_forced_subwaves_mixed_luts(integer_context_and_keys, monkeypatch):
         assert shape == (2,) + x.shape
         numpy.testing.assert_array_equal(idx, want_mixed_idx)
     assert calls[-1][0] == x.shape and calls[-1][1] is None
+
+
+def test_gpu_add_mux_outputs(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    vm = ctx.make_virtual_machine(ck)
+    ev = ctx.make_integer_evaluator(ck)
+    bits = ctx.encrypt(sk, numpy.array([[True, False, True]]))
+    mux = vm.gate_mux(bits, bits, bits)
+    a = BitArray.from_boolean_ciphertext(mux, l1_norm=2, bit_width=3)
+    numpy.testing.assert_array_equal(decrypt_signed_uint(ctx.thread, sk, add_uint(ev, a, a)), [2])

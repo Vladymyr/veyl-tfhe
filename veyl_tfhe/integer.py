@@ -1091,14 +1091,18 @@ def _require_uint_operands(a: BitArray, b: BitArray) -> int:
 
 
 def _ripple_operands(ev, a, b):
-    # A Boolean MUX output can carry more noise than a fresh PBS. Preserve
-    # the refresh on mixed ingress for such operands before adding a carry.
-    if a.encoding is not b.encoding:
-        if a.encoding is Encoding.BOOLEAN and a.l1_norm > 1:
-            a = to_encoding(ev, a, Encoding.SIGNED)
-        if b.encoding is Encoding.BOOLEAN and b.l1_norm > 1:
-            b = to_encoding(ev, b, Encoding.SIGNED)
-    return a, b
+    # Refresh noisy Boolean inputs together before adding a carry.
+    operands = [a, b]
+    refresh = [i for i, x in enumerate(operands)
+               if x.encoding is Encoding.BOOLEAN and x.l1_norm > 1]
+    if refresh:
+        bits = ev.pbs_wave([
+            (ev.linear_comb([(1, bit)], decision_radius=0.125), 'sign_s')
+            for i in refresh for bit in ev.unpack_bits(operands[i])])
+        for offset, i in enumerate(refresh):
+            start = offset * a.bit_width
+            operands[i] = ev.pack_bits(bits[start:start + a.bit_width])
+    return tuple(operands)
 
 
 def _add_sub_core(
