@@ -67,3 +67,10 @@ def test_negacyclic_cufft_rejects_device_int64_minimum(minimum_operand):
 
     with pytest.raises(ValueError, match='too large'):
         NegacyclicCuFFTMultiplier(ring).multiply(*operands)
+
+
+def test_cufft_wraps_int32_results():
+    ring = RingConfig(1024, coeff_dtype=numpy.int32)
+    values = numpy.full(ring.degree, 100000)
+    expected = negacyclic_convolution_reference(values, values).astype(numpy.int32)
+    numpy.testing.assert_array_equal(NegacyclicCuFFTMultiplier(ring).multiply(values, values), expected)

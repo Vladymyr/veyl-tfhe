@@ -112,7 +112,7 @@ class NegacyclicCuFFTMultiplier:
         time_domain = self._inverse(product_fft) / self.ring.fft_length
         wrapped = cupy.rint(
             time_domain.real[..., :self.ring.degree]
-            - time_domain.real[..., self.ring.degree:]).astype(self.ring.coeff_dtype)
+            - time_domain.real[..., self.ring.degree:]).astype(numpy.int64).astype(self.ring.coeff_dtype, copy=False)
 
         if return_device:
             return wrapped
