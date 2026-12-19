@@ -147,3 +147,16 @@ def test_serialize_ciphertext(thread, key_pair, to_file):
         ciphertext_loaded = LweSampleArray.loads(s, thread)
 
     assert ciphertext_loaded == ciphertext
+
+
+def test_gate_params(host_vm):
+    a = host_vm.empty_ciphertext((2,))
+    b = empty_ciphertext(host_vm.thread, VeylParameters(security_profile=None), (2,))
+    for gate, args in [(host_vm.gate_not, (b,)), (host_vm.gate_and, (a, b)),
+                       (host_vm.gate_mux, (a, b, a))]:
+        with pytest.raises(ValueError, match='LWE parameters'):
+            gate(*args)
+    with pytest.raises(ValueError, match='LWE parameters'):
+        host_vm.gate_constant(True, dest=b)
+    with pytest.raises(ValueError, match='LWE parameters'):
+        host_vm.gate_copy(a, dest=b)

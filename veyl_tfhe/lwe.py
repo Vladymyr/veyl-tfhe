@@ -235,6 +235,12 @@ class LweSampleArrayShapeInfo:
         return hash((self.__class__, self.a, self.b, self.current_variances))
 
 
+def _check_lwe_params(params, *samples):
+    for sample in samples:
+        if sample.params is not params and sample.params != params:
+            raise ValueError("Mismatched LWE parameters")
+
+
 def _mask_index(index):
     axes = index if isinstance(index, tuple) else (index,)
     return axes + (slice(None),)
@@ -356,6 +362,7 @@ class LweSampleArray:
     def __setitem__(self, index, value):
         if not isinstance(value, LweSampleArray):
             raise ValueError("Only assignment of ciphertexts is supported")
+        _check_lwe_params(self.params, value)
         with track_pooled_use(self, value):
             self.a[_mask_index(index)] = value.a
             self.b[index] = value.b
@@ -708,6 +715,7 @@ def lwe_decrypt(thr, sample: LweSampleArray, key: LweKey):
     """
     Decrypt an LWE array with the secret key.
     """
+    _check_lwe_params(key.params, sample)
     with track_pooled_use(sample):
         result = _wrap_torus32(
             cupy.asarray(sample.b, dtype=cupy.int64)
@@ -791,9 +799,12 @@ def concatenate(lwe_sample_arrays, axis=0, out=None):
         raise ValueError("Need at least one ciphertext to concatenate")
 
     params = lwe_sample_arrays[0].params
+    _check_lwe_params(params, *lwe_sample_arrays)
     if axis is None:
         raise ValueError("concatenate requires an integer axis")
     a_axis = axis - 1 if axis < 0 else axis
+    if out is not None:
+        _check_lwe_params(params, out)
     lwes_a = [lwe.a for lwe in lwe_sample_arrays]
     lwes_b = [lwe.b for lwe in lwe_sample_arrays]
     lwes_cv = [lwe.current_variances for lwe in lwe_sample_arrays]
@@ -822,6 +833,7 @@ def stack(lwe_sample_arrays, axis=0, *, xp=None):
 
     mod = cupy if xp is None else xp
     params = lwe_sample_arrays[0].params
+    _check_lwe_params(params, *lwe_sample_arrays)
     a_axis = axis - 1 if axis < 0 else axis
     with track_pooled_use(*lwe_sample_arrays):
         return LweSampleArray(

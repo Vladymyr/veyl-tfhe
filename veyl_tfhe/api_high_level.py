@@ -530,7 +530,7 @@ class VirtualMachine:
                     shape = result_shape(*(get_shape(arg) for arg in args))
                     dest = self.empty_ciphertext(shape)
             if name == 'gate_constant':
-                gates._fill_constant(self.thread, dest, phases)
+                gates._fill_constant(self.thread, self.cloud_key, dest, phases)
                 return dest
             gate_func = getattr(gates, name)
             gate_func(self.thread, self.cloud_key, dest, *args, memory_pool=self.memory_pool)

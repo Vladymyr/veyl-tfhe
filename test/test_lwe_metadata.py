@@ -62,3 +62,19 @@ def test_invalid_mask_size():
     ct = _sample((2,))
     with pytest.raises(ValueError, match='mask size'):
         LweSampleArray(ct.params, ct.a[:, :1], ct.b, ct.current_variances)
+
+
+def test_mismatched_params():
+    from veyl_tfhe.lwe import concatenate, lwe_decrypt, LweKey, stack
+
+    a, b = _sample((2,)), _sample((2,), noise=0.2)
+    with pytest.raises(ValueError, match='LWE parameters'):
+        a[:] = b
+    with pytest.raises(ValueError, match='LWE parameters'):
+        concatenate([a, b])
+    with pytest.raises(ValueError, match='LWE parameters'):
+        concatenate([a], out=b)
+    with pytest.raises(ValueError, match='LWE parameters'):
+        stack([a, b], xp=numpy)
+    with pytest.raises(ValueError, match='LWE parameters'):
+        lwe_decrypt(None, a, LweKey(b.params, None))

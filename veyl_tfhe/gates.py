@@ -4,6 +4,7 @@ from ._env import env_flag_enabled
 from .numeric_functions import phase_to_t32
 from .lwe import (
     LweSampleArray,
+    _check_lwe_params,
     _lwe_batch_chunks,
     _planner,
     lwe_keyswitch,
@@ -128,6 +129,7 @@ def _make_two_input_gate(name, const_num, coefficients):
             thr, cloud_key: VeylCloudKey, result: LweSampleArray,
             a: LweSampleArray, b: LweSampleArray,
             memory_pool=None):
+        _check_lwe_params(cloud_key.params.in_out_params, result, a, b)
         _bootstrap_linear_gate(
             thr, cloud_key, result, (a, b), gate_const, coefficients,
             memory_pool)
@@ -167,6 +169,7 @@ def gate_not(
     :param result: an empty ciphertext where the result will be stored.
     :param a: the source ciphertext.
     """
+    _check_lwe_params(cloud_key.params.in_out_params, result, a)
     check_shape(result, a)
     lwe_negate(thr, result, a)
 
@@ -186,6 +189,7 @@ def gate_copy(
     :param result: an empty ciphertext where the result will be stored.
     :param a: the source ciphertext.
     """
+    _check_lwe_params(cloud_key.params.in_out_params, result, a)
     check_shape(result, a)
     lwe_copy(thr, result, a)
 
@@ -213,7 +217,7 @@ def gate_constant(
     :param result: an empty ciphertext where the result will be stored.
     :param vals: a ``numpy.bool`` array (or anything castable to it) used to fill the ciphertext.
     """
-    _fill_constant(thr, result, _constant_phases(vals))
+    _fill_constant(thr, cloud_key, result, _constant_phases(vals))
 
 
 def _constant_phases(vals):
@@ -231,7 +235,8 @@ def _constant_phases(vals):
     return bool_to_t32(numpy.asarray(vals))
 
 
-def _fill_constant(thr, result, vals):
+def _fill_constant(thr, cloud_key, result, vals):
+    _check_lwe_params(cloud_key.params.in_out_params, result)
     check_shape(result, vals)
 
     if vals.ndim == 0:
@@ -281,6 +286,7 @@ def gate_mux(
     :param c: the ciphertext with the third argument.
     """
 
+    _check_lwe_params(cloud_key.params.in_out_params, result, a, b, c)
     check_shape(result, a, b, c)
 
     device_id = getattr(thr, 'device_id', None)
