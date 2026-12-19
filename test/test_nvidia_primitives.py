@@ -80,6 +80,7 @@ def test_nvidia_direct_accumulator_init_matches_shift_and_trivial(degree, all_po
     thr = NvidiaThread()
     rng = numpy.random.default_rng(degree)
     barb = numpy.arange(2 * degree, dtype=numpy.int32) if all_powers else rng.integers(0, 2 * degree, size=17, dtype=numpy.int32)
+    barb = numpy.append(barb, numpy.array([-5, 2 * degree + 5], numpy.int32))
     batch_shape, mu = barb.shape, numpy.int32(-0x3456789)
     bara = rng.integers(0, 2 * degree, size=batch_shape + (11,), dtype=numpy.int32)
     accum = cupy.empty(batch_shape + (2, degree), dtype=cupy.int32)

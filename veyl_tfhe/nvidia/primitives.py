@@ -273,7 +273,8 @@ extern "C" __global__ void init_blind_rotate_accumulator(
         }
         else
         {
-            int power = ((degree << 1) - barb[batch_idx]) % (degree << 1);
+            int mod = degree << 1;
+            int power = (mod - (barb[batch_idx] & (mod - 1))) & (mod - 1);
             bool negate = power < degree ? coeff_idx < power : coeff_idx >= power - degree;
             accum[idx] = negate ? (int)(0u - (unsigned int)mu) : mu;
         }
