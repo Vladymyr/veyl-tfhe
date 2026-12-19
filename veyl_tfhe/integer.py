@@ -229,6 +229,8 @@ class BitArray:
 
     def __post_init__(self):
         self.encoding = _as_encoding(self.encoding)
+        if isinstance(self.l1_norm, bool) or not isinstance(self.l1_norm, (int, numpy.integer)):
+            raise ValueError(f"l1_norm must be a nonnegative integer, got {self.l1_norm!r}")
         self.l1_norm = int(self.l1_norm)
         if self.l1_norm < 0:
             raise ValueError(f"l1_norm must be >= 0, got {self.l1_norm}")
@@ -357,7 +359,7 @@ def decrypt_signed_uint(
         ciphertext: BitArray,
         bit_width: int | None = None) -> numpy.ndarray:
     """Decrypt a :py:class:`BitArray` integer into unsigned NumPy integers."""
-    width = ciphertext.bit_width if bit_width is None else int(bit_width)
+    width = ciphertext.bit_width if bit_width is None else bit_width
     if width is None:
         raise ValueError("bit_width is required when decrypting an untyped BitArray")
     bits = decrypt_signed_bits(thr, secret_key, ciphertext)
@@ -467,7 +469,7 @@ class PlaintextSignedEvaluator:
         return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=int(bit_width))
 
     def decrypt_uint(self, arr: BitArray, bit_width: int | None = None) -> numpy.ndarray:
-        width = arr.bit_width if bit_width is None else int(bit_width)
+        width = arr.bit_width if bit_width is None else bit_width
         if width is None:
             raise ValueError("bit_width is required when decrypting an untyped BitArray")
         return combine_bits_to_uint(self.decrypt_bits(arr), width)

@@ -542,3 +542,22 @@ def test_boolean_mux_ripple_refresh(norms):
         assert ev.stats['waves'][0] == 3 * norms.count(2)
         decode = ev.decrypt_bits if op in (lt_uint, le_uint) else ev.decrypt_uint
         numpy.testing.assert_array_equal(decode(out), expected)
+
+
+@pytest.mark.parametrize('norm', [False, True, 1.9, -1])
+def test_invalid_l1_norm(norm):
+    with pytest.raises(ValueError, match='l1_norm'):
+        BitArray(numpy.zeros(1, dtype=numpy.int32), Encoding.SIGNED, l1_norm=norm)
+
+
+@pytest.mark.parametrize('width', [True, 1.5])
+def test_invalid_decrypt_width(monkeypatch, width):
+    from veyl_tfhe import integer
+
+    ev = PlaintextSignedEvaluator()
+    arr = ev.encrypt_uint([1], 1)
+    with pytest.raises(ValueError, match='bit_width'):
+        ev.decrypt_uint(arr, width)
+    monkeypatch.setattr(integer, 'decrypt_signed_bits', lambda *args: ev.decrypt_bits(arr))
+    with pytest.raises(ValueError, match='bit_width'):
+        integer.decrypt_signed_uint(None, None, arr, width)
