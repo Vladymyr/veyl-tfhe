@@ -791,6 +791,9 @@ def concatenate(lwe_sample_arrays, axis=0, out=None):
         raise ValueError("Need at least one ciphertext to concatenate")
 
     params = lwe_sample_arrays[0].params
+    if axis is None:
+        raise ValueError("concatenate requires an integer axis")
+    a_axis = axis - 1 if axis < 0 else axis
     lwes_a = [lwe.a for lwe in lwe_sample_arrays]
     lwes_b = [lwe.b for lwe in lwe_sample_arrays]
     lwes_cv = [lwe.current_variances for lwe in lwe_sample_arrays]
@@ -798,11 +801,11 @@ def concatenate(lwe_sample_arrays, axis=0, out=None):
         if out is None:
             out = LweSampleArray(
                 params,
-                cupy.concatenate(lwes_a, axis=axis),
+                cupy.concatenate(lwes_a, axis=a_axis),
                 cupy.concatenate(lwes_b, axis=axis),
                 cupy.concatenate(lwes_cv, axis=axis))
         else:
-            cupy.concatenate(lwes_a, axis=axis, out=out.a)
+            cupy.concatenate(lwes_a, axis=a_axis, out=out.a)
             cupy.concatenate(lwes_b, axis=axis, out=out.b)
             cupy.concatenate(lwes_cv, axis=axis, out=out.current_variances)
 

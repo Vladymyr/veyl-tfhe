@@ -62,16 +62,16 @@ def test_lwe_roll(thread, shift, axis):
     assert numpy.allclose(numpy.roll(src_cv, shift, roll_axis), res_cv)
 
 
-@pytest.mark.parametrize('axis', [0, 1])
+@pytest.mark.parametrize('axis', [-2, -1, 0, 1])
 @pytest.mark.parametrize('out_none', [False, True])
 def test_lwe_concatenate(thread, axis, out_none):
 
     params = VeylParameters(security_profile=None)
     lwe_params = params.in_out_params
 
-    if axis == 0:
+    if axis % 2 == 0:
         shapes = [(3, 4), (1, 4), (4, 4)]
-    elif axis == 1:
+    else:
         shapes = [(4, 3), (4, 1), (4, 4)]
 
     ciphertexts = [mock_ciphertext(thread, lwe_params, shape) for shape in shapes]
@@ -79,14 +79,14 @@ def test_lwe_concatenate(thread, axis, out_none):
     if out_none:
         out = None
     else:
-        out = mock_ciphertext(thread, lwe_params, (8, 4) if axis == 0 else (4, 8))
+        out = mock_ciphertext(thread, lwe_params, (8, 4) if axis % 2 == 0 else (4, 8))
 
     out = concatenate(ciphertexts, axis=axis, out=out)
 
-    ref_a = numpy.concatenate([ciphertext.a.get() for ciphertext in ciphertexts], axis=axis)
-    ref_b = numpy.concatenate([ciphertext.b.get() for ciphertext in ciphertexts], axis=axis)
+    ref_a = numpy.concatenate([ciphertext.a.get() for ciphertext in ciphertexts], axis=axis % 2)
+    ref_b = numpy.concatenate([ciphertext.b.get() for ciphertext in ciphertexts], axis=axis % 2)
     ref_cv = numpy.concatenate(
-        [ciphertext.current_variances.get() for ciphertext in ciphertexts], axis=axis)
+        [ciphertext.current_variances.get() for ciphertext in ciphertexts], axis=axis % 2)
 
     assert (out.a.get() == ref_a).all()
     assert (out.b.get() == ref_b).all()
@@ -132,3 +132,9 @@ def test_lwe_assign(thread, lwe_assign_test):
     assert (ct_dst.a.get() == ref_a).all()
     assert (ct_dst.b.get() == ref_b).all()
     assert numpy.allclose(ct_dst.current_variances.get(), ref_cv)
+
+
+def test_concatenate_requires_axis(thread):
+    ct = mock_ciphertext(thread, VeylParameters().in_out_params, (2,))
+    with pytest.raises(ValueError, match='integer axis'):
+        concatenate([ct], axis=None)
