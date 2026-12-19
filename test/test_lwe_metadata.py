@@ -78,3 +78,11 @@ def test_mismatched_params():
         stack([a, b], xp=numpy)
     with pytest.raises(ValueError, match='LWE parameters'):
         lwe_decrypt(None, a, LweKey(b.params, None))
+
+
+@pytest.mark.parametrize('size', [1, 3])
+def test_ciphertext_equality_requires_same_shape(size):
+    a, b = _sample((size,)), _sample((4,))
+    a.a.fill(0)
+    b.a.fill(0)
+    assert a != b

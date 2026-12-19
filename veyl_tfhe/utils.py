@@ -14,4 +14,4 @@ def arrays_equal(arr1, arr2):
     if not isinstance(arr2, numpy.ndarray):
         arr2 = arr2.get()
 
-    return (arr1 == arr2).all()
+    return numpy.array_equal(arr1, arr2)
