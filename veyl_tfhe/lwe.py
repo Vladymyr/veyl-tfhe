@@ -442,6 +442,12 @@ class LweSampleArray:
         file_obj = io.BytesIO(s)
         return cls.load(file_obj, thr)
 
+    def __reduce__(self):
+        if isinstance(self.a, numpy.ndarray):
+            return type(self), (self.params, self.a, self.b, self.current_variances)
+        return _restore_ciphertext, (
+            self.params, self.a.get(), self.b.get(), self.current_variances.get())
+
     def __eq__(self, other: 'LweSampleArray'):
         return (
             self.__class__ == other.__class__
@@ -449,6 +455,10 @@ class LweSampleArray:
             and arrays_equal(self.a, other.a)
             and arrays_equal(self.b, other.b)
             and arrays_equal(self.current_variances, other.current_variances))
+
+
+def _restore_ciphertext(params, a, b, variances):
+    return LweSampleArray(params, cupy.asarray(a), cupy.asarray(b), cupy.asarray(variances))
 
 
 class LweKeyswitchKey:

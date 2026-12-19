@@ -1,3 +1,4 @@
+import pickle
 import random
 import io
 
@@ -178,3 +179,13 @@ def test_vm_gate_broadcasting(context_and_key_pair):
     result_bits = ctx.decrypt(secret_key, result)
 
     assert (result_bits == reference).all()
+
+
+def test_pickle_pooled_ciphertext(context_and_key_pair):
+    ctx, secret_key, cloud_key = context_and_key_pair
+    vm = ctx.make_virtual_machine(cloud_key)
+    ct = vm.gate_not(ctx.encrypt(secret_key, [True, False, False]))
+    for sample in (ct, ct[::2]):
+        restored = pickle.loads(pickle.dumps(sample))
+        assert restored == sample
+        assert restored._memory_pool is None
