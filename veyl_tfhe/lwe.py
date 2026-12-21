@@ -717,21 +717,35 @@ def _lwe_keyswitch_tile(thr, result, ks, sample):
             device_id=getattr(thr, 'device_id', None))
 
 
+# Bounds the uploaded mask and its product with the key, not the ciphertext itself.
+_CRYPT_CHUNK_BYTES = 64 * 1024**2
+
+
+def _crypt_tiles(shape, mask_size):
+    tiles = _planner().batch_slices(shape, max(1, _CRYPT_CHUNK_BYTES // (8 * mask_size)))
+    # Logical order keeps the ciphertexts of a seeded generator independent of the chunk size.
+    return sorted(tiles, key=lambda index: [part.start or 0 for part in index])
+
+
+def _mask_key_product(mask, key):
+    # Unsigned arithmetic wraps modulo 2**32.
+    product = mask.view(cupy.uint32) * key.view(cupy.uint32)
+    return product.sum(axis=-1, dtype=cupy.uint32).view(cupy.int32)
+
+
 def lwe_encrypt(thr, rng, result: LweSampleArray, messages, noise: float, key: LweKey):
     """
     Encrypt a message with the secret key, with stdev `noise`.
     """
     with track_pooled_use(result):
-        noises_b = rand_gaussian_torus32(thr, rng, 0, noise, messages.shape)
-        noises_a = rand_uniform_torus32(thr, rng, messages.shape + (key.params.size,))
-        result.a[...] = noises_a
-        result.b[...] = _wrap_torus32(
-            cupy.asarray(messages, dtype=cupy.int64)
-            + cupy.asarray(noises_b, dtype=cupy.int64)
-            + (
-                cupy.asarray(noises_a, dtype=cupy.int64)
-                * cupy.asarray(key.key, dtype=cupy.int64)
-                ).sum(axis=-1, dtype=cupy.int64))
+        bodies = rand_gaussian_torus32(thr, rng, 0, noise, messages.shape)
+        bodies += cupy.asarray(messages, dtype=cupy.int32)
+        for index in _crypt_tiles(messages.shape, key.params.size):
+            tile = bodies[index]
+            mask = rand_uniform_torus32(thr, rng, tile.shape + (key.params.size,))
+            tile += _mask_key_product(mask, key.key)
+            result.a[(..., *index, slice(None))] = mask
+        result.b[...] = bodies
         result.current_variances.fill(noise**2)
 
 
@@ -741,13 +755,10 @@ def lwe_decrypt(thr, sample: LweSampleArray, key: LweKey):
     """
     _check_lwe_params(key.params, sample)
     with track_pooled_use(sample):
-        result = _wrap_torus32(
-            cupy.asarray(sample.b, dtype=cupy.int64)
-            - (
-                cupy.asarray(sample.a, dtype=cupy.int64)
-                * cupy.asarray(key.key, dtype=cupy.int64)
-                ).sum(axis=-1, dtype=cupy.int64))
-        return cupy.asnumpy(result)
+        phases = sample.b.copy()
+        for index in _crypt_tiles(sample.shape, key.params.size):
+            phases[index] -= _mask_key_product(sample.a[_mask_index(index)], key.key)
+        return cupy.asnumpy(phases)
 
 
 def lwe_noiseless_trivial(thr, result: LweSampleArray, mus):

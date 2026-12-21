@@ -1,7 +1,8 @@
 import pytest
 import numpy
 
-from veyl_tfhe.api_low_level import VeylParameters
+from veyl_tfhe import DeterministicRNG, lwe
+from veyl_tfhe.api_low_level import VeylParameters, VeylSecretKey, decrypt, encrypt
 from veyl_tfhe.lwe import LweSampleArray, concatenate
 from utils import get_test_array
 
@@ -138,3 +139,17 @@ def test_concatenate_requires_axis(thread):
     ct = mock_ciphertext(thread, VeylParameters().in_out_params, (2,))
     with pytest.raises(ValueError, match='integer axis'):
         concatenate([ct], axis=None)
+
+
+@pytest.mark.parametrize('shape', [(), (0,), (7,), (3, 5)])
+def test_crypt_chunks(thread, monkeypatch, shape):
+    params = VeylParameters(security_profile=None)
+    key = VeylSecretKey.from_rng(thread, params, DeterministicRNG(1))
+    bits = numpy.random.RandomState(2).randint(0, 2, shape).astype(bool)
+    whole = encrypt(thread, DeterministicRNG(3), key, bits)
+    # Two lanes per chunk.
+    monkeypatch.setattr(lwe, '_CRYPT_CHUNK_BYTES', 16 * params.in_out_params.size)
+    chunked = encrypt(thread, DeterministicRNG(3), key, bits)
+    assert chunked == whole
+    numpy.testing.assert_array_equal(decrypt(thread, key, chunked), bits)
+    numpy.testing.assert_array_equal(decrypt(thread, key, whole), bits)
