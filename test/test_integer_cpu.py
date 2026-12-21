@@ -1,5 +1,6 @@
 """CPU unit and exhaustive 8-bit functional tests for veyl_tfhe.integer."""
 
+import pickle
 from types import SimpleNamespace
 
 import numpy
@@ -25,13 +26,17 @@ from veyl_tfhe.integer import (
     bitwise_not,
     bitwise_or3,
     combine_bits_to_uint,
+    constant_uint,
     decode_bits_t32,
     encode_bits_t32,
     eq_uint,
     le_uint,
     lt_uint,
+    max_uint,
+    min_uint,
     mul_uint,
     phase_error_signed_torus,
+    select,
     signed_input_radius,
     signed_parity_lut,
     signed_sign_lut,
@@ -562,3 +567,141 @@ def test_invalid_decrypt_width(monkeypatch, width):
     monkeypatch.setattr(integer, 'decrypt_signed_bits', lambda *args: ev.decrypt_bits(arr))
     with pytest.raises(ValueError, match='bit_width'):
         integer.decrypt_signed_uint(None, None, arr, width)
+
+
+_ENCODINGS = (Encoding.SIGNED, Encoding.BOOLEAN)
+
+
+@pytest.mark.parametrize('cond_enc', _ENCODINGS)
+@pytest.mark.parametrize('a_enc', _ENCODINGS)
+@pytest.mark.parametrize('b_enc', _ENCODINGS)
+@pytest.mark.parametrize('out_enc', _ENCODINGS)
+@pytest.mark.parametrize('norms', [(1, 1, 1), (2, 2, 2), (2, 1, 2)])
+def test_select_truth_table(cond_enc, a_enc, b_enc, out_enc, norms):
+    ev = PlaintextSignedEvaluator()
+    c, a, b = (numpy.array(v, dtype=bool) for v in zip(*numpy.ndindex(2, 2, 2)))
+    cond, x, y = (ev.encrypt_bits(v, encoding=enc) for v, enc in ((c, cond_enc), (a, a_enc), (b, b_enc)))
+    for operand, norm in zip((cond, x, y), norms):
+        if operand.encoding is Encoding.BOOLEAN:  # only gate_mux makes noisier operands
+            operand.l1_norm = norm
+    out = select(ev, cond, x, y, output_encoding=out_enc)
+    assert out.encoding is out_enc and out.l1_norm == 1 and out.bit_width is None
+    numpy.testing.assert_array_equal(ev.decrypt_bits(out), numpy.where(c, a, b))
+    noisy = sum(x.l1_norm > 1 for x in (x, y))
+    assert ev.stats['waves'] == [noisy] * bool(noisy) + [1, 1]
+
+
+def test_exhaustive_min_max():
+    ev = PlaintextSignedEvaluator()
+    x, y = (v.ravel() for v in numpy.meshgrid(numpy.arange(32), numpy.arange(32)))
+    for a_enc in _ENCODINGS:
+        for b_enc in _ENCODINGS:
+            a, b = ev.encrypt_uint(x, 5, encoding=a_enc), ev.encrypt_uint(y, 5, encoding=b_enc)
+            for mode in ('ripple', 'tree'):
+                numpy.testing.assert_array_equal(
+                    ev.decrypt_uint(min_uint(ev, a, b, mode=mode)), numpy.minimum(x, y))
+                numpy.testing.assert_array_equal(
+                    ev.decrypt_uint(max_uint(ev, a, b, mode=mode)), numpy.maximum(x, y))
+    ev.reset_stats()
+    max_uint(ev, ev.encrypt_uint(x, 5), ev.encrypt_uint(y, 5))
+    assert ev.stats['waves'] == [1] * 5 + [5, 5] and ev.stats['max_gain_seen'] == 9
+
+
+@pytest.mark.parametrize('encoding', _ENCODINGS)
+@pytest.mark.parametrize('x_shape, y_shape', [((3,), ()), ((), (3,)), ((2, 1), (3,)), ((0,), (1,))])
+def test_public_operands_and_broadcasting(encoding, x_shape, y_shape):
+    ev = PlaintextSignedEvaluator()
+    rng = numpy.random.RandomState(1)
+    x, y = rng.randint(0, 16, x_shape), rng.randint(0, 16, y_shape)
+    a, b = ev.encrypt_uint(x, 4, encoding=encoding), ev.encrypt_uint(y, 4, encoding=encoding)
+    for op, expected in [
+            (add_uint, (x + y) & 15), (sub_uint, (x - y) & 15), (mul_uint, (x * y) & 15),
+            (min_uint, numpy.minimum(x, y)), (max_uint, numpy.maximum(x, y)),
+            (lambda ev, a, b: bitwise_gate(ev, 'xor', a, b), x ^ y),
+            (lambda ev, a, b: bitwise_or3(ev, a, b, 1), x | y | 1)]:
+        for left, right in ((a, b), (a, y), (x, b)):
+            result = ev.decrypt_uint(op(ev, left, right))
+            numpy.testing.assert_array_equal(result, expected)
+            assert result.shape == numpy.shape(expected)
+    for op, expected in ((lt_uint, x < y), (le_uint, x <= y), (eq_uint, x == y)):
+        for left, right in ((a, b), (a, y), (x, b)):
+            numpy.testing.assert_array_equal(ev.decrypt_bits(op(ev, left, right)), expected)
+
+
+def test_select_broadcasts_over_batch_axes():
+    ev = PlaintextSignedEvaluator()
+    # The condition length equals the bit width, which must not matter.
+    cond = numpy.array([True, False, True, False])
+    out = select(ev, ev.encrypt_bits(cond), ev.encrypt_uint([9], 4), 3)
+    numpy.testing.assert_array_equal(ev.decrypt_uint(out), numpy.where(cond, 9, 3))
+    table = ev.encrypt_uint(numpy.arange(8).reshape(2, 4), 4)
+    out = select(ev, ev.encrypt_bits([[True], [False]]), table, 0)
+    numpy.testing.assert_array_equal(ev.decrypt_uint(out), [[0, 1, 2, 3], [0, 0, 0, 0]])
+    bits = select(ev, ev.encrypt_bits(cond), ev.encrypt_bits(True), False)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(bits), cond)
+
+
+def test_public_operand_errors():
+    ev = PlaintextSignedEvaluator()
+    a, bit = ev.encrypt_uint([1, 2], 4), ev.encrypt_bits([True, False])
+    for value in (16, -1, 1.5, True, 'x'):
+        with pytest.raises(ValueError):
+            add_uint(ev, a, value)
+    with pytest.raises(ValueError, match='booleans'):
+        bitwise_gate(ev, 'and', bit, 1)
+    with pytest.raises(TypeError, match='BitArray'):
+        add_uint(ev, 1, 2)
+    with pytest.raises(ValueError, match=r'shapes: \(2,\) vs \(3,\)'):
+        add_uint(ev, a, [1, 2, 3])
+    with pytest.raises(ValueError, match='bit_width'):
+        add_uint(ev, a, ev.encrypt_uint([1, 2], 5))
+    with pytest.raises(ValueError, match='cond'):
+        select(ev, a, a, a)
+    with pytest.raises(ValueError, match='cond'):
+        select(ev, True, a, a)
+    with pytest.raises(TypeError, match='constant_uint'):
+        select(ev, bit, 1, 0)
+    numpy.testing.assert_array_equal(
+        ev.decrypt_uint(select(ev, bit, constant_uint(ev, 1, 4), 0)), [1, 0])
+    assert bitwise_gate(ev, 'and', ev.encrypt_bits([]), []).shape == (0,)
+    with pytest.raises(ValueError, match='shapes'):
+        select(ev, ev.encrypt_bits([True] * 3), a, a)
+    with pytest.raises(ValueError):
+        constant_uint(ev, 4, 2)
+
+
+def _host_ciphertext(shape):
+    params = VeylParameters(security_profile='integer-128').in_out_params
+    arrays = [numpy.zeros(shape + tail, dtype).view(_GettableArray) for tail, dtype in (
+        ((params.size,), numpy.int32), ((), numpy.int32), ((), numpy.float32))]
+    return veyl_tfhe.LweSampleArray(params, *arrays)
+
+
+class _GettableArray(numpy.ndarray):
+    def get(self):
+        return numpy.asarray(self)
+
+
+@pytest.mark.parametrize('encoding, norm, width', [
+    (Encoding.SIGNED, 1, 4), (Encoding.BOOLEAN, 2, 4), (Encoding.SIGNED, 0, None)])
+def test_bit_array_round_trip(encoding, norm, width):
+    thread = SimpleNamespace(to_device=lambda array: array.view(_GettableArray))
+    data = BitArray(_host_ciphertext((3, 4)), encoding, l1_norm=norm, bit_width=width)
+    loaded = BitArray.loads(data.dumps(), thread)
+    assert (loaded.encoding, loaded.l1_norm, loaded.bit_width) == (encoding, norm, width)
+    assert loaded.data == data.data
+
+
+def test_bit_array_rejects_other_data():
+    thread = SimpleNamespace(to_device=numpy.asarray)
+    ciphertext = _host_ciphertext((3,))
+    with pytest.raises(ValueError, match='BitArray.dump'):
+        BitArray.loads(ciphertext.dumps(), thread)
+    with pytest.raises(ValueError, match='LweParams'):
+        veyl_tfhe.LweSampleArray.loads(BitArray(ciphertext, Encoding.SIGNED).dumps(), thread)
+    for header in (('veyl-tfhe-bit-array', 2, 'signed', 1, None),
+                   ('veyl-tfhe-bit-array', 1, 'other', 1, None),
+                   ('veyl-tfhe-bit-array', 1, 'signed', -1, None),
+                   ('veyl-tfhe-bit-array', 1, 'signed', 1, 4)):
+        with pytest.raises(ValueError):
+            BitArray.loads(pickle.dumps(header) + ciphertext.dumps(), thread)

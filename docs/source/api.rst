@@ -141,6 +141,14 @@ Signed-bit integers
 
 .. autofunction:: veyl_tfhe.integer.mul_uint
 
+.. autofunction:: veyl_tfhe.integer.min_uint
+
+.. autofunction:: veyl_tfhe.integer.max_uint
+
+.. autofunction:: veyl_tfhe.integer.select
+
+.. autofunction:: veyl_tfhe.integer.constant_uint
+
 .. autofunction:: veyl_tfhe.integer.bitwise_gate
 
 .. autofunction:: veyl_tfhe.integer.to_encoding

@@ -24,7 +24,10 @@ from veyl_tfhe.integer import (
     eq_uint,
     le_uint,
     lt_uint,
+    max_uint,
+    min_uint,
     mul_uint,
+    select,
     sub_uint,
     )
 from veyl_tfhe.nvidia import planner
@@ -235,6 +238,34 @@ def test_gpu_add_mux_outputs(integer_context_and_keys):
     mux = vm.gate_mux(bits, bits, bits)
     a = BitArray.from_boolean_ciphertext(mux, l1_norm=2, bit_width=3)
     numpy.testing.assert_array_equal(decrypt_signed_uint(ctx.thread, sk, add_uint(ev, a, a)), [2])
+
+
+def test_gpu_select_min_max_and_public_operands(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    rng = numpy.random.RandomState(7)
+    x, y, cond = rng.randint(0, 256, (2, 3)), rng.randint(0, 256, 3), rng.randint(0, 2, (2, 1)).astype(bool)
+    signed = encrypt_signed_uint(ctx.thread, ctx.rng, sk, x, 8)
+    boolean = encrypt_signed_uint(ctx.thread, ctx.rng, sk, y, 8, encoding=Encoding.BOOLEAN)
+    bit = encrypt_signed_bits(ctx.thread, ctx.rng, sk, cond)
+
+    def check(result, expected):
+        decrypt = decrypt_signed_bits if result.bit_width is None else decrypt_signed_uint
+        numpy.testing.assert_array_equal(decrypt(ctx.thread, sk, result), expected)
+
+    check(select(ev, bit, signed, boolean), numpy.where(cond, x, y))
+    check(select(ev, bit, 200, signed, output_encoding='boolean'), numpy.where(cond, 200, x))
+    check(min_uint(ev, signed, boolean), numpy.minimum(x, y))
+    check(max_uint(ev, boolean, 100), numpy.maximum(y, 100))
+    check(add_uint(ev, signed, 77), (x + 77) % 256)
+    check(sub_uint(ev, [5, 6, 7], signed), (numpy.array([5, 6, 7]) - x) % 256)
+    check(lt_uint(ev, signed, 100), x < 100)
+    check(mul_uint(ev, boolean, 10), (y * 10) % 256)
+
+    total = add_uint(ev, signed, boolean)
+    restored = ctx.load_integer(total.dumps())
+    assert (restored.encoding, restored.l1_norm, restored.bit_width) == (Encoding.SIGNED, 1, 8)
+    check(max_uint(ev, restored, 0), (x + y) % 256)
 
 
 def test_closed_context_rejects_evaluator(integer_context_and_keys):

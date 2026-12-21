@@ -106,6 +106,28 @@ with veyl_tfhe.Context() as ctx:
 The functions encode each bit with a signed amplitude. The integer itself is
 unsigned, so eight-bit addition wraps modulo 256.
 
+| Operation | Function |
+| --- | --- |
+| Add, subtract, multiply | `add_uint`, `sub_uint`, `mul_uint` |
+| Compare | `lt_uint`, `le_uint`, `eq_uint` |
+| Minimum, maximum | `min_uint`, `max_uint` |
+| Choose by an encrypted bit | `select(evaluator, cond, if_true, if_false)` |
+
+Operands follow NumPy broadcasting rules. One operand can be a public integer
+or array, which the evaluator can read. A public value must fit the bit width.
+For example, `256` or `-1` with eight-bit operands raises `ValueError`. If both
+branches of `select` are public, wrap one with
+`constant_uint(evaluator, value, bit_width)`. This continues the example above:
+
+```python
+    over_limit = integer.lt_uint(evaluator, 100, lhs)
+    capped = integer.select(evaluator, over_limit, 100, lhs)  # same as min_uint
+    print(integer.decrypt_signed_uint(ctx.thread, secret_key, capped))  # [100]
+```
+
+Use `dumps()` and `ctx.load_integer()` to send encrypted integers between
+processes. They keep the bit width and encoding with the ciphertext.
+
 ## Parameters and GPU memory
 
 The named profiles use a degree-2048 ring. Their names describe a modeled

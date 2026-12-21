@@ -391,6 +391,22 @@ class Context:
             else:
                 return LweSampleArray.load(file_or_bytestring, self.thread)
 
+    def load_integer(self, file_or_bytestring):
+        """
+        Load encrypted integers or bits (a :py:class:`~veyl_tfhe.integer.BitArray` object)
+        serialized with :py:meth:`BitArray.dump <veyl_tfhe.integer.BitArray.dump>` or
+        :py:meth:`BitArray.dumps <veyl_tfhe.integer.BitArray.dumps>`
+        into the context memory space.
+
+        :returns: a :py:class:`~veyl_tfhe.integer.BitArray` object
+        """
+        self._check_open()
+        from .integer import BitArray
+
+        if isinstance(file_or_bytestring, bytes):
+            return BitArray.loads(file_or_bytestring, self.thread)
+        return BitArray.load(file_or_bytestring, self.thread)
+
     def load_secret_key(self, file_or_bytestring):
         """
         Load a secret key (a :py:class:`VeylSecretKey` object) serialized with
