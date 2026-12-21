@@ -1,5 +1,34 @@
 # Release notes
 
+## 0.4.0
+
+Security:
+
+- Loading a key or ciphertext file no longer runs code from the file. The `load`
+  and `loads` methods accept only parameters, arrays and plain values. They also
+  check parameters, array types and cloud key dimensions. The file format did
+  not change.
+
+Integers:
+
+- `select`, `min_uint` and `max_uint`.
+- Integer operations accept public integers and arrays as operands and broadcast
+  batch shapes. `constant_uint` wraps public values explicitly.
+- `BitArray.dump`, `dumps`, `load` and `loads`, and `Context.load_integer`, keep
+  the encoding, bit width and noise count with the ciphertext.
+- An integer evaluator raises `RuntimeError` after its `Context` closes.
+
+Other changes:
+
+- Encryption and decryption work in chunks. Encrypting 40,000 bits on a GTX
+  1650 Ti went from 468 to 146 ms, and the device memory peak from 910 to
+  216 MiB.
+- Large reads of operating system randomness use up to four threads. This also
+  shortens key generation.
+- Missing CUDA packages and driver errors have their own messages instead of
+  `No NVIDIA CUDA devices found`. The exception is still a `ValueError`.
+- Gates accept operands with axes of size 1 for a larger `dest`, as documented.
+
 ## 0.3.0
 
 Correctness:
