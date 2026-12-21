@@ -4,7 +4,7 @@ from pathlib import Path
 import pickle
 import subprocess
 import sys
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -22,17 +22,38 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 def test_api_aliases_select_nvidia(monkeypatch, api):
     thread = SimpleNamespace(nvidia_backend=True, close=Mock())
     selected = SimpleNamespace(Thread=SimpleNamespace(create=Mock(return_value=thread)))
-    monkeypatch.setattr(api_module, '_get_nvidia_api_if_available', lambda: selected)
+    monkeypatch.setattr(api_module, '_get_nvidia_api', lambda: selected)
     with veyl_tfhe.Context(api=api, enable_memory_pool=False) as ctx:
         assert ctx.thread is thread
     thread.close.assert_called_once_with()
 
 
+def _nvidia_module(device_count):
+    module = ModuleType('veyl_tfhe.nvidia')
+    module.NvidiaAPI = object
+    module.NvidiaRuntime = SimpleNamespace(device_count=device_count)
+    return module
+
+
 @pytest.mark.parametrize('api', [None, 'NVIDIA', 'CUDA'])
-def test_missing_nvidia_raises(monkeypatch, api):
-    monkeypatch.setattr(api_module, '_get_nvidia_api_if_available', lambda: None)
+def test_missing_device(monkeypatch, api):
+    monkeypatch.setitem(sys.modules, 'veyl_tfhe.nvidia', _nvidia_module(lambda: 0))
     with pytest.raises(ValueError, match='No NVIDIA CUDA devices found'):
         veyl_tfhe.Context(api=api)
+
+
+def test_driver_failure_cause(monkeypatch):
+    count = Mock(side_effect=RuntimeError('no driver'))
+    monkeypatch.setitem(sys.modules, 'veyl_tfhe.nvidia', _nvidia_module(count))
+    with pytest.raises(ValueError, match='No NVIDIA CUDA devices found: no driver'):
+        veyl_tfhe.Context()
+
+
+def test_missing_cuda_packages(monkeypatch):
+    count = Mock(side_effect=ModuleNotFoundError("No module named 'cuda'"))
+    monkeypatch.setitem(sys.modules, 'veyl_tfhe.nvidia', _nvidia_module(count))
+    with pytest.raises(ValueError, match=r"veyl-tfhe\[nvidia\].*No module named 'cuda'"):
+        veyl_tfhe.find_devices()
 
 
 @pytest.mark.parametrize('api', ['OpenCL', 'ocl', 'invalid'])
@@ -41,7 +62,7 @@ def test_unknown_api_fails_before_device_access(monkeypatch, api, source):
     def fail():
         pytest.fail('Invalid API must fail before device access')
 
-    monkeypatch.setattr(api_module, '_get_nvidia_api_if_available', fail)
+    monkeypatch.setattr(api_module, '_get_nvidia_api', fail)
     options = {'thread': object()} if source == 'thread' else {}
     if source == 'device':
         options['device_id'] = object()

@@ -45,15 +45,19 @@ class NvidiaDeviceID:
             api=self.api_name, platform=self.platform_name, device=self.device_name)
 
 
-def _get_nvidia_api_if_available():
+def _get_nvidia_api():
     try:
         from .nvidia import NvidiaAPI, NvidiaRuntime
-
-        if NvidiaRuntime.device_count() > 0:
-            return NvidiaAPI()
-    except Exception:
-        return None
-    return None
+        device_count = NvidiaRuntime.device_count()
+    except ImportError as error:
+        raise ValueError(
+            "The CUDA packages are missing or could not be loaded. Install them with "
+            f"python -m pip install 'veyl-tfhe[nvidia]'. Cause: {error}") from error
+    except Exception as error:
+        raise ValueError(f"No NVIDIA CUDA devices found: {error}") from error
+    if device_count <= 0:
+        raise ValueError("No NVIDIA CUDA devices found")
+    return NvidiaAPI()
 
 
 def _validate_api_name(api):
@@ -63,10 +67,7 @@ def _validate_api_name(api):
 
 def _get_api_object(api):
     _validate_api_name(api)
-    nvidia_api = _get_nvidia_api_if_available()
-    if nvidia_api is None:
-        raise ValueError("No NVIDIA CUDA devices found")
-    return nvidia_api
+    return _get_nvidia_api()
 
 
 def find_devices(api=None,
