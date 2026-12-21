@@ -7,7 +7,8 @@ import math
 import numpy
 import random
 
-from os import urandom
+from concurrent.futures import ThreadPoolExecutor
+from os import cpu_count, urandom
 
 from .numeric_functions import Torus32, Int32
 
@@ -18,6 +19,26 @@ MantissaInt = numpy.dtype('uint64') # an integer type that fits all possible man
 
 BPF = numpy.finfo(Float).nmant + 1 # mantissa size + the implicit constant bit
 RECIP_BPF = 2**(-BPF)
+
+
+_RANDOM_CHUNK_BYTES = 4 * 1024**2
+
+
+def _random_bytes(size):
+    """Return ``size`` bytes from the operating system as a ``uint8`` array."""
+    if size <= _RANDOM_CHUNK_BYTES:
+        return numpy.frombuffer(urandom(size), numpy.uint8)
+    result = numpy.empty(size, numpy.uint8)
+
+    def fill(start):
+        stop = min(start + _RANDOM_CHUNK_BYTES, size)
+        result[start:stop] = numpy.frombuffer(urandom(stop - start), numpy.uint8)
+
+    # The system call releases the interpreter lock.
+    with ThreadPoolExecutor(min(4, cpu_count() or 1)) as executor:
+        for _ in executor.map(fill, range(0, size, _RANDOM_CHUNK_BYTES)):
+            pass  # Raises the error of a failed chunk.
+    return result
 
 
 class DeterministicRNG:
@@ -52,14 +73,14 @@ class SecureRNG:
     def uniform_bool(self, shape):
         length = math.prod(shape)
         nbytes = (length + 7) // 8
-        random_bytes = numpy.frombuffer(urandom(nbytes), numpy.uint8)
+        random_bytes = _random_bytes(nbytes)
         random_bits = numpy.unpackbits(random_bytes)[:length]
         return random_bits.reshape(shape).astype(Int32)
 
     def uniform_torus32(self, shape):
         length = math.prod(shape)
         nbytes = length * numpy.dtype(Int32).itemsize
-        return numpy.frombuffer(urandom(nbytes), Int32).reshape(shape)
+        return _random_bytes(nbytes).view(Int32).reshape(shape)
 
     def _uniform_float(self, length):
         """
@@ -72,7 +93,7 @@ class SecureRNG:
         # (and they are uniformly distributed).
 
         nbytes = length * MantissaInt.itemsize
-        mantissa_bits = numpy.frombuffer(urandom(nbytes), MantissaInt)
+        mantissa_bits = _random_bytes(nbytes).view(MantissaInt)
 
         # We want an open interval, so we want to exclude 0 without using rejection sampling.
         # To do that, we drop an additional bit from our generated integer,
