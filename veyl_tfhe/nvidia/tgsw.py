@@ -14,6 +14,7 @@ import weakref
 import numpy
 
 from .._env import env_flag_enabled, env_flag_strict_on, env_int, env_mode_with_fallback
+from .._serialization import load_array, load_object
 from ._workspace import monolithic_variant, workspace_cache_budget_bytes
 from .config import RingConfig
 from .key_layout import convert_key_layout, natural_host_coeffs
@@ -55,6 +56,7 @@ from .streams import (
     stream_key_for,
     )
 
+from ..tgsw import TGswParams
 from ..transform import ntt_cpu
 
 
@@ -4503,7 +4505,7 @@ class NvidiaTransformedTGswSampleArray:
 
     @classmethod
     def load(cls, file_obj, *, to_device: bool = True):
-        first = pickle.load(file_obj)
+        first = load_object(file_obj)
         if isinstance(first, tuple) and len(first) == 3 and first[0] == _TGSW_FIELD_MARKER_TAG:
             version, raw_field = first[1], first[2]
             if version != _TGSW_FIELD_FORMAT_VERSION:
@@ -4511,11 +4513,13 @@ class NvidiaTransformedTGswSampleArray:
                     f"Unsupported serialized TGSW field format version {version!r} for "
                     f"{raw_field!r}; expected {_TGSW_FIELD_FORMAT_VERSION} (regenerate the key)")
             ntt_field = normalize_ntt2048_field(raw_field)
-            params = pickle.load(file_obj)
+            params = load_object(file_obj)
         else:
             ntt_field = NTT2048_FIELD_GOLDILOCKS
             params = first
-        coeffs = pickle.load(file_obj)
+        if not isinstance(params, TGswParams):
+            raise ValueError(f"Expected TGswParams for a bootstrap key, got {type(params).__name__}")
+        coeffs = load_array(file_obj, numpy.uint64)
         ring = RingConfig(params.tlwe_params.polynomial_degree, coeff_dtype=numpy.int64)
 
         if to_device and cupy is not None:

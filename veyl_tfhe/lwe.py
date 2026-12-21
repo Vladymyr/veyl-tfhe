@@ -15,6 +15,7 @@ from ._keygen import (
     KEYSWITCH_CHUNK_BYTES, keygen_chunk_size, keygen_scratch, keyswitch_chunk_row_bytes,
     seeded_keyswitch_enabled,
 )
+from ._serialization import load_array, load_object
 from .lwe_cpu import _validate_keyswitch_decomp
 from .memory_management import record_pooled_sample_use, track_pooled_use
 from .utils import arrays_equal
@@ -156,6 +157,16 @@ class LweParams:
         return hash((self.__class__, self.size, self.min_noise, self.max_noise))
 
 
+def _check_loaded_params(params, owner):
+    if not isinstance(params, LweParams):
+        raise ValueError(f"Expected LweParams for {owner}, got {type(params).__name__}")
+    size, *noises = (getattr(params, name, None) for name in ('size', 'min_noise', 'max_noise'))
+    if type(size) is not int or size < 1 or not all(
+            isinstance(noise, (float, numpy.floating)) for noise in noises):
+        raise ValueError(f"Invalid LweParams for {owner}")
+    return params
+
+
 class LweKey:
 
     def __init__(self, params: LweParams, key):
@@ -183,12 +194,10 @@ class LweKey:
 
     @classmethod
     def load(cls, file_obj, thr):
-        params = pickle.load(file_obj)
-        if not isinstance(params, LweParams):
-            raise ValueError("Expected LweParams for an LWE key")
-        key = pickle.load(file_obj)
-        if not isinstance(key, numpy.ndarray) or key.shape != (params.size,) or key.dtype != numpy.int32:
-            raise ValueError("Invalid LWE key array")
+        params = _check_loaded_params(load_object(file_obj), "an LWE key")
+        key = load_array(file_obj, numpy.int32)
+        if key.shape != (params.size,):
+            raise ValueError(f"Invalid LWE key array: expected {params.size} values, got shape {key.shape}")
         return cls(params, thr.to_device(key))
 
     def __eq__(self, other: 'LweKey'):
@@ -430,14 +439,13 @@ class LweSampleArray:
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the NVIDIA thread ``thr`` to store arrays.
         """
-        return cls._load_arrays(file_obj, thr, pickle.load(file_obj))
+        return cls._load_arrays(file_obj, thr, load_object(file_obj))
 
     @classmethod
     def _load_arrays(cls, file_obj, thr, params):
-        a = thr.to_device(pickle.load(file_obj))
-        b = thr.to_device(pickle.load(file_obj))
-        current_variances = thr.to_device(pickle.load(file_obj))
-        return cls(params, a, b, current_variances)
+        _check_loaded_params(params, "a ciphertext")
+        arrays = [load_array(file_obj, dtype) for dtype in (Torus32, Torus32, ErrorFloat)]
+        return cls(params, *map(thr.to_device, arrays))
 
     @classmethod
     def loads(cls, s, thr):
@@ -547,13 +555,13 @@ class LweKeyswitchKey:
 
     @classmethod
     def load(cls, file_obj, thr):
-        header = pickle.load(file_obj)
+        header = load_object(file_obj)
         if isinstance(header, tuple):
             if header != SeededLweKeyswitchKey.format:
                 raise ValueError(f"Unknown seeded keyswitch key format {header!r}")
-            params = pickle.load(file_obj)
-            seed = thr.to_device(pickle.load(file_obj))
-            bodies = thr.to_device(pickle.load(file_obj))
+            params = _check_loaded_params(load_object(file_obj), "a key-switch key")
+            seed = thr.to_device(load_array(file_obj, numpy.uint32))
+            bodies = thr.to_device(load_array(file_obj, Torus32))
             return SeededLweKeyswitchKey(params, seed, bodies)
         return cls(LweSampleArray._load_arrays(file_obj, thr, header))
 

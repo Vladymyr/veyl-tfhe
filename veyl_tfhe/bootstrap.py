@@ -5,6 +5,7 @@ import numpy
 
 from ._env import env_flag_enabled
 from ._keygen import keygen_scratch
+from ._serialization import load_object
 from .cuda_env import thread_device as _thread_device
 from .memory_management import track_pooled_use
 from .numeric_functions import Torus32
@@ -130,8 +131,8 @@ class BootstrapKey:
 
     @classmethod
     def load(cls, file_obj, thr):
-        in_out_params = pickle.load(file_obj)
-        next_obj = pickle.load(file_obj)
+        in_out_params = load_object(file_obj)
+        next_obj = load_object(file_obj)
 
         if not isinstance(next_obj, tuple) or next_obj[:2] != _BOOTSTRAP_KEY_FORMAT_MARKER:
             raise ValueError(_UNSUPPORTED_KEY_ERROR)

@@ -19,7 +19,7 @@ and returns an encrypted answer. The client prints and verifies all eight
 truth-table rows. The example removes its temporary files when it finishes.
 
 To inspect the files between stages, run the commands below with fresh local
-directories. The files use pickle and must come from a trusted source:
+directories. See [the limits for files from other parties](../docs/security.md#serialized-data):
 
 ```bash
 python examples/encrypted_eligibility.py prepare --client-dir client --evaluator-dir evaluator

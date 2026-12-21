@@ -7,6 +7,7 @@ from types import ModuleType, SimpleNamespace
 import numpy
 import pytest
 
+from veyl_tfhe import api_low_level
 from veyl_tfhe import Context, VeylCloudKey, VeylParameters, VeylSecretKey, make_key_pair
 from veyl_tfhe.parameter_tuning import BALANCED_128, CONSERVATIVE_128, SECURITY_PROFILES, TFHE_RS_165
 
@@ -208,8 +209,17 @@ def test_key_and_ciphertext_loaders_preserve_stored_parameters(monkeypatch, prof
     cloud_thread = SimpleNamespace(nvidia_backend=True, device_id=1, to_device=upload)
     host_thread = SimpleNamespace(nvidia_backend=True, to_device=lambda array: array.view(_HostArray))
 
-    monkeypatch.setattr(VeylParameters, '__init__',
-                        lambda *a, **kw: pytest.fail('Loading stored data must not select current defaults'))
+    init = VeylParameters.__init__
+
+    def explicit_init(self, *args, **kwargs):
+        assert None not in args and kwargs.pop('security_profile') is None
+        assert len(args) == 6 and len(kwargs) == 3 and None not in kwargs.values(), \
+            'Loading stored data must not select current defaults'
+        init(self, *args, security_profile=None, **kwargs)
+
+    monkeypatch.setattr(VeylParameters, '__init__', explicit_init)
+    # The host arrays keep one row of each key to stay small.
+    monkeypatch.setattr(api_low_level, '_check_cloud_key', lambda *args: None)
     for obj in (secret, cloud, ciphertext):
         thread = cloud_thread if obj is cloud else host_thread
         if to_file:

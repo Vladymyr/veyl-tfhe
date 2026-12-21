@@ -144,9 +144,17 @@ python benchmarks/check_noise.py --integer --security-profile integer-128 --keys
 
 ## Serialized data
 
-Load keys and ciphertexts only from trusted sources: loaders use Python
-[`pickle`](https://docs.python.org/3/library/pickle.html), which can execute
-arbitrary code. Across processes, keep the secret key on the client and send
+Files use the Python [`pickle`](https://docs.python.org/3/library/pickle.html)
+format. The `load` and `loads` methods accept only parameters, NumPy arrays and
+plain values, so a file cannot run code through them. They also check parameters,
+array types and key dimensions. Do not open these files with `pickle.load`, which
+can run code from the file.
+
+The loaders do not limit memory use. An evaluator that accepts files from
+unknown clients must limit the file size and run in a process with a memory
+limit. Loading does not prove who made a file or that a ciphertext is valid.
+
+Across processes, keep the secret key on the client and send
 only the cloud key and ciphertexts to the evaluator. Stored objects embed their
 parameters; regenerate unsupported cloud key formats from a compatible secret
 key, and generate a new key pair and re-encrypt inputs when switching profiles.

@@ -4,6 +4,7 @@ import pickle
 
 import numpy
 
+from ._serialization import load_object
 from .numeric_functions import phase_to_t32
 from .parameter_tuning import recommended_decomposition_parameters, SECURITY_PROFILES
 from .lwe import LweParams, LweKey, LweSampleArray, lwe_encrypt, lwe_decrypt, LweKeyswitchKey
@@ -167,6 +168,38 @@ class VeylParameters:
             and self._effective_values() == other._effective_values())
 
 
+def _load_parameters(file_obj):
+    params = load_object(file_obj)
+    if not isinstance(params, VeylParameters):
+        raise ValueError(f"Expected VeylParameters for a key, got {type(params).__name__}")
+    try:
+        (transform_type, mask_size, degree, bs_length, bs_log2_base, ks_length,
+         lwe_dimension, lwe_noise, tlwe_noise) = params._effective_values()
+        # The constructor checks values that unpickling accepts as they are.
+        return VeylParameters(
+            transform_type, mask_size, degree, bs_length, bs_log2_base, ks_length,
+            security_profile=None, lwe_dimension=lwe_dimension,
+            lwe_noise_stddev=lwe_noise, tlwe_noise_stddev=tlwe_noise)
+    except (AttributeError, TypeError) as error:
+        raise ValueError("Invalid VeylParameters in the key") from error
+
+
+def _check_cloud_key(params, bootstrap_key, keyswitch_key):
+    # Kernels index both keys with sizes from the parameters.
+    tgsw_params = params.tgsw_params
+    tlwe_params = tgsw_params.tlwe_params
+    polynomials = tlwe_params.mask_size + 1
+    tgsw_shape = (params.in_out_params.size, polynomials, tgsw_params.decomp_length,
+                  polynomials, tlwe_params.polynomial_degree)
+    if (bootstrap_key.in_out_params != params.in_out_params
+            or bootstrap_key.tgsw.params != tgsw_params
+            or tuple(bootstrap_key.tgsw.storage.shape) != tgsw_shape):
+        raise ValueError("The bootstrap key does not match the cloud key parameters")
+    if ((keyswitch_key.input_size, keyswitch_key.decomp_length, keyswitch_key.output_size)
+            != (tlwe_params.extracted_lweparams.size, params.ks_decomp_length, params.in_out_params.size)):
+        raise ValueError("The key-switch key does not match the cloud key parameters")
+
+
 class VeylSecretKey:
     """
     A secret key for the FHE scheme.
@@ -215,9 +248,7 @@ class VeylSecretKey:
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the NVIDIA thread ``thr`` to store arrays.
         """
-        params = pickle.load(file_obj)
-        if not isinstance(params, VeylParameters):
-            raise ValueError("Expected VeylParameters for a secret key")
+        params = _load_parameters(file_obj)
         lwe_key = LweKey.load(file_obj, thr)
         if lwe_key.params != params.in_out_params:
             raise ValueError("Mismatched LWE parameters in secret key")
@@ -299,7 +330,7 @@ class VeylCloudKey:
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the NVIDIA thread ``thr`` to store arrays.
         """
-        params = pickle.load(file_obj)
+        params = _load_parameters(file_obj)
         device_id = getattr(thr, 'device_id', None)
         if device_id is None:
             device = contextlib.nullcontext()
@@ -309,6 +340,7 @@ class VeylCloudKey:
         with device:  # allocate both halves on the thread's device, not the current one
             bootstrap_key = BootstrapKey.load(file_obj, thr)
             keyswitch_key = LweKeyswitchKey.load(file_obj, thr)
+        _check_cloud_key(params, bootstrap_key, keyswitch_key)
         return cls(params, bootstrap_key, keyswitch_key)
 
     @classmethod
