@@ -1,71 +1,72 @@
 {
-  "generated_at_utc": "2026-12-03T15:59:23.524530+00:00",
-  "source_commit": "v0.1.0",
+  "generated_at_utc": "2026-12-21T23:12:30.831999+00:00",
+  "source_commit": "f4849a74540c5da7a473f393bea595c59e4f3a80",
   "source_dirty": false,
   "source_files_sha256": {
-    "veyl_tfhe/__init__.py": "d6164c3a66412d25477001c34442d8eff0e29738bd9d8a03f2715bf592efec9d",
+    "veyl_tfhe/__init__.py": "6cf21e0e954d4e28fba07abd6b817bb7dfbaed09d4e736b24d84fd7de034573a",
     "veyl_tfhe/_deferred_cleanup.py": "4db9f55bc1908f38474686c376807f1ad689d6dace3248ad32bdf306ef1a12d9",
-    "veyl_tfhe/_env.py": "e2fcf06141f019a081f8c8a6b5decdd46a6b3fc313e35b83dc4f5fbe81af9d23",
+    "veyl_tfhe/_env.py": "c63eb6877bb47b85713044765282a4708b31c8ae6b81b9e166dc6a02db2c5d05",
     "veyl_tfhe/_keygen.py": "bb08b5722cdc6ddec2f2db5ea81be19b67612d8978a3f9f90c7ed615182855ec",
-    "veyl_tfhe/api_high_level.py": "6ffe684b7de0cf6b1560caba37396439bc3a2ca0cb1110a0800c0c81a6852876",
-    "veyl_tfhe/api_low_level.py": "3d0bb85e62ab1cb7af312b5438917ddeb1df269f748c1e1f193968eee5731cff",
-    "veyl_tfhe/bootstrap.py": "74b609631cd41651ee289665c1dc271929d5c5a730313f93370184f49f8539ac",
-    "veyl_tfhe/cuda_env.py": "f88b20a4d6c1f6aec944b9577246011ee009c4b06b4eb72670c4566b72e2a10a",
+    "veyl_tfhe/_serialization.py": "a6418842feb5651c89f67b2868ddf31cde122e5bceacb8152ee8eb32b449ae9e",
+    "veyl_tfhe/api_high_level.py": "fb092a8ca30a5b83e7b13219f0e242a432f815102a5a5515aa73da5768119646",
+    "veyl_tfhe/api_low_level.py": "55c25c410da3c9c64d89377773243b88e0000a0845d20ccb1b7681b2fd08f94a",
+    "veyl_tfhe/bootstrap.py": "c1e35a9770d01713cadab8d40dec06820470f5ed70ed9191dc58d5055dd531e8",
+    "veyl_tfhe/cuda_env.py": "c06ada4509f6581ead84c9f04bcea1bfb929d8266a16f388266ba8c9d25b1a25",
     "veyl_tfhe/experimental/__init__.py": "376bd93c30bc215cc3143668c797c3f665715feef7cc7222aa19f4d75c79f5e2",
-    "veyl_tfhe/experimental/multibit.py": "6c7f3f3f216be73101c27c01dce5862cb3660f37d8d2868c077af2b045bb5047",
-    "veyl_tfhe/gates.py": "3a048522e8d9e4b4c4eb85b7942528b043181058fc7ad165416bb260ecb21e2a",
-    "veyl_tfhe/integer.py": "afdff284c6e7ce1e828c491405a5bf85e7b6c5819450cee8c3e760096877e014",
-    "veyl_tfhe/lwe.py": "764930334b6e80e2c8df6415d296e0fddfaac43219220c798389172fa1f83762",
+    "veyl_tfhe/experimental/multibit.py": "8f4b7d1b6c3db659297daa7160f5efb6a8b7f4fbb1c59002d8aa7b969d3716a9",
+    "veyl_tfhe/gates.py": "0e042b5afc1e5f013f1aa9d93434ac4d95c2a7af0cba66f99aebf4714dbab0fd",
+    "veyl_tfhe/integer.py": "e7c1d7a2ce0d9f29d3199cbb7f2b212d19609c55efdc98be1320115e9a6ecbaf",
+    "veyl_tfhe/lwe.py": "803062226dfaea1926d8a574ac5c8c3e77cdbd02d2dd10d2bac20b7d943599fa",
     "veyl_tfhe/lwe_cpu.py": "430c81b0a20b2029e098184cbbaa1c67b05bb8b402a6ff014f75bc162198baef",
-    "veyl_tfhe/memory_management.py": "e56937ff9e402f20a90fa0b8455f8dc7a04df2e8a5145e9f16b7ca0dc4b0b55f",
+    "veyl_tfhe/memory_management.py": "7ee5d17269bbc6e986ce5443cbf6b687450df66c1b095eb8c826946ba07094a0",
     "veyl_tfhe/numeric_functions.py": "689a5f211806d5473b4f950689259e7f8f61c6d33a9f4c1ef749f5a91bdb684d",
     "veyl_tfhe/numeric_functions_cpu.py": "221f72b7e0b3ab64735e4edea91b37849352ebe45465f4e584ac80f6a721352c",
-    "veyl_tfhe/nvidia/__init__.py": "6049e1da6390f49b8ccd8d975ef17728eda5f51157160320e98cfd1676902462",
-    "veyl_tfhe/nvidia/_driver.py": "70c471dfba113b6e07028a29aabadfd5a81696b023dac0acbdc950a6bf7b654e",
-    "veyl_tfhe/nvidia/_workspace.py": "43daa6da4193b69b1d34fe17410559de95263758dabe7120df72939c80514412",
-    "veyl_tfhe/nvidia/config.py": "b524547b4a2b4e333f2ded5eb61c18a6760e58c3214be8d14610caa91d49fce4",
-    "veyl_tfhe/nvidia/fft.py": "f161e1d1372066e2ba4c75c830be0af179291eee556684c74004764fb31a2bba",
+    "veyl_tfhe/nvidia/__init__.py": "4ea758974a5d3a7f17e3a98963df0e0d6860c66b7d6bfcf5007ddb265a23740c",
+    "veyl_tfhe/nvidia/_driver.py": "2bcf3530acdceb5dd31a060fa4adcae2d2c4b5de7a7670b4169e419c80be10f7",
+    "veyl_tfhe/nvidia/_workspace.py": "4ebd4d3409eb431594b48f10df46e091fad60dd19dccd1647841bceafc4e739b",
+    "veyl_tfhe/nvidia/config.py": "c72962218df0eb46198f431f9a5310949beb9869fba16b4b0672681aa2a12795",
+    "veyl_tfhe/nvidia/fft.py": "f0dc1dd8a6167ae271533d1c300375465b2117bbfa4604c85aa5368a2828ba60",
     "veyl_tfhe/nvidia/field_arithmetic.py": "6dd7179241445935740ce2fe2fa9baf88d0210efc63666a5f71496165fb3086d",
-    "veyl_tfhe/nvidia/key_layout.py": "a3b77abdbddc44e332f5feaf87a0d5cede1306b21b2e2bc642ca5ad69d476e0c",
+    "veyl_tfhe/nvidia/key_layout.py": "8c5841a8dc16d21e6839b60805d4bb78e67751f1f52dba759caeef7fc45eb951",
     "veyl_tfhe/nvidia/naf.py": "f1337620b79372f82d13ac80791cc0e0d790b9bee637aacc11cf6ae26f4c4cec",
-    "veyl_tfhe/nvidia/ntt.py": "42b054f80416ed772acb6c60e6c1c7bf4085b32835c97e237fcc7388f184db84",
-    "veyl_tfhe/nvidia/ntt1024_core.py": "55679d8569a29ae2d1d9cf3415e41c70086fa3c770b7e665e9f7b8490aada102",
-    "veyl_tfhe/nvidia/ntt2048_core.py": "5a6840cc38b00a5a167e99c89f5f3e9baeb699cc4ecb8e5ee28c2069acd85faa",
-    "veyl_tfhe/nvidia/ntt2048_crt.py": "3adebe0032f954e8cf4d99290fb307d1da692ae4b58430a0f8c8543b9263e545",
+    "veyl_tfhe/nvidia/ntt.py": "a18d34aae1f1dadb0403b7f84364c160783f5dd042012ca33edb410b3f541fe0",
+    "veyl_tfhe/nvidia/ntt1024_core.py": "d57a36d0c85a5071dca4f6494c498ace967fd86fc5f357496182b9456eb60ad8",
+    "veyl_tfhe/nvidia/ntt2048_core.py": "7eda587f559780bdad2633af43ac30ab4fa962501a734bff3b1be9507c8c1d08",
+    "veyl_tfhe/nvidia/ntt2048_crt.py": "6ba995b9be2a6c5fbd5080f5d7351e067cc810953079bc0ee269718ab3874950",
     "veyl_tfhe/nvidia/ntt_large_core.py": "27235e7305b8006db7e08337d887525911d13f4ea7b8f6aee86983491c394ce7",
-    "veyl_tfhe/nvidia/planner.py": "e317c1c42ad58cde8d715e22aced05cff5375924fd328f26849487cfe967ef61",
-    "veyl_tfhe/nvidia/primitives.py": "286dcb55c32daa862d1c25582a62a67e9caf4dc76196423c315bcc34a32e72ea",
+    "veyl_tfhe/nvidia/planner.py": "ba6ea73048d5544e763f670ba7269e150274eb0245718b0e96d2d75531f9cfd4",
+    "veyl_tfhe/nvidia/primitives.py": "10d2a8c7b7518d2d5cd12d37109d6734394b07a1c5ab2a3563f2c3b293813ab4",
     "veyl_tfhe/nvidia/profiling.py": "3caf2228e8c488243c66764d21967bc61ebeaa010c310df667852324f8d2275b",
-    "veyl_tfhe/nvidia/runtime.py": "bb94bbb852fca66740567ac5459094dc4e841bf965f2a16240c9174eeaddef88",
-    "veyl_tfhe/nvidia/seeded_keyswitch.py": "5b0a75e1a5e60ded60408792475038905f087c67b423abb23c2528880e2a2e97",
-    "veyl_tfhe/nvidia/streams.py": "58fa56bd654918f4c75dae0d4cce1dc78d2ed593d6231934f6e86bf921e43dd8",
-    "veyl_tfhe/nvidia/tgsw.py": "cea7eb87e8a59d385a98df2bf85bc2746556b139c43c9bbe6ec9fd5d427b8bc4",
+    "veyl_tfhe/nvidia/runtime.py": "2853546e157a7a221cd7c17f5fb0d9acff36ec83ab3d70dd1f94099a8bd9dce3",
+    "veyl_tfhe/nvidia/seeded_keyswitch.py": "257afe9fa9b204b62b65c4b7683232943f04ebed232b73de06163d3babb5b306",
+    "veyl_tfhe/nvidia/streams.py": "14abc96a2c290f39e95d371ded33650a6c99ec26f8e390a2d9d26ebbe76fd473",
+    "veyl_tfhe/nvidia/tgsw.py": "48a1a3c4329ceacb8cf248c67d31885c35c483b70e0eb1e4bc225ce9e9735821",
     "veyl_tfhe/nvidia/thread.py": "66d08280120254b49821d7be08f2c5864ef0c349bb5992e98233e54f8593caec",
-    "veyl_tfhe/operators_integer.py": "0a39245074aa6a9490a2e0f6d1fc9348049c31883ab45f9f8f862742867ad86a",
-    "veyl_tfhe/parameter_tuning.py": "3903c6d24a21d79cb4313d90cfddd6bcd7060856fb4929528da2491e5ba1a2b2",
+    "veyl_tfhe/operators_integer.py": "25a30022f65d59a683ef018b0ac9b14bd0c504cba4129b8d194cd9512593f05c",
+    "veyl_tfhe/parameter_tuning.py": "8f9ead75c84a93c4dac6ee9dd94fb0b4518e5817da006f9211c564bd9316ff3a",
     "veyl_tfhe/performance.py": "c3dad1ff16f9066c391228c6baa7ccd00a30e2843b0861220c667720c56c080b",
     "veyl_tfhe/polynomial_transform.py": "14e6a0eaf6daeb46f8ca552e0d6147130b7de72e4dbce90c205c0edbce550980",
     "veyl_tfhe/polynomial_transform_fft.py": "dd170518e362f02aedc92bb8c61a1639e62d1cccb1c7bc649225622292476b0b",
     "veyl_tfhe/polynomial_transform_ntt.py": "5adf39f1c78446b883c23057b0e677b16e6064c8681c5656d5b47671b860fd43",
     "veyl_tfhe/polynomials.py": "dfedb58f9f22aad6e9391b0a7ace59e74d454dd050e567832743fb2d53ac6bf8",
     "veyl_tfhe/polynomials_cpu.py": "732dc424356d7c4bb96f4813c8ce6f8df3d9dc0862b4fc1dc011714a7a858846",
-    "veyl_tfhe/random_numbers.py": "fc922e41825fd689f99419fb30cfd3bad0221c0a32df77b5259aca130ef2fa0c",
-    "veyl_tfhe/tgsw.py": "0eb081bb48fca29e8cdeff7bd7cf54683fe31ad8a6dbc7ae614cfdb894cb5ac5",
+    "veyl_tfhe/random_numbers.py": "4938d75ba473258eee9e0d11f58b73f7cfb2a3b64b9c1f063f0ec9a33a476fbf",
+    "veyl_tfhe/tgsw.py": "ef4917f7eeaa979186dfebeb9da15b8a5ddf33026db5266f55673ad8c07f1be9",
     "veyl_tfhe/tgsw_cpu.py": "5d078a35c12a8a04e5b06c2eb33a2ce11e20fcfba1d26daffab308f8c9b26a03",
     "veyl_tfhe/tlwe.py": "ffcadc26e1488b981d3195cb8dea87ecaab378f555e75d054bb4551efd1ebf8e",
     "veyl_tfhe/tlwe_cpu.py": "8a56aa341df0667a7a8375786766337eb2c3658a8cd0934e986f9cd5a2fcd217",
     "veyl_tfhe/transform/__init__.py": "d33c47d2586cc42e07b2018da577bdcb63e40d1b28a6215992f6fc259052a5fa",
-    "veyl_tfhe/transform/batch.py": "42251f2f66a13425567e40da8405d732f8532dd4fc51024d22dd4dc57b3783bf",
-    "veyl_tfhe/transform/fft.py": "cc291472ac2bafdac4a28cd7c562a8570e9bd54329177157681185183128a611",
+    "veyl_tfhe/transform/batch.py": "c7f198a81942b9c4507f4f38a9df3ef0fc5cbc7496bfe24430f3ec77038dd3fc",
+    "veyl_tfhe/transform/fft.py": "fb9839ccc68307b138cfc05b6f014cb92ec039a04ab7c7ce6de6d7e8b73f9374",
     "veyl_tfhe/transform/ntt.py": "56b472cdf9ee50d79fee8b144eee014ea80c567ba0097d5c91f4cc53f4ea2ab8",
     "veyl_tfhe/transform/ntt_cpu.py": "5a0add9b5a825b4ddb6ed0b839a4325da92d87b5f549f28a75e89e832356ce35",
-    "veyl_tfhe/transform_bench.py": "f0afc5eed7fcb1bb00278cc5e98aaa3f8bfc687a6fb2a7ea8d4107bad0b9a0f1",
-    "veyl_tfhe/utils.py": "f6059820789ad1a47def4ff978ae243a12e3513f762da24d11229cf986a366bb",
+    "veyl_tfhe/transform_bench.py": "bce4ac2e06c86d7329bc48acc210f6d3b74512b5f25ce4c71a575656f689c8bf",
+    "veyl_tfhe/utils.py": "0e9d189e4bd1bc7de6ee3107acf0f58927c45a8d5d119e00588ca04212110b2b",
     "benchmarks/check_noise.py": "18e6fb60255408314f47a2cb224c8a4dec5724c9bfb3ba66f444f9c279b52037"
   },
   "parameters": {
-    "generated_at_utc": "2026-12-03T15:59:23.521999+00:00",
-    "source_commit": "v0.1.0",
+    "generated_at_utc": "2026-12-21T23:12:30.829440+00:00",
+    "source_commit": "f4849a74540c5da7a473f393bea595c59e4f3a80",
     "estimator_commit": "53da5982597709ba0fdf94ea37a84d822310fd84",
     "security_profile": "conservative-128",
     "instances": [
@@ -117,9 +118,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -1.9942868675570935e-05,
-          "stddev_error_torus": 0.0008961309357567879,
-          "max_abs_error_torus": 0.0016855539288371801
+          "mean_error_torus": -1.71233550645411e-05,
+          "stddev_error_torus": 0.0009273182779167952,
+          "max_abs_error_torus": 0.002761084120720625
         },
         {
           "key_index": 0,
@@ -127,9 +128,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -6.12412768532522e-05,
-          "stddev_error_torus": 0.0009721819462948965,
-          "max_abs_error_torus": 0.00302657182328403
+          "mean_error_torus": -0.00012256723857717589,
+          "stddev_error_torus": 0.0009016505715451116,
+          "max_abs_error_torus": 0.0021450184285640717
         },
         {
           "key_index": 0,
@@ -137,9 +138,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 9.105665958486497e-05,
-          "stddev_error_torus": 0.0011013340942721663,
-          "max_abs_error_torus": 0.0029102580156177282
+          "mean_error_torus": 5.561318539548665e-05,
+          "stddev_error_torus": 0.0011875908997391197,
+          "max_abs_error_torus": 0.002773853950202465
         },
         {
           "key_index": 0,
@@ -147,9 +148,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00018283537065144628,
-          "stddev_error_torus": 0.0010476367423502236,
-          "max_abs_error_torus": 0.002373326336964965
+          "mean_error_torus": 0.0001254290182259865,
+          "stddev_error_torus": 0.0009981026710772182,
+          "max_abs_error_torus": 0.0021195781882852316
         },
         {
           "key_index": 0,
@@ -157,9 +158,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00021432228095363826,
-          "stddev_error_torus": 0.0010620265103155348,
-          "max_abs_error_torus": 0.002314051380380988
+          "mean_error_torus": -8.68208589963615e-05,
+          "stddev_error_torus": 0.0009714704820888025,
+          "max_abs_error_torus": 0.0021020264830440283
         },
         {
           "key_index": 0,
@@ -167,9 +168,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001577531947987154,
-          "stddev_error_torus": 0.0011193174853981543,
-          "max_abs_error_torus": 0.002748814644291997
+          "mean_error_torus": -3.607747203204781e-05,
+          "stddev_error_torus": 0.0009093108335600761,
+          "max_abs_error_torus": 0.0028613777831196785
         },
         {
           "key_index": 0,
@@ -177,9 +178,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00020062487601535395,
-          "stddev_error_torus": 0.0010561835652381224,
-          "max_abs_error_torus": 0.002679183380678296
+          "mean_error_torus": -0.0003508683876134455,
+          "stddev_error_torus": 0.0009052585855969567,
+          "max_abs_error_torus": 0.0022706831805408
         },
         {
           "key_index": 0,
@@ -187,9 +188,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -5.57214516447857e-05,
-          "stddev_error_torus": 0.0010826714086426307,
-          "max_abs_error_torus": 0.002169783227145672
+          "mean_error_torus": 0.0003608846091083251,
+          "stddev_error_torus": 0.0009028141724823511,
+          "max_abs_error_torus": 0.0019456290174275637
         },
         {
           "key_index": 0,
@@ -197,9 +198,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00017272812692681327,
-          "stddev_error_torus": 0.0009710314367541264,
-          "max_abs_error_torus": 0.002483048941940069
+          "mean_error_torus": -0.00024975501582957804,
+          "stddev_error_torus": 0.0012774552874575222,
+          "max_abs_error_torus": 0.0037559878546744585
         },
         {
           "key_index": 0,
@@ -207,9 +208,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00033683693618513644,
-          "stddev_error_torus": 0.0007933873890342881,
-          "max_abs_error_torus": 0.002170827006921172
+          "mean_error_torus": -0.0002425821585347876,
+          "stddev_error_torus": 0.0009455379856926191,
+          "max_abs_error_torus": 0.0024018685799092054
         },
         {
           "key_index": 0,
@@ -217,9 +218,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.203030453529209e-05,
-          "stddev_error_torus": 0.0011946759916520362,
-          "max_abs_error_torus": 0.0024401070550084114
+          "mean_error_torus": 0.00019757971313083544,
+          "stddev_error_torus": 0.000878648869599562,
+          "max_abs_error_torus": 0.002327435417100787
         },
         {
           "key_index": 0,
@@ -227,9 +228,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001582899276399985,
-          "stddev_error_torus": 0.0011106964690749854,
-          "max_abs_error_torus": 0.002539272652938962
+          "mean_error_torus": -0.00020478782971622422,
+          "stddev_error_torus": 0.0010143179144537341,
+          "max_abs_error_torus": 0.0026079805102199316
         },
         {
           "key_index": 0,
@@ -237,9 +238,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 3.0421550036408007e-05,
-          "stddev_error_torus": 0.0009847587901372018,
-          "max_abs_error_torus": 0.0018966710194945335
+          "mean_error_torus": -0.0001984543341677636,
+          "stddev_error_torus": 0.0009432190718201748,
+          "max_abs_error_torus": 0.002260535256937146
         },
         {
           "key_index": 0,
@@ -247,9 +248,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0002611159216030501,
-          "stddev_error_torus": 0.0010323746803474303,
-          "max_abs_error_torus": 0.002525804564356804
+          "mean_error_torus": -0.00013548222341341898,
+          "stddev_error_torus": 0.0008581515374519897,
+          "max_abs_error_torus": 0.0018391548655927181
         },
         {
           "key_index": 0,
@@ -257,9 +258,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00028408139769453555,
-          "stddev_error_torus": 0.0008665272074105865,
-          "max_abs_error_torus": 0.0016511220019310713
+          "mean_error_torus": 6.444302562158555e-05,
+          "stddev_error_torus": 0.0008871462053338091,
+          "max_abs_error_torus": 0.0028666844591498375
         },
         {
           "key_index": 0,
@@ -267,9 +268,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -5.867188883712515e-05,
-          "stddev_error_torus": 0.0007920518471659848,
-          "max_abs_error_torus": 0.0015911553055047989
+          "mean_error_torus": 5.6619282986503094e-05,
+          "stddev_error_torus": 0.0006568791158892536,
+          "max_abs_error_torus": 0.0015006070025265217
         },
         {
           "key_index": 0,
@@ -277,9 +278,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 7.341965101659298e-06,
-          "stddev_error_torus": 0.0009344194356950068,
-          "max_abs_error_torus": 0.0019110352732241154
+          "mean_error_torus": 1.7383288650307804e-05,
+          "stddev_error_torus": 0.0009302733392170353,
+          "max_abs_error_torus": 0.0024422749411314726
         },
         {
           "key_index": 0,
@@ -287,9 +288,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -2.9949653253424913e-05,
-          "stddev_error_torus": 0.0010603299786090114,
-          "max_abs_error_torus": 0.00217516184784472
+          "mean_error_torus": 0.00025213841581717134,
+          "stddev_error_torus": 0.0011805550354735844,
+          "max_abs_error_torus": 0.0027746183332055807
         },
         {
           "key_index": 0,
@@ -297,9 +298,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00010970969742629677,
-          "stddev_error_torus": 0.0009524802794355661,
-          "max_abs_error_torus": 0.0027458772528916597
+          "mean_error_torus": -7.759047002764419e-05,
+          "stddev_error_torus": 0.0009405632485791235,
+          "max_abs_error_torus": 0.002305022906512022
         },
         {
           "key_index": 0,
@@ -307,9 +308,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00011114610970253125,
-          "stddev_error_torus": 0.0010352845821608933,
-          "max_abs_error_torus": 0.0031527038663625717
+          "mean_error_torus": -8.346731192432344e-06,
+          "stddev_error_torus": 0.0008697277216609416,
+          "max_abs_error_torus": 0.0022980044595897198
         },
         {
           "key_index": 0,
@@ -317,9 +318,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00010422775085316971,
-          "stddev_error_torus": 0.0011789004223615581,
-          "max_abs_error_torus": 0.002292455406859517
+          "mean_error_torus": 0.00013447320816339925,
+          "stddev_error_torus": 0.0010275959566628692,
+          "max_abs_error_torus": 0.001896485686302185
         },
         {
           "key_index": 0,
@@ -327,9 +328,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00021398960234364495,
-          "stddev_error_torus": 0.0010357898004777412,
-          "max_abs_error_torus": 0.002657415345311165
+          "mean_error_torus": 0.0001480173523304984,
+          "stddev_error_torus": 0.0010304623858376732,
+          "max_abs_error_torus": 0.0023518323432654142
         },
         {
           "key_index": 0,
@@ -337,9 +338,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 6.364563887473196e-05,
-          "stddev_error_torus": 0.0009945800811999442,
-          "max_abs_error_torus": 0.002098566386848688
+          "mean_error_torus": 0.00010840506729437038,
+          "stddev_error_torus": 0.0009019963393945465,
+          "max_abs_error_torus": 0.001680630026385188
         },
         {
           "key_index": 0,
@@ -347,9 +348,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00016207848966587335,
-          "stddev_error_torus": 0.0009419286442051681,
-          "max_abs_error_torus": 0.0025712340138852596
+          "mean_error_torus": 0.0002770071805571206,
+          "stddev_error_torus": 0.000963377083691931,
+          "max_abs_error_torus": 0.002161311684176326
         },
         {
           "key_index": 0,
@@ -357,9 +358,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.2264764993451536e-05,
-          "stddev_error_torus": 0.0007397523861095103,
-          "max_abs_error_torus": 0.002073293784633279
+          "mean_error_torus": 3.76427560695447e-05,
+          "stddev_error_torus": 0.0008132266860614929,
+          "max_abs_error_torus": 0.0019611509051173925
         },
         {
           "key_index": 0,
@@ -367,9 +368,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00016677049279678613,
-          "stddev_error_torus": 0.0009477024687443419,
-          "max_abs_error_torus": 0.0018907713238149881
+          "mean_error_torus": 8.665550558362156e-05,
+          "stddev_error_torus": 0.0011200833726065038,
+          "max_abs_error_torus": 0.002702053403481841
         },
         {
           "key_index": 0,
@@ -377,9 +378,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.0537481759674847e-06,
-          "stddev_error_torus": 0.0008568607075297928,
-          "max_abs_error_torus": 0.0016012592241168022
+          "mean_error_torus": 0.0002263104252051562,
+          "stddev_error_torus": 0.0010840641491292136,
+          "max_abs_error_torus": 0.0024315931368619204
         },
         {
           "key_index": 0,
@@ -387,9 +388,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 3.3263226214330643e-05,
-          "stddev_error_torus": 0.0009581030905910041,
-          "max_abs_error_torus": 0.002201323164626956
+          "mean_error_torus": -9.65708022704348e-06,
+          "stddev_error_torus": 0.0009033594057703614,
+          "max_abs_error_torus": 0.0020364299416542053
         },
         {
           "key_index": 0,
@@ -397,9 +398,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 9.389359911438078e-05,
-          "stddev_error_torus": 0.0010897480697232183,
-          "max_abs_error_torus": 0.0020951770711690187
+          "mean_error_torus": 5.5011987569741905e-06,
+          "stddev_error_torus": 0.0010898513169454282,
+          "max_abs_error_torus": 0.003135769860818982
         },
         {
           "key_index": 0,
@@ -407,9 +408,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00041771291580516845,
-          "stddev_error_torus": 0.00107618002860106,
-          "max_abs_error_torus": 0.002217378932982683
+          "mean_error_torus": 1.4414108591154218e-05,
+          "stddev_error_torus": 0.0009077473439343406,
+          "max_abs_error_torus": 0.0027011369820684195
         },
         {
           "key_index": 0,
@@ -417,9 +418,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00014154856035020202,
-          "stddev_error_torus": 0.0010829699447390524,
-          "max_abs_error_torus": 0.0022799924481660128
+          "mean_error_torus": -0.00033553578396094963,
+          "stddev_error_torus": 0.0011602791789040855,
+          "max_abs_error_torus": 0.0026593361981213093
         },
         {
           "key_index": 0,
@@ -427,9 +428,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 7.316525443457067e-05,
-          "stddev_error_torus": 0.0008286558468617767,
-          "max_abs_error_torus": 0.0014913759659975767
+          "mean_error_torus": -0.0001885630117612891,
+          "stddev_error_torus": 0.0009338808319282656,
+          "max_abs_error_torus": 0.0025034782011061907
         },
         {
           "key_index": 0,
@@ -437,9 +438,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00036038596590515226,
-          "stddev_error_torus": 0.0009065523363574621,
-          "max_abs_error_torus": 0.002325622830539942
+          "mean_error_torus": -0.00010193978232564405,
+          "stddev_error_torus": 0.0011367470428166558,
+          "max_abs_error_torus": 0.0027562316972762346
         },
         {
           "key_index": 0,
@@ -447,9 +448,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00017272143304580823,
-          "stddev_error_torus": 0.0009044054847210808,
-          "max_abs_error_torus": 0.0020038702059537172
+          "mean_error_torus": -0.00034297456295462325,
+          "stddev_error_torus": 0.0011764405404989563,
+          "max_abs_error_torus": 0.0027167669031769037
         },
         {
           "key_index": 0,
@@ -457,9 +458,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 3.1767158361617476e-05,
-          "stddev_error_torus": 0.0009098533252978689,
-          "max_abs_error_torus": 0.0027715701144188643
+          "mean_error_torus": 1.558032090542838e-05,
+          "stddev_error_torus": 0.0008851126622224248,
+          "max_abs_error_torus": 0.0015022859442979097
         },
         {
           "key_index": 0,
@@ -467,9 +468,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00022897921735420823,
-          "stddev_error_torus": 0.0009146008196490935,
-          "max_abs_error_torus": 0.002494620392099023
+          "mean_error_torus": 0.0002002189285121858,
+          "stddev_error_torus": 0.0008719819369926903,
+          "max_abs_error_torus": 0.0027383696287870407
         },
         {
           "key_index": 0,
@@ -477,9 +478,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00012780978431692347,
-          "stddev_error_torus": 0.0012825190105451166,
-          "max_abs_error_torus": 0.0025537225883454084
+          "mean_error_torus": -4.541620728559792e-05,
+          "stddev_error_torus": 0.0008480748986847132,
+          "max_abs_error_torus": 0.0022887797094881535
         },
         {
           "key_index": 0,
@@ -487,9 +488,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00011658847506623715,
-          "stddev_error_torus": 0.001077873714081495,
-          "max_abs_error_torus": 0.0022642984986305237
+          "mean_error_torus": -0.00011487711890367791,
+          "stddev_error_torus": 0.0008542295236148424,
+          "max_abs_error_torus": 0.0021298250649124384
         },
         {
           "key_index": 0,
@@ -497,9 +498,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -1.0817035217769444e-05,
-          "stddev_error_torus": 0.001202984048551747,
-          "max_abs_error_torus": 0.0031978460028767586
+          "mean_error_torus": -1.2354779755696654e-05,
+          "stddev_error_torus": 0.001066278158487279,
+          "max_abs_error_torus": 0.0022011396940797567
         },
         {
           "key_index": 0,
@@ -507,9 +508,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -6.182139622978866e-05,
-          "stddev_error_torus": 0.0013033921773602506,
-          "max_abs_error_torus": 0.0029315436258912086
+          "mean_error_torus": -6.983467756072059e-05,
+          "stddev_error_torus": 0.0011248756903050087,
+          "max_abs_error_torus": 0.002760758623480797
         },
         {
           "key_index": 0,
@@ -517,9 +518,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00027056452381657436,
-          "stddev_error_torus": 0.0011846501720080467,
-          "max_abs_error_torus": 0.0028894420247524977
+          "mean_error_torus": 0.00021309872681740671,
+          "stddev_error_torus": 0.0010309086263049407,
+          "max_abs_error_torus": 0.002541897352784872
         },
         {
           "key_index": 0,
@@ -527,9 +528,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00015285267727449536,
-          "stddev_error_torus": 0.0011767156446698464,
-          "max_abs_error_torus": 0.002659360645338893
+          "mean_error_torus": 0.00011468965385574847,
+          "stddev_error_torus": 0.0008042974633312084,
+          "max_abs_error_torus": 0.002247654367238283
         },
         {
           "key_index": 0,
@@ -537,9 +538,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00047200050175888464,
-          "stddev_error_torus": 0.0009780404437775099,
-          "max_abs_error_torus": 0.0021986057981848717
+          "mean_error_torus": 0.0002169804647564888,
+          "stddev_error_torus": 0.001192246730075483,
+          "max_abs_error_torus": 0.0036343529354780912
         },
         {
           "key_index": 0,
@@ -547,9 +548,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00016001057520043105,
-          "stddev_error_torus": 0.0011436722667971769,
-          "max_abs_error_torus": 0.002919117920100689
+          "mean_error_torus": 8.948741742642596e-05,
+          "stddev_error_torus": 0.0010336599907111344,
+          "max_abs_error_torus": 0.003026147373020649
         },
         {
           "key_index": 0,
@@ -557,9 +558,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 8.74183388077654e-05,
-          "stddev_error_torus": 0.0009236635119087091,
-          "max_abs_error_torus": 0.0022066698875278234
+          "mean_error_torus": -9.536145807942376e-05,
+          "stddev_error_torus": 0.0008066247099009969,
+          "max_abs_error_torus": 0.0023058804217725992
         },
         {
           "key_index": 0,
@@ -567,9 +568,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -7.844180072424933e-05,
-          "stddev_error_torus": 0.0011750983834986504,
-          "max_abs_error_torus": 0.00337752653285861
+          "mean_error_torus": 7.781963358866051e-05,
+          "stddev_error_torus": 0.0008455229649928185,
+          "max_abs_error_torus": 0.0019574027974158525
         },
         {
           "key_index": 0,
@@ -577,9 +578,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00013658609532285482,
-          "stddev_error_torus": 0.0008316726857114342,
-          "max_abs_error_torus": 0.0015788199380040169
+          "mean_error_torus": -1.775808777892962e-05,
+          "stddev_error_torus": 0.000943274402578597,
+          "max_abs_error_torus": 0.002713527763262391
         },
         {
           "key_index": 0,
@@ -587,9 +588,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 1.286649057874456e-05,
-          "stddev_error_torus": 0.0011512735059326347,
-          "max_abs_error_torus": 0.002670129295438528
+          "mean_error_torus": -0.00018491241644369438,
+          "stddev_error_torus": 0.000972134046434897,
+          "max_abs_error_torus": 0.0024152593687176704
         },
         {
           "key_index": 0,
@@ -597,9 +598,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 7.935236499179155e-05,
-          "stddev_error_torus": 0.0009306500364609216,
-          "max_abs_error_torus": 0.0019494583830237389
+          "mean_error_torus": 3.6778554203920066e-05,
+          "stddev_error_torus": 0.0011714749358894439,
+          "max_abs_error_torus": 0.002568267984315753
         },
         {
           "key_index": 0,
@@ -607,9 +608,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00014589144120691344,
-          "stddev_error_torus": 0.001079756800226642,
-          "max_abs_error_torus": 0.002720114542171359
+          "mean_error_torus": 0.00011036805517505854,
+          "stddev_error_torus": 0.0009772021418004801,
+          "max_abs_error_torus": 0.0023657958954572678
         },
         {
           "key_index": 0,
@@ -617,9 +618,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -8.970120688900352e-06,
-          "stddev_error_torus": 0.0007567695202370628,
-          "max_abs_error_torus": 0.001651696627959609
+          "mean_error_torus": -4.73065665573813e-05,
+          "stddev_error_torus": 0.0010219350608044742,
+          "max_abs_error_torus": 0.002241364913061261
         },
         {
           "key_index": 0,
@@ -627,9 +628,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00014314676081994548,
-          "stddev_error_torus": 0.0010417632662938776,
-          "max_abs_error_torus": 0.002924591302871704
+          "mean_error_torus": -9.748650336405262e-05,
+          "stddev_error_torus": 0.0008651106453054759,
+          "max_abs_error_torus": 0.0018668442498892546
         },
         {
           "key_index": 0,
@@ -637,9 +638,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00016406174836447462,
-          "stddev_error_torus": 0.0010566607471330762,
-          "max_abs_error_torus": 0.0023883061949163675
+          "mean_error_torus": 5.179750587558374e-05,
+          "stddev_error_torus": 0.0010558204350706217,
+          "max_abs_error_torus": 0.002312043448910117
         },
         {
           "key_index": 0,
@@ -647,9 +648,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001867548271548003,
-          "stddev_error_torus": 0.0010361412544486195,
-          "max_abs_error_torus": 0.0022307103499770164
+          "mean_error_torus": 3.305017889942974e-05,
+          "stddev_error_torus": 0.0008955924475258423,
+          "max_abs_error_torus": 0.0026974056381732225
         },
         {
           "key_index": 0,
@@ -657,9 +658,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001974830884137191,
-          "stddev_error_torus": 0.0009340675203586369,
-          "max_abs_error_torus": 0.0028094733133912086
+          "mean_error_torus": 0.0001755377888912335,
+          "stddev_error_torus": 0.0008780132999392425,
+          "max_abs_error_torus": 0.002527593169361353
         },
         {
           "key_index": 0,
@@ -667,9 +668,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00035877527261618525,
-          "stddev_error_torus": 0.0010429395511024943,
-          "max_abs_error_torus": 0.002554738661274314
+          "mean_error_torus": -0.00015253660967573524,
+          "stddev_error_torus": 0.0009533753209168378,
+          "max_abs_error_torus": 0.0022194059565663338
         },
         {
           "key_index": 0,
@@ -677,9 +678,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -6.207533442648128e-05,
-          "stddev_error_torus": 0.0009638173200203218,
-          "max_abs_error_torus": 0.0022638028021901846
+          "mean_error_torus": -0.00014216374984243885,
+          "stddev_error_torus": 0.0009904865343069698,
+          "max_abs_error_torus": 0.0034475780557841063
         },
         {
           "key_index": 0,
@@ -687,9 +688,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 1.6607926227152348e-05,
-          "stddev_error_torus": 0.000980027060292854,
-          "max_abs_error_torus": 0.0022792976815253496
+          "mean_error_torus": -9.679373033577576e-05,
+          "stddev_error_torus": 0.0010419998166669299,
+          "max_abs_error_torus": 0.003367244964465499
         },
         {
           "key_index": 0,
@@ -697,9 +698,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.5818080252502114e-05,
-          "stddev_error_torus": 0.0012988426297081078,
-          "max_abs_error_torus": 0.0029257633723318577
+          "mean_error_torus": 0.00028246080182725564,
+          "stddev_error_torus": 0.0009812684812287465,
+          "max_abs_error_torus": 0.002378439297899604
         },
         {
           "key_index": 0,
@@ -707,9 +708,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.002743713092059e-06,
-          "stddev_error_torus": 0.0008736775284962631,
-          "max_abs_error_torus": 0.002064372878521681
+          "mean_error_torus": 0.00035208925692131743,
+          "stddev_error_torus": 0.0009737428057242238,
+          "max_abs_error_torus": 0.0030665346421301365
         },
         {
           "key_index": 0,
@@ -717,9 +718,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 8.874726336216554e-05,
-          "stddev_error_torus": 0.0009402354512788707,
-          "max_abs_error_torus": 0.001820041798055172
+          "mean_error_torus": -0.00024982298782560974,
+          "stddev_error_torus": 0.0010160664374974176,
+          "max_abs_error_torus": 0.003037984948605299
         },
         {
           "key_index": 0,
@@ -727,9 +728,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -5.981597496429458e-05,
-          "stddev_error_torus": 0.0010215669939952472,
-          "max_abs_error_torus": 0.0028175737243145704
+          "mean_error_torus": 2.125906030414626e-05,
+          "stddev_error_torus": 0.0009642331902110166,
+          "max_abs_error_torus": 0.0024273116141557693
         },
         {
           "key_index": 0,
@@ -737,9 +738,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00015418512339238077,
-          "stddev_error_torus": 0.00107644360998661,
-          "max_abs_error_torus": 0.0019335791002959013
+          "mean_error_torus": 0.00023025771952234209,
+          "stddev_error_torus": 0.0009999131157114617,
+          "max_abs_error_torus": 0.0020677000284194946
         },
         {
           "key_index": 0,
@@ -747,9 +748,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003977778760599904,
-          "stddev_error_torus": 0.0011331496214042854,
-          "max_abs_error_torus": 0.0026370754931122065
+          "mean_error_torus": -5.940257688052952e-05,
+          "stddev_error_torus": 0.0009354687691299433,
+          "max_abs_error_torus": 0.0023352934513241053
         },
         {
           "key_index": 0,
@@ -757,9 +758,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00016498785407748073,
-          "stddev_error_torus": 0.0011261157965541191,
-          "max_abs_error_torus": 0.002448873594403267
+          "mean_error_torus": 2.3075175704434514e-05,
+          "stddev_error_torus": 0.0013009199410540342,
+          "max_abs_error_torus": 0.004178239032626152
         },
         {
           "key_index": 0,
@@ -767,9 +768,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00014787977852392942,
-          "stddev_error_torus": 0.0013072760359118675,
-          "max_abs_error_torus": 0.002584396628662944
+          "mean_error_torus": -0.00013854547432856634,
+          "stddev_error_torus": 0.0014183826680992466,
+          "max_abs_error_torus": 0.0033558059949427843
         },
         {
           "key_index": 0,
@@ -777,9 +778,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 9.321955440100282e-05,
-          "stddev_error_torus": 0.0014355878836122221,
-          "max_abs_error_torus": 0.004033288219943643
+          "mean_error_torus": 0.00010992227180395275,
+          "stddev_error_torus": 0.0017490270910933963,
+          "max_abs_error_torus": 0.005352749256417155
         },
         {
           "key_index": 0,
@@ -787,9 +788,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 6.646553083555773e-05,
-          "stddev_error_torus": 0.001562192718040759,
-          "max_abs_error_torus": 0.0035496565978974104
+          "mean_error_torus": 0.0001808871966204606,
+          "stddev_error_torus": 0.0015022134587331553,
+          "max_abs_error_torus": 0.003507032059133053
         },
         {
           "key_index": 0,
@@ -797,9 +798,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00024716007465031,
-          "stddev_error_torus": 0.0016056996677584763,
-          "max_abs_error_torus": 0.003793219104409218
+          "mean_error_torus": -9.543271880829707e-05,
+          "stddev_error_torus": 0.0014597141025931818,
+          "max_abs_error_torus": 0.0030904989689588547
         },
         {
           "key_index": 0,
@@ -807,9 +808,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00018663988157641143,
-          "stddev_error_torus": 0.0014757065584953672,
-          "max_abs_error_torus": 0.003622833639383316
+          "mean_error_torus": -0.00015938784781610593,
+          "stddev_error_torus": 0.0015202094368913393,
+          "max_abs_error_torus": 0.00337551673874259
         },
         {
           "key_index": 0,
@@ -817,9 +818,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003189450071658939,
-          "stddev_error_torus": 0.0011637436414628623,
-          "max_abs_error_torus": 0.002165296347811818
+          "mean_error_torus": 2.74324556812644e-05,
+          "stddev_error_torus": 0.0013969810677333997,
+          "max_abs_error_torus": 0.003005588660016656
         },
         {
           "key_index": 0,
@@ -827,9 +828,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0005132824589964002,
-          "stddev_error_torus": 0.0012016671547656094,
-          "max_abs_error_torus": 0.0035390027333050966
+          "mean_error_torus": -5.106699245516211e-05,
+          "stddev_error_torus": 0.0010856535131239906,
+          "max_abs_error_torus": 0.002610473893582821
         },
         {
           "key_index": 0,
@@ -837,9 +838,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -2.6291891117580235e-05,
-          "stddev_error_torus": 0.0013090134493512543,
-          "max_abs_error_torus": 0.0027142027392983437
+          "mean_error_torus": -6.164303340483457e-05,
+          "stddev_error_torus": 0.0014452990802971322,
+          "max_abs_error_torus": 0.004340288694947958
         },
         {
           "key_index": 0,
@@ -847,9 +848,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001630730548640713,
-          "stddev_error_torus": 0.0013276601952551302,
-          "max_abs_error_torus": 0.004061723593622446
+          "mean_error_torus": -0.00013978983770357445,
+          "stddev_error_torus": 0.0012363532587504722,
+          "max_abs_error_torus": 0.003160286694765091
         },
         {
           "key_index": 0,
@@ -857,9 +858,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00029623392765643075,
-          "stddev_error_torus": 0.0015440120013622918,
-          "max_abs_error_torus": 0.003654917236417532
+          "mean_error_torus": -0.00045009202585788444,
+          "stddev_error_torus": 0.001458754006258912,
+          "max_abs_error_torus": 0.0027610089164227247
         },
         {
           "key_index": 0,
@@ -867,9 +868,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00043496991565916687,
-          "stddev_error_torus": 0.0012586611326944484,
-          "max_abs_error_torus": 0.002747541991993785
+          "mean_error_torus": -0.00021017756080254912,
+          "stddev_error_torus": 0.0012852466042827118,
+          "max_abs_error_torus": 0.0026758136227726936
         },
         {
           "key_index": 0,
@@ -877,9 +878,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00011085902224294841,
-          "stddev_error_torus": 0.0012727593376078118,
-          "max_abs_error_torus": 0.003150282660499215
+          "mean_error_torus": -8.084879664238542e-05,
+          "stddev_error_torus": 0.00146430843114444,
+          "max_abs_error_torus": 0.0035521220415830612
         },
         {
           "key_index": 0,
@@ -887,9 +888,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00033124151377705857,
-          "stddev_error_torus": 0.001173507176989004,
-          "max_abs_error_torus": 0.0028552652802318335
+          "mean_error_torus": 0.0002607438655104488,
+          "stddev_error_torus": 0.0011661542814319162,
+          "max_abs_error_torus": 0.00401572254486382
         },
         {
           "key_index": 0,
@@ -897,9 +898,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00011248833470745012,
-          "stddev_error_torus": 0.0012567739533728482,
-          "max_abs_error_torus": 0.0026100496761500835
+          "mean_error_torus": -0.0001992646575672552,
+          "stddev_error_torus": 0.001666797352359588,
+          "max_abs_error_torus": 0.0034911171533167362
         },
         {
           "key_index": 0,
@@ -907,9 +908,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0005215493292780593,
-          "stddev_error_torus": 0.0012524360978857715,
-          "max_abs_error_torus": 0.0030856244266033173
+          "mean_error_torus": 9.937830327544361e-06,
+          "stddev_error_torus": 0.0015198564709069842,
+          "max_abs_error_torus": 0.0036336432676762342
         },
         {
           "key_index": 0,
@@ -917,9 +918,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001564264966873452,
-          "stddev_error_torus": 0.0014601385341631537,
-          "max_abs_error_torus": 0.0037360042333602905
+          "mean_error_torus": -5.56514278287068e-05,
+          "stddev_error_torus": 0.00111258969083866,
+          "max_abs_error_torus": 0.0023964187130331993
         },
         {
           "key_index": 0,
@@ -927,9 +928,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -3.2399402698501945e-06,
-          "stddev_error_torus": 0.001110903628586928,
-          "max_abs_error_torus": 0.0022976230829954147
+          "mean_error_torus": 0.00023767816310282797,
+          "stddev_error_torus": 0.0013218401962207368,
+          "max_abs_error_torus": 0.00330986175686121
         },
         {
           "key_index": 0,
@@ -937,9 +938,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -6.872684025438502e-05,
-          "stddev_error_torus": 0.0013461684015513777,
-          "max_abs_error_torus": 0.003486467292532325
+          "mean_error_torus": -2.966538886539638e-06,
+          "stddev_error_torus": 0.0014813894457461696,
+          "max_abs_error_torus": 0.0047426794189959764
         },
         {
           "key_index": 0,
@@ -947,9 +948,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00031030217360239476,
-          "stddev_error_torus": 0.0012995188761545109,
-          "max_abs_error_torus": 0.003324245335534215
+          "mean_error_torus": 0.00014189752255333588,
+          "stddev_error_torus": 0.0015371916704580227,
+          "max_abs_error_torus": 0.0035457403864711523
         },
         {
           "key_index": 0,
@@ -957,9 +958,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.000576916521822568,
-          "stddev_error_torus": 0.0015578750649375252,
-          "max_abs_error_torus": 0.003615012625232339
+          "mean_error_torus": 0.00013761913578491658,
+          "stddev_error_torus": 0.0011526093153502014,
+          "max_abs_error_torus": 0.0027617665473371744
         },
         {
           "key_index": 0,
@@ -967,9 +968,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.470907151699066e-05,
-          "stddev_error_torus": 0.0012982455311513162,
-          "max_abs_error_torus": 0.003848995314911008
+          "mean_error_torus": 0.00016706051246728748,
+          "stddev_error_torus": 0.0013334177137134368,
+          "max_abs_error_torus": 0.003594539361074567
         },
         {
           "key_index": 0,
@@ -977,9 +978,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -2.1692278096452355e-05,
-          "stddev_error_torus": 0.0013659497688410002,
-          "max_abs_error_torus": 0.0033757900819182396
+          "mean_error_torus": -0.00020014401525259018,
+          "stddev_error_torus": 0.0013745860970051688,
+          "max_abs_error_torus": 0.0036258429754525423
         },
         {
           "key_index": 0,
@@ -987,9 +988,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0005215755954850465,
-          "stddev_error_torus": 0.001381732930957876,
-          "max_abs_error_torus": 0.0029451262671500444
+          "mean_error_torus": -0.00013898269389756024,
+          "stddev_error_torus": 0.0014236068862632997,
+          "max_abs_error_torus": 0.0027166912332177162
         },
         {
           "key_index": 0,
@@ -997,9 +998,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003382424110895954,
-          "stddev_error_torus": 0.0013044000178869838,
-          "max_abs_error_torus": 0.0026447565760463476
+          "mean_error_torus": -0.0002195147899328731,
+          "stddev_error_torus": 0.001129485699405164,
+          "max_abs_error_torus": 0.003107585245743394
         },
         {
           "key_index": 0,
@@ -1007,9 +1008,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00042421373655088246,
-          "stddev_error_torus": 0.0014442784161734171,
-          "max_abs_error_torus": 0.003008837578818202
+          "mean_error_torus": -0.00017541136185172945,
+          "stddev_error_torus": 0.001453640185024412,
+          "max_abs_error_torus": 0.0033148217480629683
         },
         {
           "key_index": 0,
@@ -1017,9 +1018,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003379821573616937,
-          "stddev_error_torus": 0.0011808800837220486,
-          "max_abs_error_torus": 0.002310152631253004
+          "mean_error_torus": -0.00012636267638299614,
+          "stddev_error_torus": 0.0011844496499403717,
+          "max_abs_error_torus": 0.0027026464231312275
         },
         {
           "key_index": 0,
@@ -1027,9 +1028,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003899130315403454,
-          "stddev_error_torus": 0.0013203888754040145,
-          "max_abs_error_torus": 0.0031493809074163437
+          "mean_error_torus": -2.743562072282657e-05,
+          "stddev_error_torus": 0.0013948442696248516,
+          "max_abs_error_torus": 0.0032413292210549116
         },
         {
           "key_index": 0,
@@ -1037,9 +1038,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00022821332822786644,
-          "stddev_error_torus": 0.0013731396615665895,
-          "max_abs_error_torus": 0.003950724611058831
+          "mean_error_torus": -1.5248690033331513e-05,
+          "stddev_error_torus": 0.00117153086182416,
+          "max_abs_error_torus": 0.002843371359631419
         },
         {
           "key_index": 0,
@@ -1047,9 +1048,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0002154448229703121,
-          "stddev_error_torus": 0.0014412000119700351,
-          "max_abs_error_torus": 0.003368016332387924
+          "mean_error_torus": 8.093300857581198e-05,
+          "stddev_error_torus": 0.001552866732720352,
+          "max_abs_error_torus": 0.0037386624608188868
         },
         {
           "key_index": 0,
@@ -1057,9 +1058,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00019530361896613613,
-          "stddev_error_torus": 0.0014216828084236807,
-          "max_abs_error_torus": 0.003889671992510557
+          "mean_error_torus": 8.097216777969152e-06,
+          "stddev_error_torus": 0.0015521292938989997,
+          "max_abs_error_torus": 0.003572317771613598
         },
         {
           "key_index": 0,
@@ -1067,9 +1068,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00021553943224716932,
-          "stddev_error_torus": 0.0011943077771064332,
-          "max_abs_error_torus": 0.002718006493523717
+          "mean_error_torus": -0.00011276160512352362,
+          "stddev_error_torus": 0.00151522496041526,
+          "max_abs_error_torus": 0.003185911802574992
         },
         {
           "key_index": 1,
@@ -1077,9 +1078,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00010695169476093724,
-          "stddev_error_torus": 0.000978689310047398,
-          "max_abs_error_torus": 0.002409558277577162
+          "mean_error_torus": 0.0002067651876132004,
+          "stddev_error_torus": 0.0009017450388039102,
+          "max_abs_error_torus": 0.002175038680434227
         },
         {
           "key_index": 1,
@@ -1087,9 +1088,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -8.07040196377784e-05,
-          "stddev_error_torus": 0.0008281585390802673,
-          "max_abs_error_torus": 0.0018619943875819445
+          "mean_error_torus": -0.00017841866792878136,
+          "stddev_error_torus": 0.0010273059000447773,
+          "max_abs_error_torus": 0.0028471427503973246
         },
         {
           "key_index": 1,
@@ -1097,9 +1098,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00011698689922923222,
-          "stddev_error_torus": 0.0009596387669336979,
-          "max_abs_error_torus": 0.002905320143327117
+          "mean_error_torus": -0.000228715012781322,
+          "stddev_error_torus": 0.0009722815732820816,
+          "max_abs_error_torus": 0.0026649313513189554
         },
         {
           "key_index": 1,
@@ -1107,9 +1108,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -3.501999162836e-05,
-          "stddev_error_torus": 0.0010076562712322175,
-          "max_abs_error_torus": 0.0023870316799730062
+          "mean_error_torus": 2.3125940060708672e-05,
+          "stddev_error_torus": 0.000911907562109321,
+          "max_abs_error_torus": 0.001747932517901063
         },
         {
           "key_index": 1,
@@ -1117,9 +1118,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.657598815858364e-05,
-          "stddev_error_torus": 0.0011529113244100528,
-          "max_abs_error_torus": 0.002976532094180584
+          "mean_error_torus": -6.603967631235719e-05,
+          "stddev_error_torus": 0.0009870933582579948,
+          "max_abs_error_torus": 0.0023775026202201843
         },
         {
           "key_index": 1,
@@ -1127,9 +1128,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 8.308132964884862e-05,
-          "stddev_error_torus": 0.001020008925689174,
-          "max_abs_error_torus": 0.0026263028848916292
+          "mean_error_torus": 5.47794479643926e-05,
+          "stddev_error_torus": 0.0009145497608618846,
+          "max_abs_error_torus": 0.002398434327915311
         },
         {
           "key_index": 1,
@@ -1137,9 +1138,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003109668832621537,
-          "stddev_error_torus": 0.0009763496555060373,
-          "max_abs_error_torus": 0.0027787690050899982
+          "mean_error_torus": 0.0001301613010582514,
+          "stddev_error_torus": 0.0009687668333561893,
+          "max_abs_error_torus": 0.00210166210308671
         },
         {
           "key_index": 1,
@@ -1147,9 +1148,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -1.7174963431898504e-05,
-          "stddev_error_torus": 0.0010595319929873313,
-          "max_abs_error_torus": 0.00297958473674953
+          "mean_error_torus": 0.0002703319041756913,
+          "stddev_error_torus": 0.000989963570791855,
+          "max_abs_error_torus": 0.002482379088178277
         },
         {
           "key_index": 1,
@@ -1157,9 +1158,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00012548765516839921,
-          "stddev_error_torus": 0.0009181757980777466,
-          "max_abs_error_torus": 0.003051432780921459
+          "mean_error_torus": -9.321884135715663e-06,
+          "stddev_error_torus": 0.001065281924581021,
+          "max_abs_error_torus": 0.0021039992570877075
         },
         {
           "key_index": 1,
@@ -1167,9 +1168,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 7.118874054867774e-05,
-          "stddev_error_torus": 0.0009013755713955027,
-          "max_abs_error_torus": 0.0022632358595728874
+          "mean_error_torus": -0.00025980783539125696,
+          "stddev_error_torus": 0.0009551713423898659,
+          "max_abs_error_torus": 0.0026274456176906824
         },
         {
           "key_index": 1,
@@ -1177,9 +1178,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.2009109165519476e-05,
-          "stddev_error_torus": 0.0010539394741280472,
-          "max_abs_error_torus": 0.002005308633670211
+          "mean_error_torus": 1.5085694030858576e-05,
+          "stddev_error_torus": 0.0008791250017801048,
+          "max_abs_error_torus": 0.0021206934470683336
         },
         {
           "key_index": 1,
@@ -1187,9 +1188,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00023393014998873696,
-          "stddev_error_torus": 0.0007634278019573877,
-          "max_abs_error_torus": 0.0018529032822698355
+          "mean_error_torus": 0.00016889444668777287,
+          "stddev_error_torus": 0.0010362637350273866,
+          "max_abs_error_torus": 0.0025323485024273396
         },
         {
           "key_index": 1,
@@ -1197,9 +1198,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00031917765591060743,
-          "stddev_error_torus": 0.0008529970925364605,
-          "max_abs_error_torus": 0.0019389309454709291
+          "mean_error_torus": -0.00021486937475856394,
+          "stddev_error_torus": 0.0008536534281559472,
+          "max_abs_error_torus": 0.0018156054429709911
         },
         {
           "key_index": 1,
@@ -1207,9 +1208,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 8.740949124330655e-05,
-          "stddev_error_torus": 0.0008942271605146953,
-          "max_abs_error_torus": 0.0017283090855926275
+          "mean_error_torus": -0.00010917637700913474,
+          "stddev_error_torus": 0.0011119325924681563,
+          "max_abs_error_torus": 0.002830163575708866
         },
         {
           "key_index": 1,
@@ -1217,9 +1218,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00021444339654408395,
-          "stddev_error_torus": 0.0010748810208377519,
-          "max_abs_error_torus": 0.0027161655016243458
+          "mean_error_torus": 1.617976522538811e-05,
+          "stddev_error_torus": 0.0011656793462739362,
+          "max_abs_error_torus": 0.0028971463907510042
         },
         {
           "key_index": 1,
@@ -1227,9 +1228,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 4.620054824044928e-05,
-          "stddev_error_torus": 0.0008663741604623555,
-          "max_abs_error_torus": 0.0020754612050950527
+          "mean_error_torus": -6.713651964673772e-05,
+          "stddev_error_torus": 0.0008680027382989326,
+          "max_abs_error_torus": 0.0019312433432787657
         },
         {
           "key_index": 1,
@@ -1237,9 +1238,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.2657826775684953e-05,
-          "stddev_error_torus": 0.0009296705395364056,
-          "max_abs_error_torus": 0.0031013567931950092
+          "mean_error_torus": 7.593912596348673e-05,
+          "stddev_error_torus": 0.001146227150875975,
+          "max_abs_error_torus": 0.0028045380022376776
         },
         {
           "key_index": 1,
@@ -1247,9 +1248,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00014517337694996968,
-          "stddev_error_torus": 0.000961939506889382,
-          "max_abs_error_torus": 0.0021048993803560734
+          "mean_error_torus": 9.817427053349093e-05,
+          "stddev_error_torus": 0.0009070433352470373,
+          "max_abs_error_torus": 0.002532210201025009
         },
         {
           "key_index": 1,
@@ -1257,9 +1258,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00010528730490477756,
-          "stddev_error_torus": 0.0008113931575302328,
-          "max_abs_error_torus": 0.0016892666462808847
+          "mean_error_torus": -0.0002578350104158744,
+          "stddev_error_torus": 0.0010219180888077807,
+          "max_abs_error_torus": 0.002016533399000764
         },
         {
           "key_index": 1,
@@ -1267,9 +1268,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 5.4784184612799436e-05,
-          "stddev_error_torus": 0.000884263778135226,
-          "max_abs_error_torus": 0.0017366607207804918
+          "mean_error_torus": 3.320380346849561e-05,
+          "stddev_error_torus": 0.0013017301192923955,
+          "max_abs_error_torus": 0.002772953361272812
         },
         {
           "key_index": 1,
@@ -1277,9 +1278,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00043399256537668407,
-          "stddev_error_torus": 0.0009038174070310726,
-          "max_abs_error_torus": 0.002136451890692115
+          "mean_error_torus": 0.0001633602150832303,
+          "stddev_error_torus": 0.0010075682019865435,
+          "max_abs_error_torus": 0.0024174582213163376
         },
         {
           "key_index": 1,
@@ -1287,9 +1288,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -3.438442217884585e-05,
-          "stddev_error_torus": 0.0010499269877655892,
-          "max_abs_error_torus": 0.002116613322868943
+          "mean_error_torus": 0.00016799244622234255,
+          "stddev_error_torus": 0.0008337500078319886,
+          "max_abs_error_torus": 0.0019918556790798903
         },
         {
           "key_index": 1,
@@ -1297,9 +1298,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00022852059919387102,
-          "stddev_error_torus": 0.000792146729534955,
-          "max_abs_error_torus": 0.0022426899522542953
+          "mean_error_torus": 0.00035002083313884214,
+          "stddev_error_torus": 0.0010139678380825007,
+          "max_abs_error_torus": 0.002621252788230777
         },
         {
           "key_index": 1,
@@ -1307,9 +1308,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00040454357804264873,
-          "stddev_error_torus": 0.0010570646369545168,
-          "max_abs_error_torus": 0.0036905722226947546
+          "mean_error_torus": -0.00016871756815817207,
+          "stddev_error_torus": 0.0008643489164567393,
+          "max_abs_error_torus": 0.0019356480333954096
         },
         {
           "key_index": 1,
@@ -1317,9 +1318,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00043830824870383367,
-          "stddev_error_torus": 0.0008269965655093066,
-          "max_abs_error_torus": 0.0020446025300771
+          "mean_error_torus": 0.00029839326452929527,
+          "stddev_error_torus": 0.0013058676928033074,
+          "max_abs_error_torus": 0.0036591552197933197
         },
         {
           "key_index": 1,
@@ -1327,9 +1328,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -7.712653314229101e-05,
-          "stddev_error_torus": 0.001264381004104721,
-          "max_abs_error_torus": 0.0022610588930547237
+          "mean_error_torus": -0.00013282379950396717,
+          "stddev_error_torus": 0.0011229338067820591,
+          "max_abs_error_torus": 0.00276181916706264
         },
         {
           "key_index": 1,
@@ -1337,9 +1338,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00019758571579586715,
-          "stddev_error_torus": 0.0009488242366416559,
-          "max_abs_error_torus": 0.0026378624606877565
+          "mean_error_torus": 0.00012122291809646413,
+          "stddev_error_torus": 0.0009144321599006459,
+          "max_abs_error_torus": 0.0020080895628780127
         },
         {
           "key_index": 1,
@@ -1347,9 +1348,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00014275147987063974,
-          "stddev_error_torus": 0.0010784313552827307,
-          "max_abs_error_torus": 0.0027535499539226294
+          "mean_error_torus": 0.0002016945436480455,
+          "stddev_error_torus": 0.0007876199908507197,
+          "max_abs_error_torus": 0.0019228546880185604
         },
         {
           "key_index": 1,
@@ -1357,9 +1358,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001363994160783477,
-          "stddev_error_torus": 0.0008883789556651317,
-          "max_abs_error_torus": 0.0017095033545047045
+          "mean_error_torus": 0.0003510691167321056,
+          "stddev_error_torus": 0.000933008417910579,
+          "max_abs_error_torus": 0.002225736388936639
         },
         {
           "key_index": 1,
@@ -1367,9 +1368,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0003385188974789344,
-          "stddev_error_torus": 0.0009941086746814909,
-          "max_abs_error_torus": 0.0028312867507338524
+          "mean_error_torus": -1.2136129953432828e-05,
+          "stddev_error_torus": 0.0007623488019147524,
+          "max_abs_error_torus": 0.001352232415229082
         },
         {
           "key_index": 1,
@@ -1377,9 +1378,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00027985194174107164,
-          "stddev_error_torus": 0.0011352355527079292,
-          "max_abs_error_torus": 0.002718602307140827
+          "mean_error_torus": 3.319022653158754e-06,
+          "stddev_error_torus": 0.0008810129915051572,
+          "max_abs_error_torus": 0.0018846788443624973
         },
         {
           "key_index": 1,
@@ -1387,9 +1388,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001666656171437353,
-          "stddev_error_torus": 0.001067148668376076,
-          "max_abs_error_torus": 0.002909409813582897
+          "mean_error_torus": 0.00011887818982359022,
+          "stddev_error_torus": 0.0011056991697890675,
+          "max_abs_error_torus": 0.0028799506835639477
         },
         {
           "key_index": 1,
@@ -1397,9 +1398,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00019021201296709478,
-          "stddev_error_torus": 0.0008750628700203769,
-          "max_abs_error_torus": 0.001963833812624216
+          "mean_error_torus": -2.029446477536112e-05,
+          "stddev_error_torus": 0.0011354296638436598,
+          "max_abs_error_torus": 0.00291546736843884
         },
         {
           "key_index": 1,
@@ -1407,9 +1408,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -8.999188139569014e-05,
-          "stddev_error_torus": 0.0008919015191253216,
-          "max_abs_error_torus": 0.00246538408100605
+          "mean_error_torus": 5.148531636223197e-05,
+          "stddev_error_torus": 0.0010693626171356721,
+          "max_abs_error_torus": 0.002366939326748252
         },
         {
           "key_index": 1,
@@ -1417,9 +1418,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001772729301592335,
-          "stddev_error_torus": 0.0011588197086886257,
-          "max_abs_error_torus": 0.0024289716966450214
+          "mean_error_torus": -4.45165132987313e-05,
+          "stddev_error_torus": 0.0009813968887557032,
+          "max_abs_error_torus": 0.002152401255443692
         },
         {
           "key_index": 1,
@@ -1427,9 +1428,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 7.479343184968457e-05,
-          "stddev_error_torus": 0.0010641995590179492,
-          "max_abs_error_torus": 0.0032437804620712996
+          "mean_error_torus": -4.362694744486362e-05,
+          "stddev_error_torus": 0.001211672942704308,
+          "max_abs_error_torus": 0.002758469432592392
         },
         {
           "key_index": 1,
@@ -1437,9 +1438,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0002177517453674227,
-          "stddev_error_torus": 0.0013056133685731821,
-          "max_abs_error_torus": 0.0030138310976326466
+          "mean_error_torus": -3.111011756118387e-05,
+          "stddev_error_torus": 0.0011710599944691172,
+          "max_abs_error_torus": 0.0026892018504440784
         },
         {
           "key_index": 1,
@@ -1447,9 +1448,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.000422195611463394,
-          "stddev_error_torus": 0.001196898359518048,
-          "max_abs_error_torus": 0.0030635406728833914
+          "mean_error_torus": 0.00018075819389196113,
+          "stddev_error_torus": 0.0008734564450170015,
+          "max_abs_error_torus": 0.0016635209321975708
         },
         {
           "key_index": 1,
@@ -1457,9 +1458,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001428844261681661,
-          "stddev_error_torus": 0.0011502675585075683,
-          "max_abs_error_torus": 0.0023899651132524014
+          "mean_error_torus": -6.598560139536858e-05,
+          "stddev_error_torus": 0.0011261361246075764,
+          "max_abs_error_torus": 0.003329007187858224
         },
         {
           "key_index": 1,
@@ -1467,9 +1468,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 6.964006752241403e-05,
-          "stddev_error_torus": 0.0012725186656741285,
-          "max_abs_error_torus": 0.003073201049119234
+          "mean_error_torus": -3.576943709049374e-05,
+          "stddev_error_torus": 0.0009708655651462431,
+          "max_abs_error_torus": 0.0020747643429785967
         },
         {
           "key_index": 1,
@@ -1477,9 +1478,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.194021312287077e-05,
-          "stddev_error_torus": 0.0008630950989560392,
-          "max_abs_error_torus": 0.0022801803424954414
+          "mean_error_torus": 0.0003064579359488562,
+          "stddev_error_torus": 0.0010521398403465904,
+          "max_abs_error_torus": 0.002705408725887537
         },
         {
           "key_index": 1,
@@ -1487,9 +1488,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00017149397172033787,
-          "stddev_error_torus": 0.0006912505939042337,
-          "max_abs_error_torus": 0.001719001680612564
+          "mean_error_torus": 0.00024453586229356006,
+          "stddev_error_torus": 0.0009301367438302885,
+          "max_abs_error_torus": 0.0022344146855175495
         },
         {
           "key_index": 1,
@@ -1497,9 +1498,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -6.852940714452416e-05,
-          "stddev_error_torus": 0.0010146335613395701,
-          "max_abs_error_torus": 0.0024416109081357718
+          "mean_error_torus": 3.223575185984373e-05,
+          "stddev_error_torus": 0.001073419730221292,
+          "max_abs_error_torus": 0.002252276986837387
         },
         {
           "key_index": 1,
@@ -1507,9 +1508,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 5.593740934273228e-05,
-          "stddev_error_torus": 0.0009966388601472856,
-          "max_abs_error_torus": 0.002257770160213113
+          "mean_error_torus": -0.00015273216558853164,
+          "stddev_error_torus": 0.001120868546777565,
+          "max_abs_error_torus": 0.002634764416143298
         },
         {
           "key_index": 1,
@@ -1517,9 +1518,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -7.250730413943529e-05,
-          "stddev_error_torus": 0.00100516702703621,
-          "max_abs_error_torus": 0.0030030515044927597
+          "mean_error_torus": -0.00017673252295935526,
+          "stddev_error_torus": 0.0008654016403460891,
+          "max_abs_error_torus": 0.0020061866380274296
         },
         {
           "key_index": 1,
@@ -1527,9 +1528,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0002805562617140822,
-          "stddev_error_torus": 0.0010366122259573196,
-          "max_abs_error_torus": 0.0033169870730489492
+          "mean_error_torus": 0.00019214921485399827,
+          "stddev_error_torus": 0.0008411530551544773,
+          "max_abs_error_torus": 0.001491565490141511
         },
         {
           "key_index": 1,
@@ -1537,9 +1538,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0002543174341553822,
-          "stddev_error_torus": 0.0010967791620117443,
-          "max_abs_error_torus": 0.002262237947434187
+          "mean_error_torus": -0.00012562612391775474,
+          "stddev_error_torus": 0.001017462408040481,
+          "max_abs_error_torus": 0.0019367504864931107
         },
         {
           "key_index": 1,
@@ -1547,9 +1548,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -7.333511166507378e-05,
-          "stddev_error_torus": 0.0008749272307817214,
-          "max_abs_error_torus": 0.00174394017085433
+          "mean_error_torus": -0.00026956402871292084,
+          "stddev_error_torus": 0.0009861807182116153,
+          "max_abs_error_torus": 0.002626199508085847
         },
         {
           "key_index": 1,
@@ -1557,9 +1558,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00023401612270390615,
-          "stddev_error_torus": 0.0011508942184273387,
-          "max_abs_error_torus": 0.002633201889693737
+          "mean_error_torus": 5.3344687330536544e-05,
+          "stddev_error_torus": 0.0008658941916669939,
+          "max_abs_error_torus": 0.0019565406255424023
         },
         {
           "key_index": 1,
@@ -1567,9 +1568,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00022993483435129747,
-          "stddev_error_torus": 0.0011746352129552973,
-          "max_abs_error_torus": 0.0026990529149770737
+          "mean_error_torus": -1.022097421810031e-05,
+          "stddev_error_torus": 0.0009556378244661868,
+          "max_abs_error_torus": 0.0024340515956282616
         },
         {
           "key_index": 1,
@@ -1577,9 +1578,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00011516153608681634,
-          "stddev_error_torus": 0.0009572343144798811,
-          "max_abs_error_torus": 0.0018790028989315033
+          "mean_error_torus": 0.0001496341501479037,
+          "stddev_error_torus": 0.0008748066207578442,
+          "max_abs_error_torus": 0.002036705380305648
         },
         {
           "key_index": 1,
@@ -1587,9 +1588,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 5.1327057008165866e-05,
-          "stddev_error_torus": 0.0010307332286602214,
-          "max_abs_error_torus": 0.0021644604858011007
+          "mean_error_torus": 3.8019075873307884e-05,
+          "stddev_error_torus": 0.0010328467131389494,
+          "max_abs_error_torus": 0.0026475980412214994
         },
         {
           "key_index": 1,
@@ -1597,9 +1598,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 6.858658889541402e-05,
-          "stddev_error_torus": 0.0010907692674422896,
-          "max_abs_error_torus": 0.0029808685649186373
+          "mean_error_torus": -2.802615927066654e-05,
+          "stddev_error_torus": 0.000982909097132343,
+          "max_abs_error_torus": 0.002138458425179124
         },
         {
           "key_index": 1,
@@ -1607,9 +1608,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0002399812437943183,
-          "stddev_error_torus": 0.0008455726558507066,
-          "max_abs_error_torus": 0.0022333688102662563
+          "mean_error_torus": 0.0001853415378718637,
+          "stddev_error_torus": 0.001027283758670465,
+          "max_abs_error_torus": 0.0021731804590672255
         },
         {
           "key_index": 1,
@@ -1617,9 +1618,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 1.5033408999443054e-05,
-          "stddev_error_torus": 0.000984042138073519,
-          "max_abs_error_torus": 0.0019342554733157158
+          "mean_error_torus": 9.988114470615983e-05,
+          "stddev_error_torus": 0.0010325460740927917,
+          "max_abs_error_torus": 0.002426004270091653
         },
         {
           "key_index": 1,
@@ -1627,9 +1628,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00012250649160705507,
-          "stddev_error_torus": 0.0009694126931733716,
-          "max_abs_error_torus": 0.0021752091124653816
+          "mean_error_torus": 3.820715210167691e-05,
+          "stddev_error_torus": 0.0009483600694129348,
+          "max_abs_error_torus": 0.0020869288127869368
         },
         {
           "key_index": 1,
@@ -1637,9 +1638,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -7.880554039729759e-05,
-          "stddev_error_torus": 0.0008458866928669816,
-          "max_abs_error_torus": 0.0018985122442245483
+          "mean_error_torus": 0.00016446687368443236,
+          "stddev_error_torus": 0.0008777094362170065,
+          "max_abs_error_torus": 0.0019343863241374493
         },
         {
           "key_index": 1,
@@ -1647,9 +1648,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -5.483916902448982e-05,
-          "stddev_error_torus": 0.0010108874517485388,
-          "max_abs_error_torus": 0.002105529885739088
+          "mean_error_torus": -8.597761916462332e-05,
+          "stddev_error_torus": 0.00080312925625381,
+          "max_abs_error_torus": 0.0018351618200540543
         },
         {
           "key_index": 1,
@@ -1657,9 +1658,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -8.104130392894149e-05,
-          "stddev_error_torus": 0.0010224865658576513,
-          "max_abs_error_torus": 0.002213047118857503
+          "mean_error_torus": -0.00015989337407518178,
+          "stddev_error_torus": 0.001156796663563042,
+          "max_abs_error_torus": 0.0023560815025120974
         },
         {
           "key_index": 1,
@@ -1667,9 +1668,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00013338499411474913,
-          "stddev_error_torus": 0.001074195091488332,
-          "max_abs_error_torus": 0.0023348932154476643
+          "mean_error_torus": -0.0001870511332526803,
+          "stddev_error_torus": 0.0010364841876787196,
+          "max_abs_error_torus": 0.0024314902257174253
         },
         {
           "key_index": 1,
@@ -1677,9 +1678,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -3.757384547498077e-06,
-          "stddev_error_torus": 0.0010689139139092758,
-          "max_abs_error_torus": 0.0024126297794282436
+          "mean_error_torus": -2.309633418917656e-05,
+          "stddev_error_torus": 0.0008586811777666393,
+          "max_abs_error_torus": 0.0018656670581549406
         },
         {
           "key_index": 1,
@@ -1687,9 +1688,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00018316433852305636,
-          "stddev_error_torus": 0.0007200880425721557,
-          "max_abs_error_torus": 0.0014329326804727316
+          "mean_error_torus": -0.0003382924187462777,
+          "stddev_error_torus": 0.0010586240258681685,
+          "max_abs_error_torus": 0.0028915919829159975
         },
         {
           "key_index": 1,
@@ -1697,9 +1698,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 3.522098995745182e-05,
-          "stddev_error_torus": 0.001016613699595856,
-          "max_abs_error_torus": 0.002295444021001458
+          "mean_error_torus": 6.978274177527055e-05,
+          "stddev_error_torus": 0.0009756577762640187,
+          "max_abs_error_torus": 0.0017000290099531412
         },
         {
           "key_index": 1,
@@ -1707,9 +1708,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00040465860365657136,
-          "stddev_error_torus": 0.000911029548095074,
-          "max_abs_error_torus": 0.0018115779384970665
+          "mean_error_torus": 7.965265831444412e-05,
+          "stddev_error_torus": 0.0008527400300064831,
+          "max_abs_error_torus": 0.0016450986731797457
         },
         {
           "key_index": 1,
@@ -1717,9 +1718,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0002047997186309658,
-          "stddev_error_torus": 0.0012212345801847816,
-          "max_abs_error_torus": 0.0033392778132110834
+          "mean_error_torus": -7.485674723284319e-05,
+          "stddev_error_torus": 0.0013111982736425194,
+          "max_abs_error_torus": 0.0028457092121243477
         },
         {
           "key_index": 1,
@@ -1727,9 +1728,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00027736598713090643,
-          "stddev_error_torus": 0.0012967955361145062,
-          "max_abs_error_torus": 0.00298271793872118
+          "mean_error_torus": -0.00013348353968467563,
+          "stddev_error_torus": 0.0013079461467281025,
+          "max_abs_error_torus": 0.0027326750569045544
         },
         {
           "key_index": 1,
@@ -1737,9 +1738,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 3.517935692798346e-05,
-          "stddev_error_torus": 0.0014649636575988492,
-          "max_abs_error_torus": 0.0036232485435903072
+          "mean_error_torus": -5.735176819143817e-05,
+          "stddev_error_torus": 0.0012754439698497771,
+          "max_abs_error_torus": 0.003235147101804614
         },
         {
           "key_index": 1,
@@ -1747,9 +1748,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -6.920225132489577e-05,
-          "stddev_error_torus": 0.0012691577299545958,
-          "max_abs_error_torus": 0.0027254826854914427
+          "mean_error_torus": -2.2890351829119027e-05,
+          "stddev_error_torus": 0.0011585657837962346,
+          "max_abs_error_torus": 0.003270443296059966
         },
         {
           "key_index": 1,
@@ -1757,9 +1758,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -9.523799963062629e-05,
-          "stddev_error_torus": 0.0011715953495495754,
-          "max_abs_error_torus": 0.0023205424658954144
+          "mean_error_torus": -0.00020912126637995243,
+          "stddev_error_torus": 0.0014697487579939533,
+          "max_abs_error_torus": 0.0033826979342848063
         },
         {
           "key_index": 1,
@@ -1767,9 +1768,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0004313832687330432,
-          "stddev_error_torus": 0.0011576195382088405,
-          "max_abs_error_torus": 0.002920963568612933
+          "mean_error_torus": -7.20354582881555e-05,
+          "stddev_error_torus": 0.0011806266872407037,
+          "max_abs_error_torus": 0.0032742286566644907
         },
         {
           "key_index": 1,
@@ -1777,9 +1778,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0005011721368646249,
-          "stddev_error_torus": 0.0010852113127554266,
-          "max_abs_error_torus": 0.0022664715070277452
+          "mean_error_torus": -3.323748387629166e-05,
+          "stddev_error_torus": 0.0013649302988171417,
+          "max_abs_error_torus": 0.0030946130864322186
         },
         {
           "key_index": 1,
@@ -1787,9 +1788,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00010570819722488523,
-          "stddev_error_torus": 0.0011947695707938207,
-          "max_abs_error_torus": 0.0026100999675691128
+          "mean_error_torus": -0.00021755078341811895,
+          "stddev_error_torus": 0.0013109586869158498,
+          "max_abs_error_torus": 0.003138809697702527
         },
         {
           "key_index": 1,
@@ -1797,9 +1798,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0004099379584658891,
-          "stddev_error_torus": 0.0012348745927485995,
-          "max_abs_error_torus": 0.0026372557040303946
+          "mean_error_torus": 0.00026632261142367497,
+          "stddev_error_torus": 0.0013320498250500481,
+          "max_abs_error_torus": 0.0030354587361216545
         },
         {
           "key_index": 1,
@@ -1807,9 +1808,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00010622433910612017,
-          "stddev_error_torus": 0.0014008469853521806,
-          "max_abs_error_torus": 0.003341177711263299
+          "mean_error_torus": 3.128099342575297e-05,
+          "stddev_error_torus": 0.0012086623410734333,
+          "max_abs_error_torus": 0.002384473802521825
         },
         {
           "key_index": 1,
@@ -1817,9 +1818,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00037502049235627055,
-          "stddev_error_torus": 0.0015815534508576673,
-          "max_abs_error_torus": 0.0030824497807770967
+          "mean_error_torus": -0.0001672101134317927,
+          "stddev_error_torus": 0.0012072975639243974,
+          "max_abs_error_torus": 0.0026279394514858723
         },
         {
           "key_index": 1,
@@ -1827,9 +1828,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00027382312691770494,
-          "stddev_error_torus": 0.0014435312595099568,
-          "max_abs_error_torus": 0.0033291068393737078
+          "mean_error_torus": -0.0001513612223789096,
+          "stddev_error_torus": 0.0014961679510931472,
+          "max_abs_error_torus": 0.0032544874120503664
         },
         {
           "key_index": 1,
@@ -1837,9 +1838,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001747430651448667,
-          "stddev_error_torus": 0.0012230966268772106,
-          "max_abs_error_torus": 0.004150666296482086
+          "mean_error_torus": 0.0001762013926054351,
+          "stddev_error_torus": 0.0012238106891031841,
+          "max_abs_error_torus": 0.003562823636457324
         },
         {
           "key_index": 1,
@@ -1847,9 +1848,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00027191757544642314,
-          "stddev_error_torus": 0.0016038017351953351,
-          "max_abs_error_torus": 0.003963930765166879
+          "mean_error_torus": -0.00010900020424742252,
+          "stddev_error_torus": 0.0013762388082990788,
+          "max_abs_error_torus": 0.0025525386445224285
         },
         {
           "key_index": 1,
@@ -1857,9 +1858,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001721972512314096,
-          "stddev_error_torus": 0.001485685722036362,
-          "max_abs_error_torus": 0.003306129015982151
+          "mean_error_torus": -7.221932901302353e-05,
+          "stddev_error_torus": 0.0013039222943684802,
+          "max_abs_error_torus": 0.002954459749162197
         },
         {
           "key_index": 1,
@@ -1867,9 +1868,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00012833934306399897,
-          "stddev_error_torus": 0.0010076052263411391,
-          "max_abs_error_torus": 0.002038347302004695
+          "mean_error_torus": -7.263994484674186e-05,
+          "stddev_error_torus": 0.0012341939354872638,
+          "max_abs_error_torus": 0.0028034639544785023
         },
         {
           "key_index": 1,
@@ -1877,9 +1878,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -8.9639586803969e-05,
-          "stddev_error_torus": 0.0012250540388349742,
-          "max_abs_error_torus": 0.002622910775244236
+          "mean_error_torus": -0.00029198570700827986,
+          "stddev_error_torus": 0.0012326909009040654,
+          "max_abs_error_torus": 0.003348963800817728
         },
         {
           "key_index": 1,
@@ -1887,9 +1888,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003580365446396172,
-          "stddev_error_torus": 0.0013807417440231972,
-          "max_abs_error_torus": 0.004181923344731331
+          "mean_error_torus": -4.308302595745772e-05,
+          "stddev_error_torus": 0.0011656663663531998,
+          "max_abs_error_torus": 0.0026797521859407425
         },
         {
           "key_index": 1,
@@ -1897,9 +1898,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0004121326346648857,
-          "stddev_error_torus": 0.0012886565113125797,
-          "max_abs_error_torus": 0.003676431952044368
+          "mean_error_torus": -0.0002655193238751963,
+          "stddev_error_torus": 0.0014766342293398588,
+          "max_abs_error_torus": 0.0030785282142460346
         },
         {
           "key_index": 1,
@@ -1907,9 +1908,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00019267846801085398,
-          "stddev_error_torus": 0.00133333565940964,
-          "max_abs_error_torus": 0.0026178983971476555
+          "mean_error_torus": 0.00013155681517673656,
+          "stddev_error_torus": 0.001255975370322054,
+          "max_abs_error_torus": 0.002365162130445242
         },
         {
           "key_index": 1,
@@ -1917,9 +1918,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 1.1052870831917971e-05,
-          "stddev_error_torus": 0.0009322685572604547,
-          "max_abs_error_torus": 0.0017272038385272026
+          "mean_error_torus": 7.203120912890881e-05,
+          "stddev_error_torus": 0.0015233052515786535,
+          "max_abs_error_torus": 0.004112114431336522
         },
         {
           "key_index": 1,
@@ -1927,9 +1928,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.7225381422322243e-05,
-          "stddev_error_torus": 0.0009908980932996944,
-          "max_abs_error_torus": 0.0021195418667048216
+          "mean_error_torus": -0.00016965331451501697,
+          "stddev_error_torus": 0.001256500961074554,
+          "max_abs_error_torus": 0.0027818947564810514
         },
         {
           "key_index": 1,
@@ -1937,9 +1938,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00024211655545514077,
-          "stddev_error_torus": 0.001285593986624172,
-          "max_abs_error_torus": 0.0028420384041965008
+          "mean_error_torus": -0.00016615654749330133,
+          "stddev_error_torus": 0.0015877337431986459,
+          "max_abs_error_torus": 0.003670130157843232
         },
         {
           "key_index": 1,
@@ -1947,9 +1948,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00018617913156049326,
-          "stddev_error_torus": 0.0010912984443462014,
-          "max_abs_error_torus": 0.0023361165076494217
+          "mean_error_torus": 0.00014000120427226648,
+          "stddev_error_torus": 0.001213755302706229,
+          "max_abs_error_torus": 0.0026942428667098284
         },
         {
           "key_index": 1,
@@ -1957,9 +1958,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003164844893035479,
-          "stddev_error_torus": 0.0011888705051470144,
-          "max_abs_error_torus": 0.003461291780695319
+          "mean_error_torus": -0.0003055819033761509,
+          "stddev_error_torus": 0.0013763770414552158,
+          "max_abs_error_torus": 0.0040543831419199705
         },
         {
           "key_index": 1,
@@ -1967,9 +1968,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -5.873187183169648e-05,
-          "stddev_error_torus": 0.0011949974109341053,
-          "max_abs_error_torus": 0.0027308021672070026
+          "mean_error_torus": -0.0004166772268945351,
+          "stddev_error_torus": 0.0012074642978706248,
+          "max_abs_error_torus": 0.003554879454895854
         },
         {
           "key_index": 1,
@@ -1977,9 +1978,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003718337320606224,
-          "stddev_error_torus": 0.00143210951708877,
-          "max_abs_error_torus": 0.004034428158774972
+          "mean_error_torus": -0.0002060790720861405,
+          "stddev_error_torus": 0.0011855650960297625,
+          "max_abs_error_torus": 0.003206774825230241
         },
         {
           "key_index": 1,
@@ -1987,9 +1988,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0004691825743066147,
-          "stddev_error_torus": 0.0014546502613755172,
-          "max_abs_error_torus": 0.0038557793013751507
+          "mean_error_torus": -0.00047246384201571345,
+          "stddev_error_torus": 0.0012446518973931772,
+          "max_abs_error_torus": 0.0033540602307766676
         },
         {
           "key_index": 1,
@@ -1997,9 +1998,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.438355972524732e-06,
-          "stddev_error_torus": 0.0011670262867105763,
-          "max_abs_error_torus": 0.003064515767619014
+          "mean_error_torus": -0.0003829241468338296,
+          "stddev_error_torus": 0.0013993521921636437,
+          "max_abs_error_torus": 0.0030942712910473347
         },
         {
           "key_index": 1,
@@ -2007,9 +2008,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0004864345755777322,
-          "stddev_error_torus": 0.0012159771828068467,
-          "max_abs_error_torus": 0.0024418693501502275
+          "mean_error_torus": -6.348008173517883e-05,
+          "stddev_error_torus": 0.0014322186796735124,
+          "max_abs_error_torus": 0.00372691685333848
         },
         {
           "key_index": 1,
@@ -2017,9 +2018,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00018525455379858613,
-          "stddev_error_torus": 0.0012268209403248406,
-          "max_abs_error_torus": 0.0032605102751404047
+          "mean_error_torus": -0.00020558551477734,
+          "stddev_error_torus": 0.001325443708692781,
+          "max_abs_error_torus": 0.004048441536724567
         },
         {
           "key_index": 1,
@@ -2027,9 +2028,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00022137190535431728,
-          "stddev_error_torus": 0.0014278638636606937,
-          "max_abs_error_torus": 0.004447783809155226
+          "mean_error_torus": -0.0001835840303101577,
+          "stddev_error_torus": 0.0012466194079401374,
+          "max_abs_error_torus": 0.0028184622060507536
         },
         {
           "key_index": 2,
@@ -2037,9 +2038,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001743144021020271,
-          "stddev_error_torus": 0.0013267475261902438,
-          "max_abs_error_torus": 0.002971478970721364
+          "mean_error_torus": -0.00018007119069807231,
+          "stddev_error_torus": 0.0010662821887509211,
+          "max_abs_error_torus": 0.0023180157877504826
         },
         {
           "key_index": 2,
@@ -2047,9 +2048,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00017756810848368332,
-          "stddev_error_torus": 0.0012362566441404019,
-          "max_abs_error_torus": 0.0033347380813211203
+          "mean_error_torus": -1.0836083674803376e-06,
+          "stddev_error_torus": 0.0009855117914671409,
+          "max_abs_error_torus": 0.001963966526091099
         },
         {
           "key_index": 2,
@@ -2057,9 +2058,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00012181110650999472,
-          "stddev_error_torus": 0.000933974646331209,
-          "max_abs_error_torus": 0.0018838441465049982
+          "mean_error_torus": -0.00023781418713042513,
+          "stddev_error_torus": 0.0012453239322031413,
+          "max_abs_error_torus": 0.002389957895502448
         },
         {
           "key_index": 2,
@@ -2067,9 +2068,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00016894618602236733,
-          "stddev_error_torus": 0.0008983539391915803,
-          "max_abs_error_torus": 0.002063328167423606
+          "mean_error_torus": 0.00010648791067069396,
+          "stddev_error_torus": 0.0009365903267483332,
+          "max_abs_error_torus": 0.0018937780987471342
         },
         {
           "key_index": 2,
@@ -2077,9 +2078,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00011460423411335796,
-          "stddev_error_torus": 0.0010348606783785804,
-          "max_abs_error_torus": 0.002654535695910454
+          "mean_error_torus": 7.34334607841447e-05,
+          "stddev_error_torus": 0.000937100032266724,
+          "max_abs_error_torus": 0.001925395568832755
         },
         {
           "key_index": 2,
@@ -2087,9 +2088,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00016594259068369865,
-          "stddev_error_torus": 0.0010576186375322188,
-          "max_abs_error_torus": 0.00274690636433661
+          "mean_error_torus": -0.00012652493751375005,
+          "stddev_error_torus": 0.0010881664853480055,
+          "max_abs_error_torus": 0.002683594124391675
         },
         {
           "key_index": 2,
@@ -2097,9 +2098,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001974897168111056,
-          "stddev_error_torus": 0.0012080578364683848,
-          "max_abs_error_torus": 0.002475019311532378
+          "mean_error_torus": -0.00027192672132514417,
+          "stddev_error_torus": 0.0009027172315273861,
+          "max_abs_error_torus": 0.0018582865595817566
         },
         {
           "key_index": 2,
@@ -2107,9 +2108,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.194096982246265e-05,
-          "stddev_error_torus": 0.001267682695546577,
-          "max_abs_error_torus": 0.0027787836734205484
+          "mean_error_torus": -0.00012547944788821042,
+          "stddev_error_torus": 0.001097604612675298,
+          "max_abs_error_torus": 0.0024112218525260687
         },
         {
           "key_index": 2,
@@ -2117,9 +2118,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003126055671600625,
-          "stddev_error_torus": 0.0008222219972515654,
-          "max_abs_error_torus": 0.001865375554189086
+          "mean_error_torus": -1.1172116501256824e-05,
+          "stddev_error_torus": 0.0007182828080608353,
+          "max_abs_error_torus": 0.0014219668228179216
         },
         {
           "key_index": 2,
@@ -2127,9 +2128,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.281652996316552e-05,
-          "stddev_error_torus": 0.0009096221267018491,
-          "max_abs_error_torus": 0.0021175085566937923
+          "mean_error_torus": 0.00012578807218233123,
+          "stddev_error_torus": 0.0011634776560770562,
+          "max_abs_error_torus": 0.002659774385392666
         },
         {
           "key_index": 2,
@@ -2137,9 +2138,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.3843203962314874e-05,
-          "stddev_error_torus": 0.0009614945224728679,
-          "max_abs_error_torus": 0.0022853324189782143
+          "mean_error_torus": 0.0002619471270008944,
+          "stddev_error_torus": 0.0009108982260758556,
+          "max_abs_error_torus": 0.001900715520605445
         },
         {
           "key_index": 2,
@@ -2147,9 +2148,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 4.95181157020852e-05,
-          "stddev_error_torus": 0.0011217155248578864,
-          "max_abs_error_torus": 0.0028564129024744034
+          "mean_error_torus": 2.5669309252407402e-05,
+          "stddev_error_torus": 0.0009561102922595495,
+          "max_abs_error_torus": 0.0024962532334029675
         },
         {
           "key_index": 2,
@@ -2157,9 +2158,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 1.7516431398689747e-05,
-          "stddev_error_torus": 0.0009072324624205789,
-          "max_abs_error_torus": 0.0023340999614447355
+          "mean_error_torus": -0.00016166875866474584,
+          "stddev_error_torus": 0.0008966799386076311,
+          "max_abs_error_torus": 0.0020499350503087044
         },
         {
           "key_index": 2,
@@ -2167,9 +2168,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.6518529921304435e-05,
-          "stddev_error_torus": 0.0011032208246980922,
-          "max_abs_error_torus": 0.002754424000158906
+          "mean_error_torus": 0.00048716973105911165,
+          "stddev_error_torus": 0.0010187405325304375,
+          "max_abs_error_torus": 0.0023678666912019253
         },
         {
           "key_index": 2,
@@ -2177,9 +2178,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 3.8872443838045e-05,
-          "stddev_error_torus": 0.0009226658948680403,
-          "max_abs_error_torus": 0.0025442056357860565
+          "mean_error_torus": 0.0003585265949368477,
+          "stddev_error_torus": 0.0010174067841218885,
+          "max_abs_error_torus": 0.002757916459813714
         },
         {
           "key_index": 2,
@@ -2187,9 +2188,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001114550104830414,
-          "stddev_error_torus": 0.0011933057750927588,
-          "max_abs_error_torus": 0.0022943709045648575
+          "mean_error_torus": 0.000139005554956384,
+          "stddev_error_torus": 0.0009145203617056277,
+          "max_abs_error_torus": 0.0027697100304067135
         },
         {
           "key_index": 2,
@@ -2197,9 +2198,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 1.667442120378837e-05,
-          "stddev_error_torus": 0.0007187005853230166,
-          "max_abs_error_torus": 0.0015434999950230122
+          "mean_error_torus": 0.00012903021706733853,
+          "stddev_error_torus": 0.000932617901035549,
+          "max_abs_error_torus": 0.002295392332598567
         },
         {
           "key_index": 2,
@@ -2207,9 +2208,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 7.815427670720965e-05,
-          "stddev_error_torus": 0.0009441923603948418,
-          "max_abs_error_torus": 0.002301249885931611
+          "mean_error_torus": 0.0001674660888966173,
+          "stddev_error_torus": 0.0009815520842075098,
+          "max_abs_error_torus": 0.0025877284351736307
         },
         {
           "key_index": 2,
@@ -2217,9 +2218,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -6.420182035071775e-05,
-          "stddev_error_torus": 0.0011057843728242195,
-          "max_abs_error_torus": 0.0027811636682599783
+          "mean_error_torus": 6.5480315242894e-05,
+          "stddev_error_torus": 0.0009331350476124166,
+          "max_abs_error_torus": 0.0018910658545792103
         },
         {
           "key_index": 2,
@@ -2227,9 +2228,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.162695404374972e-05,
-          "stddev_error_torus": 0.0012841782628639263,
-          "max_abs_error_torus": 0.002665541833266616
+          "mean_error_torus": 0.00011299761536065489,
+          "stddev_error_torus": 0.0011341906655120458,
+          "max_abs_error_torus": 0.002493737032637
         },
         {
           "key_index": 2,
@@ -2237,9 +2238,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0002735364905674942,
-          "stddev_error_torus": 0.0009165211958394781,
-          "max_abs_error_torus": 0.0020420076325535774
+          "mean_error_torus": -0.000232280399359297,
+          "stddev_error_torus": 0.0010261707716753717,
+          "max_abs_error_torus": 0.0024696632754057646
         },
         {
           "key_index": 2,
@@ -2247,9 +2248,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0002406813291599974,
-          "stddev_error_torus": 0.000911105867098033,
-          "max_abs_error_torus": 0.0021004683803766966
+          "mean_error_torus": -2.7763126126956195e-05,
+          "stddev_error_torus": 0.0009909937221408375,
+          "max_abs_error_torus": 0.001982800429686904
         },
         {
           "key_index": 2,
@@ -2257,9 +2258,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 7.07182043697685e-05,
-          "stddev_error_torus": 0.0010109076294396392,
-          "max_abs_error_torus": 0.0029640281572937965
+          "mean_error_torus": -9.404818410985172e-05,
+          "stddev_error_torus": 0.0007162937419274908,
+          "max_abs_error_torus": 0.0014020921662449837
         },
         {
           "key_index": 2,
@@ -2267,9 +2268,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00017545865557622164,
-          "stddev_error_torus": 0.0009895859201683864,
-          "max_abs_error_torus": 0.002723942045122385
+          "mean_error_torus": 0.0002153727546101436,
+          "stddev_error_torus": 0.001037159477848573,
+          "max_abs_error_torus": 0.0024787569418549538
         },
         {
           "key_index": 2,
@@ -2277,9 +2278,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00028512861899798736,
-          "stddev_error_torus": 0.0009168890397858942,
-          "max_abs_error_torus": 0.0021285891998559237
+          "mean_error_torus": 0.00026184292073594406,
+          "stddev_error_torus": 0.0009327698092474847,
+          "max_abs_error_torus": 0.0028277665842324495
         },
         {
           "key_index": 2,
@@ -2287,9 +2288,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00024418927932856604,
-          "stddev_error_torus": 0.0011507027904275483,
-          "max_abs_error_torus": 0.002789222402498126
+          "mean_error_torus": 0.0006051107993698679,
+          "stddev_error_torus": 0.001195585268779971,
+          "max_abs_error_torus": 0.003727348754182458
         },
         {
           "key_index": 2,
@@ -2297,9 +2298,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00018650723359314725,
-          "stddev_error_torus": 0.0010515786582195748,
-          "max_abs_error_torus": 0.002607663394883275
+          "mean_error_torus": -6.21497310930863e-05,
+          "stddev_error_torus": 0.0008618275888309595,
+          "max_abs_error_torus": 0.0017547474708408117
         },
         {
           "key_index": 2,
@@ -2307,9 +2308,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00015299957885872573,
-          "stddev_error_torus": 0.0009365295854061923,
-          "max_abs_error_torus": 0.0021388253662735224
+          "mean_error_torus": -5.2164148655720055e-05,
+          "stddev_error_torus": 0.0009867927071439309,
+          "max_abs_error_torus": 0.0022936102468520403
         },
         {
           "key_index": 2,
@@ -2317,9 +2318,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 9.176674211630598e-05,
-          "stddev_error_torus": 0.0011358812452164672,
-          "max_abs_error_torus": 0.0028240522369742393
+          "mean_error_torus": -0.00012117048026993871,
+          "stddev_error_torus": 0.0010825991163419665,
+          "max_abs_error_torus": 0.0032537970691919327
         },
         {
           "key_index": 2,
@@ -2327,9 +2328,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0002112548245349899,
-          "stddev_error_torus": 0.001206736814450946,
-          "max_abs_error_torus": 0.0027773480396717787
+          "mean_error_torus": 4.43403550889343e-05,
+          "stddev_error_torus": 0.0011252420528474383,
+          "max_abs_error_torus": 0.00238708290271461
         },
         {
           "key_index": 2,
@@ -2337,9 +2338,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.097044438822195e-05,
-          "stddev_error_torus": 0.000992226280397924,
-          "max_abs_error_torus": 0.0026630531065165997
+          "mean_error_torus": 0.0003492788746370934,
+          "stddev_error_torus": 0.0010800710676370498,
+          "max_abs_error_torus": 0.0028002173639833927
         },
         {
           "key_index": 2,
@@ -2347,9 +2348,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -7.189373718574643e-07,
-          "stddev_error_torus": 0.0010326387509535604,
-          "max_abs_error_torus": 0.002642912557348609
+          "mean_error_torus": 0.00035239777935203165,
+          "stddev_error_torus": 0.00119053549385979,
+          "max_abs_error_torus": 0.0029351201374083757
         },
         {
           "key_index": 2,
@@ -2357,9 +2358,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 6.755844515282661e-05,
-          "stddev_error_torus": 0.0009391452513807659,
-          "max_abs_error_torus": 0.0020993526559323072
+          "mean_error_torus": 8.997435361379758e-05,
+          "stddev_error_torus": 0.0009433976209730214,
+          "max_abs_error_torus": 0.0023111843038350344
         },
         {
           "key_index": 2,
@@ -2367,9 +2368,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.0450038795825094e-05,
-          "stddev_error_torus": 0.0010471369441878524,
-          "max_abs_error_torus": 0.002061588689684868
+          "mean_error_torus": 5.522443098016083e-05,
+          "stddev_error_torus": 0.0009366451985790207,
+          "max_abs_error_torus": 0.0026427442207932472
         },
         {
           "key_index": 2,
@@ -2377,9 +2378,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00019831908866763115,
-          "stddev_error_torus": 0.0012482991125641431,
-          "max_abs_error_torus": 0.002824983326718211
+          "mean_error_torus": 0.00018162731430493295,
+          "stddev_error_torus": 0.0009123533529284259,
+          "max_abs_error_torus": 0.002016243292018771
         },
         {
           "key_index": 2,
@@ -2387,9 +2388,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00016488767869304866,
-          "stddev_error_torus": 0.000856155721273501,
-          "max_abs_error_torus": 0.001791604794561863
+          "mean_error_torus": 5.803234671475366e-05,
+          "stddev_error_torus": 0.0009513687533900071,
+          "max_abs_error_torus": 0.0023734290152788162
         },
         {
           "key_index": 2,
@@ -2397,9 +2398,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0002328825430595316,
-          "stddev_error_torus": 0.0010095229829996152,
-          "max_abs_error_torus": 0.002383213024586439
+          "mean_error_torus": -0.00018004674348048866,
+          "stddev_error_torus": 0.0011134103307185196,
+          "max_abs_error_torus": 0.0025458279997110367
         },
         {
           "key_index": 2,
@@ -2407,9 +2408,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00017095153452828526,
-          "stddev_error_torus": 0.0009834495227273733,
-          "max_abs_error_torus": 0.0020953866187483072
+          "mean_error_torus": -9.949554805643857e-05,
+          "stddev_error_torus": 0.0009486757081232472,
+          "max_abs_error_torus": 0.002426906954497099
         },
         {
           "key_index": 2,
@@ -2417,9 +2418,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001067894118023105,
-          "stddev_error_torus": 0.001157546006603509,
-          "max_abs_error_torus": 0.0031640836969017982
+          "mean_error_torus": 0.00010058462794404477,
+          "stddev_error_torus": 0.0009421227920585379,
+          "max_abs_error_torus": 0.0020484214182943106
         },
         {
           "key_index": 2,
@@ -2427,9 +2428,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.907698166789487e-05,
-          "stddev_error_torus": 0.000996052563501627,
-          "max_abs_error_torus": 0.0022193272598087788
+          "mean_error_torus": 0.00020364166266517714,
+          "stddev_error_torus": 0.0009147843275408852,
+          "max_abs_error_torus": 0.0022512010764330626
         },
         {
           "key_index": 2,
@@ -2437,9 +2438,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0004828037999686785,
-          "stddev_error_torus": 0.0010045525583260498,
-          "max_abs_error_torus": 0.0024272329173982143
+          "mean_error_torus": -0.00015321731189033017,
+          "stddev_error_torus": 0.0011196641926165373,
+          "max_abs_error_torus": 0.0026243897154927254
         },
         {
           "key_index": 2,
@@ -2447,9 +2448,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00020408489945111796,
-          "stddev_error_torus": 0.001021335198898512,
-          "max_abs_error_torus": 0.002679965691640973
+          "mean_error_torus": 6.636472244281322e-05,
+          "stddev_error_torus": 0.0010420889160240557,
+          "max_abs_error_torus": 0.002516602398827672
         },
         {
           "key_index": 2,
@@ -2457,9 +2458,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00011881696991622448,
-          "stddev_error_torus": 0.0010514834499823697,
-          "max_abs_error_torus": 0.0027550405357033014
+          "mean_error_torus": 0.00020930827304255217,
+          "stddev_error_torus": 0.0009081081258536987,
+          "max_abs_error_torus": 0.001753718126565218
         },
         {
           "key_index": 2,
@@ -2467,9 +2468,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00023716150462860242,
-          "stddev_error_torus": 0.0010044021513352698,
-          "max_abs_error_torus": 0.002281465567648411
+          "mean_error_torus": -3.149588155793026e-05,
+          "stddev_error_torus": 0.0010851378099425177,
+          "max_abs_error_torus": 0.0024026979226619005
         },
         {
           "key_index": 2,
@@ -2477,9 +2478,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00027042415604228154,
-          "stddev_error_torus": 0.0010512072476833226,
-          "max_abs_error_torus": 0.0022956188768148422
+          "mean_error_torus": 5.2530900575220585e-05,
+          "stddev_error_torus": 0.0010013686255219347,
+          "max_abs_error_torus": 0.0024144218768924475
         },
         {
           "key_index": 2,
@@ -2487,9 +2488,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003657737688627094,
-          "stddev_error_torus": 0.0012234961304130698,
-          "max_abs_error_torus": 0.004007488256320357
+          "mean_error_torus": 0.00015429498307639733,
+          "stddev_error_torus": 0.0007722297433021786,
+          "max_abs_error_torus": 0.001517235767096281
         },
         {
           "key_index": 2,
@@ -2497,9 +2498,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 7.645991718163714e-05,
-          "stddev_error_torus": 0.0009344656121616218,
-          "max_abs_error_torus": 0.0025103113148361444
+          "mean_error_torus": -0.00018065663607558236,
+          "stddev_error_torus": 0.0010487614192441093,
+          "max_abs_error_torus": 0.0027819673996418715
         },
         {
           "key_index": 2,
@@ -2507,9 +2508,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 6.02029322180897e-05,
-          "stddev_error_torus": 0.0010522057135402012,
-          "max_abs_error_torus": 0.002080293372273445
+          "mean_error_torus": 0.00018471017392585054,
+          "stddev_error_torus": 0.0010759022866899774,
+          "max_abs_error_torus": 0.0025681322440505028
         },
         {
           "key_index": 2,
@@ -2517,9 +2518,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00013990346633363515,
-          "stddev_error_torus": 0.0009209543811568592,
-          "max_abs_error_torus": 0.002046995796263218
+          "mean_error_torus": 0.00041771164251258597,
+          "stddev_error_torus": 0.0008447993146281064,
+          "max_abs_error_torus": 0.0018339031375944614
         },
         {
           "key_index": 2,
@@ -2527,9 +2528,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00014478478988166898,
-          "stddev_error_torus": 0.001080634965628418,
-          "max_abs_error_torus": 0.0022825091145932674
+          "mean_error_torus": 0.0002779476926662028,
+          "stddev_error_torus": 0.0008895642709740983,
+          "max_abs_error_torus": 0.0027131102979183197
         },
         {
           "key_index": 2,
@@ -2537,9 +2538,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00017841111548477784,
-          "stddev_error_torus": 0.001083160581093463,
-          "max_abs_error_torus": 0.0025758815463632345
+          "mean_error_torus": 0.00034669497836148366,
+          "stddev_error_torus": 0.0008390539100943818,
+          "max_abs_error_torus": 0.0024278347846120596
         },
         {
           "key_index": 2,
@@ -2547,9 +2548,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -6.599323387490585e-05,
-          "stddev_error_torus": 0.0009420057155278308,
-          "max_abs_error_torus": 0.0018606511875987053
+          "mean_error_torus": 0.0002272066631121561,
+          "stddev_error_torus": 0.0010461585713697993,
+          "max_abs_error_torus": 0.0030360918026417494
         },
         {
           "key_index": 2,
@@ -2557,9 +2558,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -7.313004607567564e-05,
-          "stddev_error_torus": 0.001030029291023034,
-          "max_abs_error_torus": 0.0028791821096092463
+          "mean_error_torus": 0.000168355050846003,
+          "stddev_error_torus": 0.0010540759820148568,
+          "max_abs_error_torus": 0.0032180375419557095
         },
         {
           "key_index": 2,
@@ -2567,9 +2568,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00023326252266997471,
-          "stddev_error_torus": 0.0010161972370837128,
-          "max_abs_error_torus": 0.0024465201422572136
+          "mean_error_torus": 0.000232055397646036,
+          "stddev_error_torus": 0.0008733534211510811,
+          "max_abs_error_torus": 0.0022321492433547974
         },
         {
           "key_index": 2,
@@ -2577,9 +2578,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -2.7259011403657496e-06,
-          "stddev_error_torus": 0.0008736801080976441,
-          "max_abs_error_torus": 0.0018842034041881561
+          "mean_error_torus": 0.0003136781233479269,
+          "stddev_error_torus": 0.0012181562110530559,
+          "max_abs_error_torus": 0.0025850466918200254
         },
         {
           "key_index": 2,
@@ -2587,9 +2588,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00036996015842305496,
-          "stddev_error_torus": 0.0010081868657485036,
-          "max_abs_error_torus": 0.0024883621372282505
+          "mean_error_torus": -4.582191468216479e-05,
+          "stddev_error_torus": 0.0009764046415667079,
+          "max_abs_error_torus": 0.0019723849836736917
         },
         {
           "key_index": 2,
@@ -2597,9 +2598,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0003086351935053244,
-          "stddev_error_torus": 0.0010198218002145589,
-          "max_abs_error_torus": 0.002618856029585004
+          "mean_error_torus": -0.00015946014900691807,
+          "stddev_error_torus": 0.0007927574247453606,
+          "max_abs_error_torus": 0.0016069668345153332
         },
         {
           "key_index": 2,
@@ -2607,9 +2608,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00026157276442972943,
-          "stddev_error_torus": 0.0011979227813841303,
-          "max_abs_error_torus": 0.002174962079152465
+          "mean_error_torus": -6.976082659093663e-05,
+          "stddev_error_torus": 0.0009801633948459448,
+          "max_abs_error_torus": 0.0024279861245304346
         },
         {
           "key_index": 2,
@@ -2617,9 +2618,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0002489576145308092,
-          "stddev_error_torus": 0.0007772893097468619,
-          "max_abs_error_torus": 0.001788333524018526
+          "mean_error_torus": -3.362357529113069e-05,
+          "stddev_error_torus": 0.001116751014893487,
+          "max_abs_error_torus": 0.002321803942322731
         },
         {
           "key_index": 2,
@@ -2627,9 +2628,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -2.7511829102877527e-05,
-          "stddev_error_torus": 0.0010833672210517774,
-          "max_abs_error_torus": 0.0034888344816863537
+          "mean_error_torus": 9.143477655015886e-07,
+          "stddev_error_torus": 0.0010696694652621616,
+          "max_abs_error_torus": 0.0028366539627313614
         },
         {
           "key_index": 2,
@@ -2637,9 +2638,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001449802439310588,
-          "stddev_error_torus": 0.0009864997918286387,
-          "max_abs_error_torus": 0.002592247910797596
+          "mean_error_torus": -0.0001760322629706934,
+          "stddev_error_torus": 0.0009290241354240518,
+          "max_abs_error_torus": 0.002575985621660948
         },
         {
           "key_index": 2,
@@ -2647,9 +2648,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0002936464734375477,
-          "stddev_error_torus": 0.0010567172719136311,
-          "max_abs_error_torus": 0.002456497633829713
+          "mean_error_torus": -0.0004736115370178595,
+          "stddev_error_torus": 0.00097829228511759,
+          "max_abs_error_torus": 0.002608108101412654
         },
         {
           "key_index": 2,
@@ -2657,9 +2658,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 9.351341577712446e-05,
-          "stddev_error_torus": 0.0009874273313267607,
-          "max_abs_error_torus": 0.002508296398445964
+          "mean_error_torus": 0.0001389646204188466,
+          "stddev_error_torus": 0.0009950139529472366,
+          "max_abs_error_torus": 0.002014897996559739
         },
         {
           "key_index": 2,
@@ -2667,9 +2668,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -8.364320092368871e-05,
-          "stddev_error_torus": 0.0011721842939892008,
-          "max_abs_error_torus": 0.0032358698081225157
+          "mean_error_torus": 0.00023101195984054357,
+          "stddev_error_torus": 0.0009554840054554896,
+          "max_abs_error_torus": 0.002638279926031828
         },
         {
           "key_index": 2,
@@ -2677,9 +2678,9 @@
           "depth": 1,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.9062044632155448e-05,
-          "stddev_error_torus": 0.00130022396208841,
-          "max_abs_error_torus": 0.0036888562608510256
+          "mean_error_torus": -0.0003520755853969604,
+          "stddev_error_torus": 0.0014636808425613685,
+          "max_abs_error_torus": 0.0031888645607978106
         },
         {
           "key_index": 2,
@@ -2687,9 +2688,9 @@
           "depth": 2,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -1.220347621710971e-05,
-          "stddev_error_torus": 0.0010562281792573754,
-          "max_abs_error_torus": 0.0023831534199416637
+          "mean_error_torus": 2.971770300064236e-05,
+          "stddev_error_torus": 0.0012545918901482492,
+          "max_abs_error_torus": 0.0035508538130670786
         },
         {
           "key_index": 2,
@@ -2697,9 +2698,9 @@
           "depth": 3,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 6.195971218403429e-05,
-          "stddev_error_torus": 0.0013075664626460207,
-          "max_abs_error_torus": 0.004060637904331088
+          "mean_error_torus": -0.00024364722048630938,
+          "stddev_error_torus": 0.00136869115596894,
+          "max_abs_error_torus": 0.0035554661881178617
         },
         {
           "key_index": 2,
@@ -2707,9 +2708,9 @@
           "depth": 4,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0003871971057378687,
-          "stddev_error_torus": 0.001274791162783812,
-          "max_abs_error_torus": 0.0030878684483468533
+          "mean_error_torus": -0.00033504948805784807,
+          "stddev_error_torus": 0.001273673836908949,
+          "max_abs_error_torus": 0.0035362693015486
         },
         {
           "key_index": 2,
@@ -2717,9 +2718,9 @@
           "depth": 5,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -3.568576357793063e-05,
-          "stddev_error_torus": 0.0012109766262480197,
-          "max_abs_error_torus": 0.002811760874465108
+          "mean_error_torus": -0.0001956640335265547,
+          "stddev_error_torus": 0.0013639477327693989,
+          "max_abs_error_torus": 0.0029960109386593103
         },
         {
           "key_index": 2,
@@ -2727,9 +2728,9 @@
           "depth": 6,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00017290939285885543,
-          "stddev_error_torus": 0.0013765971593125003,
-          "max_abs_error_torus": 0.002896894933655858
+          "mean_error_torus": -0.00017520077381050214,
+          "stddev_error_torus": 0.0013074909917680738,
+          "max_abs_error_torus": 0.0029745055362582207
         },
         {
           "key_index": 2,
@@ -2737,9 +2738,9 @@
           "depth": 7,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 2.640825550770387e-05,
-          "stddev_error_torus": 0.0012177814615200655,
-          "max_abs_error_torus": 0.00283255847170949
+          "mean_error_torus": -0.00018557347357273102,
+          "stddev_error_torus": 0.0014115706615581013,
+          "max_abs_error_torus": 0.002940516686066985
         },
         {
           "key_index": 2,
@@ -2747,9 +2748,9 @@
           "depth": 8,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00019098507618764415,
-          "stddev_error_torus": 0.0011444874439636178,
-          "max_abs_error_torus": 0.0023647036869078875
+          "mean_error_torus": -0.0002578176572569646,
+          "stddev_error_torus": 0.0012404617071757249,
+          "max_abs_error_torus": 0.0032605009619146585
         },
         {
           "key_index": 2,
@@ -2757,9 +2758,9 @@
           "depth": 9,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00016254649381153286,
-          "stddev_error_torus": 0.0014424209974285148,
-          "max_abs_error_torus": 0.003535532858222723
+          "mean_error_torus": -6.014700193190947e-05,
+          "stddev_error_torus": 0.0015861043531519062,
+          "max_abs_error_torus": 0.00387652893550694
         },
         {
           "key_index": 2,
@@ -2767,9 +2768,9 @@
           "depth": 10,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00015665661339880899,
-          "stddev_error_torus": 0.001009336856806258,
-          "max_abs_error_torus": 0.0028633372858166695
+          "mean_error_torus": -0.00017281747568631545,
+          "stddev_error_torus": 0.0013054242735030313,
+          "max_abs_error_torus": 0.0031194742769002914
         },
         {
           "key_index": 2,
@@ -2777,9 +2778,9 @@
           "depth": 11,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00026022981910500675,
-          "stddev_error_torus": 0.0010350113362614672,
-          "max_abs_error_torus": 0.0027932736556977034
+          "mean_error_torus": -0.0005803032327094115,
+          "stddev_error_torus": 0.0012506913796793814,
+          "max_abs_error_torus": 0.004678655182942748
         },
         {
           "key_index": 2,
@@ -2787,9 +2788,9 @@
           "depth": 12,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -2.5080043997149915e-05,
-          "stddev_error_torus": 0.001284380535724786,
-          "max_abs_error_torus": 0.003407088341191411
+          "mean_error_torus": -0.00032036211632657796,
+          "stddev_error_torus": 0.0015204464887099065,
+          "max_abs_error_torus": 0.0032849020790308714
         },
         {
           "key_index": 2,
@@ -2797,9 +2798,9 @@
           "depth": 13,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00012592119310284033,
-          "stddev_error_torus": 0.001113345926001348,
-          "max_abs_error_torus": 0.0024846200831234455
+          "mean_error_torus": -0.0004902616637991741,
+          "stddev_error_torus": 0.001366144330987832,
+          "max_abs_error_torus": 0.0033234532456845045
         },
         {
           "key_index": 2,
@@ -2807,9 +2808,9 @@
           "depth": 14,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001519831785117276,
-          "stddev_error_torus": 0.001143610852660635,
-          "max_abs_error_torus": 0.0021226590033620596
+          "mean_error_torus": -0.00040577707113698125,
+          "stddev_error_torus": 0.0011252226879311618,
+          "max_abs_error_torus": 0.002612451557070017
         },
         {
           "key_index": 2,
@@ -2817,9 +2818,9 @@
           "depth": 15,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 9.151202539214864e-05,
-          "stddev_error_torus": 0.001318523543050641,
-          "max_abs_error_torus": 0.0037886437494307756
+          "mean_error_torus": -0.0004355540659162216,
+          "stddev_error_torus": 0.0010570954032687251,
+          "max_abs_error_torus": 0.002443983219563961
         },
         {
           "key_index": 2,
@@ -2827,9 +2828,9 @@
           "depth": 16,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00021566846407949924,
-          "stddev_error_torus": 0.00145011998367624,
-          "max_abs_error_torus": 0.0030925211030989885
+          "mean_error_torus": -0.00011573936353670433,
+          "stddev_error_torus": 0.001769049573940507,
+          "max_abs_error_torus": 0.004104220075532794
         },
         {
           "key_index": 2,
@@ -2837,9 +2838,9 @@
           "depth": 17,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00037673689803341404,
-          "stddev_error_torus": 0.0013888851803891308,
-          "max_abs_error_torus": 0.003995778504759073
+          "mean_error_torus": -0.00015231229917844757,
+          "stddev_error_torus": 0.001171491309680318,
+          "max_abs_error_torus": 0.003555379342287779
         },
         {
           "key_index": 2,
@@ -2847,9 +2848,9 @@
           "depth": 18,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0002652743423823267,
-          "stddev_error_torus": 0.0012224497403866932,
-          "max_abs_error_torus": 0.002836658386513591
+          "mean_error_torus": -0.00010855952132260427,
+          "stddev_error_torus": 0.0015081166345856758,
+          "max_abs_error_torus": 0.0037902002222836018
         },
         {
           "key_index": 2,
@@ -2857,9 +2858,9 @@
           "depth": 19,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.000255739847489167,
-          "stddev_error_torus": 0.0013243079230901551,
-          "max_abs_error_torus": 0.0033230397384613752
+          "mean_error_torus": -3.3499454730190337e-06,
+          "stddev_error_torus": 0.0013952436404464038,
+          "max_abs_error_torus": 0.004097810480743647
         },
         {
           "key_index": 2,
@@ -2867,9 +2868,9 @@
           "depth": 20,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.000158563198056072,
-          "stddev_error_torus": 0.0013371713123411743,
-          "max_abs_error_torus": 0.0032222657464444637
+          "mean_error_torus": -0.00029134456417523324,
+          "stddev_error_torus": 0.0014395997457105143,
+          "max_abs_error_torus": 0.003780622500926256
         },
         {
           "key_index": 2,
@@ -2877,9 +2878,9 @@
           "depth": 21,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00020278626470826566,
-          "stddev_error_torus": 0.0012687996369342047,
-          "max_abs_error_torus": 0.0030486888717859983
+          "mean_error_torus": -0.0002797023335006088,
+          "stddev_error_torus": 0.0010876867143647124,
+          "max_abs_error_torus": 0.003081666072830558
         },
         {
           "key_index": 2,
@@ -2887,9 +2888,9 @@
           "depth": 22,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.0001483522355556488,
-          "stddev_error_torus": 0.001145273850314027,
-          "max_abs_error_torus": 0.0021381285041570663
+          "mean_error_torus": -0.00015751292812637985,
+          "stddev_error_torus": 0.0014182127544779403,
+          "max_abs_error_torus": 0.00361915142275393
         },
         {
           "key_index": 2,
@@ -2897,9 +2898,9 @@
           "depth": 23,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.442160570761189e-05,
-          "stddev_error_torus": 0.0013757050478450667,
-          "max_abs_error_torus": 0.0031002783216536045
+          "mean_error_torus": -0.00043354506487958133,
+          "stddev_error_torus": 0.0012709707682138347,
+          "max_abs_error_torus": 0.002615156350657344
         },
         {
           "key_index": 2,
@@ -2907,9 +2908,9 @@
           "depth": 24,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00017192584346048534,
-          "stddev_error_torus": 0.0011691813107174598,
-          "max_abs_error_torus": 0.002515405183658004
+          "mean_error_torus": -0.0003147984461975284,
+          "stddev_error_torus": 0.0012118732689414336,
+          "max_abs_error_torus": 0.0032152293715626
         },
         {
           "key_index": 2,
@@ -2917,9 +2918,9 @@
           "depth": 25,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.00019830271776299924,
-          "stddev_error_torus": 0.0010130076754762383,
-          "max_abs_error_torus": 0.0023799333721399307
+          "mean_error_torus": -0.00044571474427357316,
+          "stddev_error_torus": 0.0015281738542447685,
+          "max_abs_error_torus": 0.0060816057957708836
         },
         {
           "key_index": 2,
@@ -2927,9 +2928,9 @@
           "depth": 26,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -4.600141983246431e-05,
-          "stddev_error_torus": 0.001283401448589095,
-          "max_abs_error_torus": 0.0030742378439754248
+          "mean_error_torus": -0.0002807180499075912,
+          "stddev_error_torus": 0.0012677733147304611,
+          "max_abs_error_torus": 0.003990612458437681
         },
         {
           "key_index": 2,
@@ -2937,9 +2938,9 @@
           "depth": 27,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -9.966970537789166e-05,
-          "stddev_error_torus": 0.001312583185247368,
-          "max_abs_error_torus": 0.003734690137207508
+          "mean_error_torus": -0.00029985686705913395,
+          "stddev_error_torus": 0.0013520125442270914,
+          "max_abs_error_torus": 0.003376163076609373
         },
         {
           "key_index": 2,
@@ -2947,9 +2948,9 @@
           "depth": 28,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -3.394543455215171e-05,
-          "stddev_error_torus": 0.001380052201680625,
-          "max_abs_error_torus": 0.0028529693372547626
+          "mean_error_torus": -0.0001154782366938889,
+          "stddev_error_torus": 0.0010890008608238585,
+          "max_abs_error_torus": 0.0023003527894616127
         },
         {
           "key_index": 2,
@@ -2957,9 +2958,9 @@
           "depth": 29,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": -0.00019214782514609396,
-          "stddev_error_torus": 0.0010681988598626297,
-          "max_abs_error_torus": 0.002079036785289645
+          "mean_error_torus": -0.00030462080030702055,
+          "stddev_error_torus": 0.001313352209688617,
+          "max_abs_error_torus": 0.0028568014968186617
         },
         {
           "key_index": 2,
@@ -2967,9 +2968,9 @@
           "depth": 30,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 1.6729558410588652e-05,
-          "stddev_error_torus": 0.0012714985972394487,
-          "max_abs_error_torus": 0.0030410231556743383
+          "mean_error_torus": -0.0006379615078913048,
+          "stddev_error_torus": 0.001264557986160513,
+          "max_abs_error_torus": 0.0036709702108055353
         },
         {
           "key_index": 2,
@@ -2977,9 +2978,9 @@
           "depth": 31,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 3.970021498389542e-05,
-          "stddev_error_torus": 0.0013416914183753007,
-          "max_abs_error_torus": 0.0030840164981782436
+          "mean_error_torus": -0.00011471637117210776,
+          "stddev_error_torus": 0.0014076860232211193,
+          "max_abs_error_torus": 0.0036402575206011534
         },
         {
           "key_index": 2,
@@ -2987,9 +2988,9 @@
           "depth": 32,
           "samples": 32,
           "failures": 0,
-          "mean_error_torus": 0.0001142755791079253,
-          "stddev_error_torus": 0.0009675215796315211,
-          "max_abs_error_torus": 0.0024560701567679644
+          "mean_error_torus": 0.0001605007128091529,
+          "stddev_error_torus": 0.0012308249116288804,
+          "max_abs_error_torus": 0.0035842538345605135
         }
       ]
     }

@@ -28,6 +28,8 @@ Other changes:
 - Missing CUDA packages and driver errors have their own messages instead of
   `No NVIDIA CUDA devices found`. The exception is still a `ValueError`.
 - Gates accept operands with axes of size 1 for a larger `dest`, as documented.
+- The attack-cost estimates and GPU noise measurements were run again. The
+  attack costs did not change.
 
 ## 0.3.0
 

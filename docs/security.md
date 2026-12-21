@@ -32,8 +32,7 @@ models and require finite costs from `LWE.estimate` for every default attack
 
 The table gives the lowest modeled log2 operation counts across all seven
 attacks, rounded to the nearest hundredth. The reports give full precision and
-per-attack costs. `conservative-128` and `integer-128` reuse `balanced-128`'s
-matching flattened TLWE records.
+per-attack costs. The three profiles have the same flattened TLWE instance.
 
 | Profile and report | LWE classical | LWE quantum | Flattened TLWE classical | Flattened TLWE quantum |
 | --- | ---: | ---: | ---: | ---: |
@@ -102,8 +101,9 @@ the evaluator converts inputs before carry chains when needed.
 
 For signed inputs on `integer-128`, key-averaged conditional log2 failure upper
 bounds (rounded up toward zero) are `-147.06` per three-input signed PBS,
-`-143.15` for 8-bit ripple addition (15 PBS), and `-139.60` for a full 8x8 to
-16-bit Dadda product (176 PBS). Fresh GPU checks across 16 `SecureRNG` keys x
+`-143.15` for 8-bit ripple addition (15 PBS), `-144.06` for an 8-bit `select`
+(16 PBS), `-142.81` for 8-bit `min_uint` and `max_uint` with either comparison
+circuit, and `-139.60` for a full 8x8 to 16-bit Dadda product (176 PBS). Fresh GPU checks across 16 `SecureRNG` keys x
 256 samples/key recorded zero bit and integer failures across all tested
 patterns, including 8-bit addition and full 8x8 Dadda multiplication. Samples
 within a key share keys and evaluation keys. The report does not derive a
