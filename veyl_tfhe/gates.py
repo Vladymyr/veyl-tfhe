@@ -42,9 +42,16 @@ def result_shape(*shapes):
 
 def check_shape(result, *args):
     rshape = result_shape(*[arg.shape for arg in args])
-    if len(rshape) > len(result.shape) or rshape != result.shape[len(result.shape)-len(rshape):]:
-        raise ValueError(
-            f"Result shape {rshape} cannot be broadcast to destination shape {result.shape}")
+    try:
+        fits = numpy.broadcast_shapes(rshape, result.shape) == tuple(result.shape)
+    except ValueError:
+        fits = False
+    if not fits:
+        _reject_shape(rshape, result)
+
+
+def _reject_shape(shape, result):
+    raise ValueError(f"Result shape {shape} cannot be broadcast to destination shape {result.shape}")
 
 
 # All two-input bootstrapped gates have the same structure: compute the linear
@@ -227,7 +234,8 @@ def _constant_phases(vals):
 
 def _fill_constant(thr, cloud_key, result, vals):
     _check_lwe_params(cloud_key.params.in_out_params, result)
-    check_shape(result, vals)
+    if vals.ndim > len(result.shape) or vals.shape != result.shape[len(result.shape) - vals.ndim:]:
+        _reject_shape(vals.shape, result)
 
     if vals.ndim == 0:
         lwe_noiseless_trivial_constant(thr, result, vals)

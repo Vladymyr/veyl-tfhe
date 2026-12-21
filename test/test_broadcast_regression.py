@@ -100,3 +100,22 @@ if __name__ == "__main__":
     test_broadcast_nand_computation_bug()
     test_broadcast_other_gates()
     print("All tests passed.")
+
+
+@pytest.mark.parametrize('shape', [(3,), (2, 3), (0,)])
+@pytest.mark.parametrize('lanes', [None, '1'])
+def test_broadcast_to_dest(context_and_key_pair, monkeypatch, shape, lanes):
+    ctx, secret_key, cloud_key = context_and_key_pair
+    if lanes:
+        monkeypatch.setenv('VEYL_MAX_GATE_LANES', lanes)
+    vm = ctx.make_virtual_machine(cloud_key)
+    true, false = ctx.encrypt(secret_key, [True]), ctx.encrypt(secret_key, [False])
+    for name, args, expected in [
+            ('gate_not', (true,), False), ('gate_copy', (true,), True),
+            ('gate_and', (true, true), True), ('gate_mux', (true, false, true), False)]:
+        dest = vm.empty_ciphertext(shape)
+        getattr(vm, name)(*args, dest=dest)
+        numpy.testing.assert_array_equal(
+            ctx.decrypt(secret_key, dest), numpy.full(shape, expected), err_msg=name)
+    with pytest.raises(ValueError, match='destination shape'):
+        vm.gate_not(vm.empty_ciphertext((2,)), dest=vm.empty_ciphertext((1,)))
