@@ -328,6 +328,7 @@ def test_noise_budget_and_api_guards():
     # GPU evaluator guard, public exports, and parameter checks.
     gpu_stub = SignedIntegerEvaluator.__new__(SignedIntegerEvaluator)
     gpu_stub.signed_radius, gpu_stub.max_gain = signed_input_radius(2048), 9
+    gpu_stub.thr = None
     gpu_stub.reset_stats()
     with pytest.raises(NoiseBudgetExceededError, match='gain=16'):
         gpu_stub.pbs_wave([(_LinearExpr(object(), l1_norm=4, decision_radius=gpu_stub.signed_radius), 'sign_s')])

@@ -37,7 +37,8 @@ import math
 
 import numpy
 
-from .api_low_level import VeylCloudKey, VeylParameters, VeylSecretKey, empty_ciphertext
+from .api_low_level import (
+    VeylCloudKey, VeylParameters, VeylSecretKey, _check_context_open, empty_ciphertext)
 from .bootstrap import bootstrap_lut
 from .cuda_env import thread_device as _thread_device
 from .lwe import (
@@ -718,6 +719,11 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         self._upload_luts(host_table)
         self.reset_stats()
 
+    _context = None
+
+    def _check_open(self):
+        _check_context_open(self._context, self.thr)
+
     def reset_stats(self):
         self.stats = {
             'pbs_calls': 0,
@@ -752,12 +758,14 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         enc = bits[0].encoding
         if any(b.encoding is not enc for b in bits):
             raise ValueError("All bits packed into an integer must share one encoding")
+        self._check_open()
         lwes = [b.to_lwe() for b in bits]
         with _thread_device(self.thr):
             ct = lwe_stack(lwes, axis=-1, xp=self._cupy)
         return BitArray(ct, enc, l1_norm=max(b.l1_norm for b in bits), bit_width=len(bits))
 
     def copy_bit(self, arr: BitArray) -> BitArray:
+        self._check_open()
         src = arr.to_lwe()
         with _thread_device(self.thr):
             out = empty_ciphertext(self.thr, self.params, src.shape, memory_pool=self.memory_pool)
@@ -765,6 +773,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         return BitArray(out, arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
 
     def negate_bit(self, arr: BitArray) -> BitArray:
+        self._check_open()
         src = arr.to_lwe()
         with _thread_device(self.thr):
             out = empty_ciphertext(self.thr, self.params, src.shape, memory_pool=self.memory_pool)
@@ -778,6 +787,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
             *,
             encoding: Encoding | str = Encoding.SIGNED,
             bit_width: int | None = None) -> BitArray:
+        self._check_open()
         enc = _as_encoding(encoding)
         amp = encoding_amplitude(enc)
         val = Torus32(amp if value else -amp)
@@ -792,6 +802,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
             *,
             constant_t32: int = 0,
             decision_radius: float | None = None) -> _LinearExpr:
+        self._check_open()
         if not terms:
             raise ValueError("linear_comb requires at least one term")
         shape = numpy.broadcast_shapes(*(t.shape for _, t in terms))
@@ -829,6 +840,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         return _LinearExpr(out, l1_norm=l1, decision_radius=radius)
 
     def pbs_wave(self, items: Sequence[tuple[_LinearExpr, str]]) -> list[BitArray]:
+        self._check_open()
         if not items:
             return []
         for expr, lut_name in items:

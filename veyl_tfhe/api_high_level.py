@@ -4,7 +4,8 @@ from threading import Lock
 from .cuda_env import thread_device as _thread_device
 from .lwe import LweSampleArray
 from .api_low_level import (
-    VeylParameters, VeylSecretKey, VeylCloudKey, encrypt, decrypt, empty_ciphertext)
+    VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
+    encrypt, decrypt, empty_ciphertext)
 from . import gates
 from .random_numbers import SecureRNG
 from .memory_management import GPUMemoryPool
@@ -355,6 +356,7 @@ class Context:
             self.thread, cloud_key, max_gain=max_gain, memory_pool=self.memory_pool,
             allow_unaudited_params=allow_unaudited_params)
         self._retain_nvidia_backend(cloud_key)
+        evaluator._context = self
         return evaluator
 
     def _retain_nvidia_backend(self, cloud_key):
@@ -528,10 +530,7 @@ class VirtualMachine:
     _context = None
 
     def _check_open(self):
-        if self._context is not None:
-            self._context._check_open()
-        elif getattr(self.thread, '_closed', False):
-            raise RuntimeError("Thread is closed")
+        _check_context_open(self._context, self.thread)
 
     def empty_ciphertext(self, shape):
         """

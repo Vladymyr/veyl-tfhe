@@ -360,6 +360,13 @@ class VeylCloudKey:
             and self.keyswitch_key == other.keyswitch_key)
 
 
+def _check_context_open(context, thread):
+    if context is not None:
+        context._check_open()
+    elif getattr(thread, '_closed', False):
+        raise RuntimeError("Thread is closed")
+
+
 def make_key_pair(thr, rng, **params):
     """
     Creates a pair of :py:class:`VeylSecretKey` and :py:class:`VeylCloudKey`

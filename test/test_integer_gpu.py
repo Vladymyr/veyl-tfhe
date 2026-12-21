@@ -235,3 +235,16 @@ def test_gpu_add_mux_outputs(integer_context_and_keys):
     mux = vm.gate_mux(bits, bits, bits)
     a = BitArray.from_boolean_ciphertext(mux, l1_norm=2, bit_width=3)
     numpy.testing.assert_array_equal(decrypt_signed_uint(ctx.thread, sk, add_uint(ev, a, a)), [2])
+
+
+def test_closed_context_rejects_evaluator(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    with veyl_tfhe.Context(thread=ctx.thread) as other:
+        ev = other.make_integer_evaluator(ck)
+        a = encrypt_signed_uint(other.thread, other.rng, sk, [1], 4)
+        expr = ev.linear_comb([(1, a)])
+    for call in (lambda: add_uint(ev, a, a), lambda: ev.pbs_wave([(expr, 'sign_s')]),
+                 lambda: ev.pack_bits([a]), lambda: ev.copy_bit(a), lambda: ev.negate_bit(a),
+                 lambda: ev.trivial_constant(True, (1,))):
+        with pytest.raises(RuntimeError, match='closed'):
+            call()
