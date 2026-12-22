@@ -143,6 +143,7 @@ def test_benchmark_integer_cli_and_case_matrix():
     for argv in (
         ['--batches', '0'],
         ['--iterations', '0'],
+        ['--operations', 'unknown'],
         ['--security-profile', 'balanced-128'],
     ):
         with pytest.raises(SystemExit):
@@ -151,7 +152,9 @@ def test_benchmark_integer_cli_and_case_matrix():
     x = numpy.array([200, 17], dtype=numpy.int64)
     y = numpy.array([100, 17], dtype=numpy.int64)
     cases8 = bench_int._case_definitions(8, x, y)
-    assert [name for name, *_ in cases8] == ['add', 'lt', 'sub', 'eq', 'mul-low', 'mul-full']
+    assert [name for name, *_ in cases8] == [
+        'add', 'lt', 'sub', 'eq', 'mul-low', 'mul-full',
+        'lt-public', 'eq-public', 'min-public', 'mul-public', 'square']
     expected8 = {name: exp for name, _, exp, _ in cases8}
     numpy.testing.assert_array_equal(expected8['add'], [44, 34])
     numpy.testing.assert_array_equal(expected8['lt'], [False, False])

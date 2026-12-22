@@ -43,6 +43,16 @@ def _case_definitions(width: int, x: numpy.ndarray, y: numpy.ndarray):
              (x * y) & mask, integer.decrypt_signed_uint),
             ('mul-full', partial(integer.mul_uint, full=True, mode='dadda'),
              x * y, integer.decrypt_signed_uint),
+            ('lt-public', lambda ev, a, b: integer.lt_uint(ev, a, 100), x < 100,
+             integer.decrypt_signed_bits),
+            ('eq-public', lambda ev, a, b: integer.eq_uint(ev, a, 100), x == 100,
+             integer.decrypt_signed_bits),
+            ('min-public', lambda ev, a, b: integer.min_uint(ev, a, 100), numpy.minimum(x, 100),
+             integer.decrypt_signed_uint),
+            ('mul-public', lambda ev, a, b: integer.mul_uint(ev, a, 100), (x * 100) & mask,
+             integer.decrypt_signed_uint),
+            ('square', lambda ev, a, b: integer.mul_uint(ev, a, a), (x * x) & mask,
+             integer.decrypt_signed_uint),
         ])
     return cases
 
@@ -56,6 +66,9 @@ def _parse_args(argv=None):
     parser.add_argument(
         '--batches', nargs='+', type=int, default=[1, 32],
         help='batch sizes to benchmark (default: 1 32)')
+    parser.add_argument(
+        '--operations', nargs='+', metavar='NAME',
+        help='operations to benchmark, such as add or mul-public (default: all)')
     parser.add_argument(
         '--warmups', type=int, default=2,
         help='minimum warmup iterations per case (default: 2)')
@@ -79,6 +92,9 @@ def _parse_args(argv=None):
         help='output JSON report path')
     args = parser.parse_args(argv)
 
+    names = [case[0] for case in _case_definitions(8, numpy.zeros(1, int), numpy.zeros(1, int))]
+    if args.operations and not set(args.operations) <= set(names):
+        parser.error(f"--operations must be from {', '.join(names)}")
     if any(batch < 1 for batch in args.batches):
         parser.error('--batches must be positive')
     if args.warmups < 0:
@@ -197,6 +213,9 @@ def main(argv=None):
                     ct_x = integer.encrypt_signed_uint(ctx.thread, ctx.rng, secret_key, x, width)
                     ct_y = integer.encrypt_signed_uint(ctx.thread, ctx.rng, secret_key, y, width)
                     for name, op, expected, decrypt_fn in _case_definitions(width, x, y):
+                        if args.operations and name not in args.operations:
+                            continue
+
                         def verify(out, expected=expected, decrypt_fn=decrypt_fn,
                                    name=name, width=width, batch=batch):
                             actual = decrypt_fn(ctx.thread, secret_key, out)
