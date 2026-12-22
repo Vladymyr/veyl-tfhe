@@ -34,6 +34,7 @@ from veyl_tfhe.experimental.multibit import (
     )
 from veyl_tfhe.numeric_functions import Torus32
 from veyl_tfhe.polynomials_cpu import ShiftTorusPolynomialReference
+from utils import compile_offline
 
 
 def _extract_negacyclic_constant(poly: numpy.ndarray, r: int) -> int:
@@ -271,25 +272,10 @@ def test_research_parameter_sets_noise_model_dispatch_and_public_api():
 
 
 def test_offline_nvrtc_compile_primitives_kernel():
-    nvrtc = pytest.importorskip('cuda.bindings.nvrtc')
     from veyl_tfhe.nvidia import primitives
 
-    err, prog = nvrtc.nvrtcCreateProgram(primitives._KERNEL_SOURCE.encode(), b'veyl_primitives.cu', 0, [], [])
-    assert int(getattr(err, 'value', err)) == 0
-    try:
-        opts = [b'--gpu-architecture=compute_75', b'--std=c++17']
-        res = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
-        if int(getattr(res[0], 'value', res[0])) != 0:
-            _, log_size = nvrtc.nvrtcGetProgramLogSize(prog)
-            buf = bytearray(log_size)
-            nvrtc.nvrtcGetProgramLog(prog, buf)
-            pytest.fail(f"NVRTC compile failed ({res[0]}):\n{buf.decode(errors='replace')}")
-        ptx_err, ptx_size = nvrtc.nvrtcGetPTXSize(prog)
-        assert int(getattr(ptx_err, 'value', ptx_err)) == 0
-        ptx = bytearray(ptx_size)
-        nvrtc.nvrtcGetPTX(prog, ptx)
-        ptx_text = bytes(ptx).decode(errors='replace')
-        assert '.entry init_blind_rotate_accumulator(' in ptx_text
-        assert '.entry init_blind_rotate_accumulator_lut(' in ptx_text
-    finally:
-        nvrtc.nvrtcDestroyProgram(prog)
+    _, ptx = compile_offline(
+        primitives._KERNEL_SOURCE, 'veyl_primitives.cu', '--gpu-architecture=compute_75', '--std=c++17')
+    ptx_text = ptx.decode(errors='replace')
+    assert '.entry init_blind_rotate_accumulator(' in ptx_text
+    assert '.entry init_blind_rotate_accumulator_lut(' in ptx_text

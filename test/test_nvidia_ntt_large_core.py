@@ -1,11 +1,12 @@
 """Host-table, offline NVRTC, and GPU A/B exactness tests for fused 4096 and 8192 NTTs."""
 
+import re
 import uuid
 
 import numpy
 import pytest
 
-from veyl_tfhe.transform import ntt_cpu
+from utils import check_twiddle_tables, compile_offline, random_transformed_key, rotation_inputs
 
 MODULUS = 2**64 - 2**32 + 1
 
@@ -18,66 +19,48 @@ def test_large_ntt_tables_and_roots():
         (8192, fused_ntt8192_host_tables, 8184),
     ):
         tables = fn()
-        for name in ('forward_twiddles', 'inverse_twiddles'):
-            arr = tables[name]
-            assert arr.dtype == numpy.uint64 and arr.shape == (expected_len,)
-            assert numpy.all(arr < MODULUS) and numpy.all(arr > 0)
-        psi = int(ntt_cpu.root_of_unity(2 * degree).val)
-        assert pow(psi, degree, MODULUS) == MODULUS - 1
-        assert pow(psi, 2 * degree, MODULUS) == 1
+        assert tables['forward_twiddles'].shape == tables['inverse_twiddles'].shape == (expected_len,)
+        check_twiddle_tables(tables, degree)
 
 
-def test_offline_nvrtc_compile_tgsw_with_large_ntt():
-    nvrtc = pytest.importorskip('cuda.bindings.nvrtc')
+@pytest.fixture(scope='module')
+def sm75_kernel_report():
+    """Compile the backend and test kernels for a fixed target, without a device."""
+    nvjitlink = pytest.importorskip('cuda.bindings.nvjitlink')
     from veyl_tfhe.nvidia import tgsw
 
-    src = (
-        tgsw.GOLDILOCKS_PRELUDE + tgsw.NTT2048_CORE_SOURCE + tgsw.NTT1024_CORE_SOURCE
-        + tgsw.NTT_LARGE_CORE_SOURCE + tgsw._EXTERNAL_PRODUCT_SOURCE
-        + tgsw._MONOLITHIC_BLIND_ROTATE_SOURCE + tgsw._FUSED_LARGE_NTT_SOURCE
-        + _GPU_TEST_SOURCE
-        + f'extern "C" __global__ void cache_nonce_{uuid.uuid4().hex}() {{}}\n'
-    )
-    err, prog = nvrtc.nvrtcCreateProgram(src.encode(), b'veyl_tgsw_external_product.cu', 0, [], [])
-    assert int(err) == 0
-    try:
-        opts = [b'--gpu-architecture=compute_75', b'--std=c++17', b'--device-int128']
-        compile_err = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)[0]
-        if int(compile_err) != 0:
-            _, lsz = nvrtc.nvrtcGetProgramLogSize(prog)
-            buf = bytearray(lsz)
-            nvrtc.nvrtcGetProgramLog(prog, buf)
-            pytest.fail(f'NVRTC compile failed ({compile_err}):\n{buf.decode()}')
-        ptx_err, ptx_size = nvrtc.nvrtcGetPTXSize(prog)
-        assert int(ptx_err) == 0 and ptx_size > 0
-        ptx = bytearray(ptx_size)
-        assert int(nvrtc.nvrtcGetPTX(prog, ptx)[0]) == 0
-    finally:
-        nvrtc.nvrtcDestroyProgram(prog)
-
-    try:
-        from cuda.bindings import nvjitlink
-    except Exception:
-        return
+    # A new name in the source keeps the compiler from reusing an earlier result.
+    nonce = f'extern "C" __global__ void cache_nonce_{uuid.uuid4().hex}() {{}}\n'
+    _, ptx = compile_offline(
+        tgsw._tgsw_module_source() + _GPU_TEST_SOURCE + nonce, 'veyl_tgsw_external_product.cu',
+        '--gpu-architecture=compute_75', '--std=c++17', '--device-int128')
     handle = nvjitlink.create(2, ['-arch=sm_75', '-Xptxas=-v'])
     try:
-        nvjitlink.add_data(handle, nvjitlink.InputType.PTX, bytes(ptx), len(ptx), 'tgsw.ptx')
+        nvjitlink.add_data(handle, nvjitlink.InputType.PTX, ptx, len(ptx), 'tgsw.ptx')
         nvjitlink.complete(handle)
         log = bytearray(nvjitlink.get_info_log_size(handle))
         nvjitlink.get_info_log(handle, log)
     finally:
         nvjitlink.destroy(handle)
-    text = log.decode(errors='replace')
-    for kernel_name, expected_smem in (
-        ('blind_rotate_4096_3x2_coop16_fused', 12288),
-        ('blind_rotate_8192_3x2_coop16_fused', 24576),
-    ):
-        marker = f"Compiling entry function '{kernel_name}' for 'sm_75'"
-        idx = text.find(marker)
-        assert idx != -1, f'Missing ptxas report for {kernel_name}'
-        chunk = text[idx:text.find("Compiling entry function '", idx + len(marker))]
-        assert '0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads' in chunk
-        assert f'{expected_smem} bytes smem' in chunk
+    return log.decode(errors='replace')
+
+
+@pytest.mark.parametrize('kernel, max_registers, shared_memory', [
+    ('blind_rotate_2048_2x2_coop2_fused_crt28', 168, 24576),
+    ('blind_rotate_chunk_2048_2x2_grouped_fused_crt28', 128, 0),
+    ('blind_rotate_chunk_2048_2x2_grouped256_fused_crt28', 128, 32768),
+    ('transform_tgsw_2048_crt28', 80, 16384),
+    ('blind_rotate_4096_3x2_coop16_fused', 255, 12288),
+    ('blind_rotate_8192_3x2_coop16_fused', 255, 24576),
+])
+def test_offline_kernel_resources(sm75_kernel_report, kernel, max_registers, shared_memory):
+    _, found, report = sm75_kernel_report.partition(f"Compiling entry function '{kernel}' for 'sm_75'")
+    assert found, f'Missing ptxas report for {kernel}'
+    report = report.partition("Compiling entry function '")[0]
+    assert '0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads' in report
+    assert int(re.search(r'Used (\d+) registers', report)[1]) <= max_registers
+    smem = re.search(r'(\d+) bytes smem', report)
+    assert (int(smem[1]) if smem else 0) == shared_memory
 
 
 _GPU_TEST_SOURCE = r"""
@@ -327,10 +310,8 @@ def test_gpu_fused_large_ntt_matches_per_stage_random_and_adversarial(large_ntt_
 @pytest.mark.gpu
 @pytest.mark.parametrize('degree,batch,steps', [(4096, 1, 1), (4096, 4, 17), (8192, 1, 3), (8192, 4, 17)])
 def test_gpu_fused_large_blind_rotate_matches_generic_exact(monkeypatch, degree, batch, steps):
-    import cupy
     from veyl_tfhe.api_low_level import VeylParameters
     from veyl_tfhe.nvidia import NvidiaTGswNTT
-    from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
 
     params = VeylParameters(security_profile=None, tlwe_polynomial_degree=degree).tgsw_params
     backend = NvidiaTGswNTT(params)
@@ -338,13 +319,8 @@ def test_gpu_fused_large_blind_rotate_matches_generic_exact(monkeypatch, degree,
         if not backend._fused_large_ntt_available:
             pytest.skip(f'Fused large-NTT path unavailable at degree {degree}')
         rng = numpy.random.default_rng(degree * 31 + batch * 7 + steps)
-        coeffs = cupy.asarray(rng.integers(
-            0, MODULUS, size=(steps, 2, params.decomp_length, 2, degree), dtype=numpy.uint64))
-        key = NvidiaTransformedTGswSampleArray(params, coeffs, backend.ring)
-        accum = rng.integers(-2**31, 2**31, size=(batch, 2, degree), dtype=numpy.int32)
-        accum[..., :4] = [-2**31, 2**31 - 1, -1, 0]
-        powers = rng.integers(0, 2 * degree, size=(batch, steps), dtype=numpy.int32)
-        powers[:, :min(steps, 3)] = [0, degree, 2 * degree - 1][:min(steps, 3)]
+        key = random_transformed_key(rng, backend, steps)
+        accum, powers = rotation_inputs(rng, batch, steps, degree)
 
         monkeypatch.setenv('VEYL_NVIDIA_COOP_LARGE', '0')
         monkeypatch.setenv('VEYL_NVIDIA_FUSED_LARGE_NTT', '0')
@@ -370,10 +346,8 @@ def test_gpu_fused_large_blind_rotate_matches_generic_exact(monkeypatch, degree,
 @pytest.mark.gpu
 @pytest.mark.parametrize('degree,steps', [(4096, 1), (4096, 17), (8192, 1), (8192, 17)])
 def test_gpu_coop_large_blind_rotate_matches_fused_exact(monkeypatch, degree, steps):
-    import cupy
     from veyl_tfhe.api_low_level import VeylParameters
     from veyl_tfhe.nvidia import NvidiaTGswNTT
-    from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
 
     params = VeylParameters(security_profile=None, tlwe_polynomial_degree=degree).tgsw_params
     backend = NvidiaTGswNTT(params)
@@ -382,15 +356,10 @@ def test_gpu_coop_large_blind_rotate_matches_fused_exact(monkeypatch, degree, st
         if capacity < 1:
             pytest.skip(f'Cooperative large-ring path unavailable at degree {degree}')
         rng = numpy.random.default_rng(degree * 53 + steps * 11)
-        coeffs = cupy.asarray(rng.integers(
-            0, MODULUS, size=(steps, 2, params.decomp_length, 2, degree), dtype=numpy.uint64))
-        key = NvidiaTransformedTGswSampleArray(params, coeffs, backend.ring)
+        key = random_transformed_key(rng, backend, steps)
 
         for batch in sorted({1, capacity, capacity + 1}):
-            accum = rng.integers(-2**31, 2**31, size=(batch, 2, degree), dtype=numpy.int32)
-            accum[..., :4] = [-2**31, 2**31 - 1, -1, 0]
-            powers = rng.integers(0, 2 * degree, size=(batch, steps), dtype=numpy.int32)
-            powers[:, :min(steps, 3)] = [0, degree, 2 * degree - 1][:min(steps, 3)]
+            accum, powers = rotation_inputs(rng, batch, steps, degree)
 
             monkeypatch.setenv('VEYL_NVIDIA_FUSED_LARGE_NTT', '1')
             monkeypatch.setenv('VEYL_NVIDIA_COOP_LARGE', '0')

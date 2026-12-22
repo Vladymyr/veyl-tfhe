@@ -4,7 +4,7 @@ import numpy
 import pytest
 
 from veyl_tfhe.nvidia.ntt1024_core import fused_ntt1024_host_tables
-from veyl_tfhe.transform import ntt_cpu
+from utils import check_twiddle_tables
 
 
 DEGREE = 1024
@@ -13,15 +13,9 @@ MODULUS = 2**64 - 2**32 + 1
 
 def test_fused_1024_host_tables_structure_and_roots():
     tables = fused_ntt1024_host_tables()
-    fwd = tables['forward_twiddles']
-    inv = tables['inverse_twiddles']
-    assert fwd.dtype == numpy.uint64 and inv.dtype == numpy.uint64
+    fwd, inv = tables['forward_twiddles'], tables['inverse_twiddles']
     assert fwd.shape == (DEGREE - 8,) and inv.shape == (DEGREE - 4,)
-    assert numpy.all(fwd < MODULUS) and numpy.all(inv < MODULUS)
-    assert numpy.all(fwd > 0) and numpy.all(inv > 0)
-    psi = int(ntt_cpu.root_of_unity(2 * DEGREE).val)
-    assert pow(psi, DEGREE, MODULUS) == MODULUS - 1
-    assert pow(psi, 2 * DEGREE, MODULUS) == 1
+    check_twiddle_tables(tables, DEGREE)
 
 
 _MICRO_KERNEL_SOURCE = r"""

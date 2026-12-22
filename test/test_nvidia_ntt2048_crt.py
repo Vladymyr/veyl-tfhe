@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import io
 import pickle
-import re
-import uuid
 from threading import RLock
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -45,7 +43,7 @@ from veyl_tfhe.nvidia.ntt2048_crt import (
 from veyl_tfhe.nvidia.config import RingConfig
 from veyl_tfhe.parameter_tuning import TFHE_RS_165
 from veyl_tfhe.tgsw_cpu import tgsw_polynomial_decomp_trf_reference
-from utils import mock_cuda_graphs
+from utils import mock_cuda_graphs, streams_after_current_work
 
 
 def _exact_negacyclic_mul_z(a: numpy.ndarray, b: numpy.ndarray) -> numpy.ndarray:
@@ -444,53 +442,6 @@ def test_crt28_fallbacks_never_drop_to_goldilocks_and_launch_props(crt_dispatch_
         backend._blind_rotate_variant(9, ntt_field=NTT2048_FIELD_CRT28)
 
 
-def test_offline_nvrtc_compile_crt28_resources_sm75():
-    nvrtc = pytest.importorskip('cuda.bindings.nvrtc')
-    from veyl_tfhe.nvidia import tgsw
-
-    src = tgsw._tgsw_module_source() + f'\nextern "C" __global__ void cache_nonce_{uuid.uuid4().hex}() {{}}\n'
-    logs = {}
-    for arch, extra in ((b'sm_75', [b'--ptxas-options=-v']), (b'compute_75', [])):
-        err, prog = nvrtc.nvrtcCreateProgram(src.encode(), b'veyl_tgsw_external_product.cu', 0, [], [])
-        assert int(err) == 0
-        try:
-            opts = [b'--gpu-architecture=' + arch, b'-std=c++17', b'--device-int128', *extra]
-            (compile_err,) = nvrtc.nvrtcCompileProgram(prog, len(opts), opts)
-            _, log_sz = nvrtc.nvrtcGetProgramLogSize(prog)
-            buf = bytearray(log_sz)
-            nvrtc.nvrtcGetProgramLog(prog, buf)
-            logs[arch] = buf.decode(errors='replace')
-            if int(compile_err) != 0:
-                pytest.fail(f'NVRTC {arch.decode()} compile failed ({compile_err}):\n{logs[arch]}')
-        finally:
-            nvrtc.nvrtcDestroyProgram(prog)
-
-    limits = {
-        'blind_rotate_2048_2x2_coop2_fused_crt28': (168, 24576),
-        'blind_rotate_chunk_2048_2x2_grouped_fused_crt28': (128, 0),
-        'blind_rotate_chunk_2048_2x2_grouped256_fused_crt28': (128, 32768),
-        'transform_tgsw_2048_crt28': (80, 16384),
-    }
-    lines = logs[b'sm_75'].splitlines()
-    found = {}
-    for idx, line in enumerate(lines):
-        match = re.search(r"Compiling entry function '([^']+)'", line)
-        if not match or match.group(1) not in limits:
-            continue
-        block = '\n'.join(lines[idx:idx + 6])
-        smem_match = re.search(r'(\d+) bytes smem', block)
-        found[match.group(1)] = (
-            int(re.search(r'Used (\d+) registers', block).group(1)),
-            int(re.search(r'(\d+) bytes spill stores', block).group(1)),
-            int(re.search(r'(\d+) bytes spill loads', block).group(1)),
-            int(smem_match.group(1)) if smem_match else 0,
-        )
-    assert set(found) == set(limits)
-    for name, (max_regs, expected_smem) in limits.items():
-        regs, stores, loads, smem = found[name]
-        assert regs <= max_regs and stores == 0 and loads == 0 and smem == expected_smem
-
-
 # ---------------------------------------------------------------------------
 # GPU tests (skipped automatically on CPU-only runs)
 # ---------------------------------------------------------------------------
@@ -721,10 +672,7 @@ def test_gpu_crt28_interleaved_coop2_and_grouped256(monkeypatch):
         monkeypatch.setenv(NTT2048_FIELD_ENV, NTT2048_FIELD_CRT28)
         crt = backend.transform_samples(raw, return_device=True)
         inputs = [(cupy.asarray(init[:b].copy()), cupy.asarray(powers[:b])) for b in (1, large, large, 1, large)]
-        ready = cupy.cuda.get_current_stream().record()
-        a, b = (cupy.cuda.Stream(non_blocking=True) for _ in range(2))
-        a.wait_event(ready)
-        b.wait_event(ready)
+        a, b = streams_after_current_work()
         outputs = []
         for i, (stream, (accum, bara)) in enumerate(zip((a, b, b, a, b), inputs)):
             if i == 4:

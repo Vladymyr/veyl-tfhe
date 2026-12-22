@@ -5,6 +5,7 @@ import pytest
 
 from veyl_tfhe.nvidia.ntt2048_core import fused_ntt2048_host_tables
 from veyl_tfhe.transform import ntt_cpu
+from utils import check_twiddle_tables
 
 
 DEGREE = 2048
@@ -58,15 +59,9 @@ def _cpu_radix2(values, root):
 
 def test_fused_2048_host_tables_structure_and_roots():
     tables = fused_ntt2048_host_tables()
-    fwd = tables['forward_twiddles']
-    inv = tables['inverse_twiddles']
-    assert fwd.dtype == numpy.uint64 and inv.dtype == numpy.uint64
+    fwd, inv = tables['forward_twiddles'], tables['inverse_twiddles']
     assert fwd.shape == inv.shape and fwd.size > 0
-    assert numpy.all(fwd < MODULUS) and numpy.all(inv < MODULUS)
-    assert numpy.all(fwd > 0) and numpy.all(inv > 0)
-    psi = int(ntt_cpu.root_of_unity(2 * DEGREE).val)
-    assert pow(psi, DEGREE, MODULUS) == MODULUS - 1
-    assert pow(psi, 2 * DEGREE, MODULUS) == 1
+    check_twiddle_tables(tables, DEGREE)
 
 
 _MICRO_KERNEL_SOURCE = r"""

@@ -21,7 +21,7 @@ from veyl_tfhe import gates, tgsw as tgsw_api
 from veyl_tfhe.memory_management import GPUMemoryPool
 from veyl_tfhe.nvidia import streams, tgsw
 from veyl_tfhe.tgsw import _nvidia_tgsw_backend
-from utils import PointerArray, mock_tgsw_backend
+from utils import PointerArray, mock_tgsw_backend, streams_after_current_work
 
 
 class _MockEvent:
@@ -389,13 +389,10 @@ def test_two_vms_interleaved_stream_gates(monkeypatch, cooperative):
         if cooperative and 'coop' not in backend._blind_rotate_variant(4):
             pytest.skip('Requires cooperative rotation at batch four')
         vm_a, vm_b = (ctx.make_virtual_machine(cloud) for _ in range(2))
-        sa, sb = (cupy.cuda.Stream(non_blocking=True) for _ in range(2))
         x = numpy.array([False, True, False, True])
         y = numpy.array([False, False, True, True])
         a, b = ctx.encrypt(secret, x), ctx.encrypt(secret, y)
-        ready = cupy.cuda.get_current_stream().record()
-        sa.wait_event(ready)
-        sb.wait_event(ready)
+        sa, sb = streams_after_current_work()
 
         outputs = []
         keyswitch = bootstrap.lwe_keyswitch
@@ -432,16 +429,13 @@ def test_gpu_pooled_destination_not_overwritten_by_foreign_stream():
     with veyl_tfhe.Context() as ctx:
         secret, cloud = ctx.make_key_pair(security_profile=None, tlwe_polynomial_degree=1024)
         vm_a, vm_b = (ctx.make_virtual_machine(cloud) for _ in range(2))
-        sa, sb = (cupy.cuda.Stream(non_blocking=True) for _ in range(2))
         rng = numpy.random.default_rng(7)
         x = rng.integers(0, 2, size=(32,), dtype=bool)
         y = rng.integers(0, 2, size=(32,), dtype=bool)
         a, b = ctx.encrypt(secret, x), ctx.encrypt(secret, y)
         vm_a.gate_nand(a, b)
         cupy.cuda.Device().synchronize()
-        ready = cupy.cuda.get_current_stream().record()
-        sa.wait_event(ready)
-        sb.wait_event(ready)
+        sa, sb = streams_after_current_work()
 
         with sa:
             old = vm_a.empty_ciphertext((32,))
@@ -477,13 +471,10 @@ def test_gpu_workspace_eviction_does_not_deadlock_on_unrelated_stream_work(monke
     with veyl_tfhe.Context() as ctx:
         secret, cloud = ctx.make_key_pair(security_profile=None, tlwe_polynomial_degree=1024)
         vm_a, vm_b = (ctx.make_virtual_machine(cloud) for _ in range(2))
-        sa, sb = (cupy.cuda.Stream(non_blocking=True) for _ in range(2))
         x = numpy.array([False, True, False, True])
         y = numpy.array([False, False, True, True])
         a, b = ctx.encrypt(secret, x), ctx.encrypt(secret, y)
-        ready = cupy.cuda.get_current_stream().record()
-        sa.wait_event(ready)
-        sb.wait_event(ready)
+        sa, sb = streams_after_current_work()
 
         a_blocked, release_a = Event(), Event()
         out_b, errors = [], []

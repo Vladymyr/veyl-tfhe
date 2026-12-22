@@ -1,4 +1,3 @@
-import io
 import pickle
 import sys
 from contextlib import contextmanager, nullcontext

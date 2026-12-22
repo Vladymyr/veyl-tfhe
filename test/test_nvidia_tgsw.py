@@ -13,6 +13,7 @@ from veyl_tfhe.nvidia.primitives import negacyclic_shift_cuda
 from veyl_tfhe.polynomial_transform import get_transform
 from veyl_tfhe.tgsw import is_nvidia_transformed_sample_array, tgsw_transformed_external_mul
 from veyl_tfhe.tgsw_cpu import tgsw_polynomial_decomp_trf_reference
+from utils import random_transformed_key, rotation_inputs
 
 
 pytestmark = pytest.mark.gpu
@@ -194,18 +195,14 @@ def _grouped_rotation_case(monkeypatch, *, batch, steps, seed, profile=None, chu
             pytest.skip('Grouped degree-2048 kernel is not available')
         backend._monolithic_chunk_size = chunk
         rng = numpy.random.default_rng(seed)
-        coefficients = cupy.asarray(rng.integers(0, 2**64 - 2**32 + 1, size=(steps, 2, 2, 2, 2048), dtype=numpy.uint64))
-        key = NvidiaTransformedTGswSampleArray(backend.params, coefficients, backend.ring)
+        key = random_transformed_key(rng, backend, steps)
         buf = io.BytesIO()
         key.dump(buf)
         buf.seek(0)
         restored = NvidiaTransformedTGswSampleArray.load(buf)
         assert restored == key
 
-        accum = rng.integers(-2**31, 2**31, size=(batch, 2, 2048), dtype=numpy.int32)
-        accum[..., :4] = [-2**31, 2**31 - 1, -1, 0]
-        powers = rng.integers(0, 4096, size=(batch, steps), dtype=numpy.int32)
-        powers[:, :min(steps, 3)] = [0, 2048, 4095][:min(steps, 3)]
+        accum, powers = rotation_inputs(rng, batch, steps, 2048)
         outputs = []
         for enabled in ('0', '1', '0', '1'):
             monkeypatch.setenv('VEYL_NVIDIA_GROUPED_2048', enabled)
@@ -271,7 +268,6 @@ def coop_2048_stress_kernel():
 def _coop_2048_rotation_case(monkeypatch, *, batch, steps, seed, stress_kernel=None):
     from veyl_tfhe.nvidia import tgsw as module
     from veyl_tfhe.nvidia._driver import check_cuda
-    from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
 
     monkeypatch.setenv('VEYL_NVIDIA_GROUPED_2048', '1')
     monkeypatch.setenv('VEYL_NVIDIA_FUSED_2048', '0')
@@ -285,8 +281,7 @@ def _coop_2048_rotation_case(monkeypatch, *, batch, steps, seed, stress_kernel=N
             if 2 * batch > int(occupancy[1]) * cupy.cuda.Device().attributes['MultiProcessorCount']:
                 pytest.skip('Stress kernel cannot co-reside at this batch')
         rng = numpy.random.default_rng(seed)
-        key = NvidiaTransformedTGswSampleArray(backend.params, cupy.asarray(rng.integers(
-            0, 2**64 - 2**32 + 1, size=(steps, 2, 2, 2, 2048), dtype=numpy.uint64)), backend.ring)
+        key = random_transformed_key(rng, backend, steps)
         source = backend._blind_rotate_workspace(batch, slot=0, power_count=steps)
         real_launch = module._launch_cooperative_blockwise
         for extreme in (False, True):
@@ -338,8 +333,6 @@ def test_coop_2048_exact_accumulator(monkeypatch, coop_2048_stress_kernel, batch
     (1024, 1, 1, 1), (1024, 9, 3, 2), (1024, 20, 17, 4), (1024, 4, 500, 4),
 ])
 def test_fused_monolithic_exact_accumulator(monkeypatch, degree, batch, steps, chunk):
-    from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
-
     params = (VeylParameters(security_profile='balanced-128') if degree == 2048
               else VeylParameters(security_profile=None, tlwe_polynomial_degree=1024)).tgsw_params
     backend = NvidiaTGswNTT(params)
@@ -349,12 +342,8 @@ def test_fused_monolithic_exact_accumulator(monkeypatch, degree, batch, steps, c
             pytest.skip(f'Fused degree-{degree} kernel is not available')
         backend._monolithic_chunk_size = chunk
         rng = numpy.random.default_rng(degree * 100 + batch * 17 + steps)
-        coeffs = cupy.asarray(rng.integers(0, 2**64 - 2**32 + 1, size=(steps, 2, 2, 2, degree), dtype=numpy.uint64))
-        key = NvidiaTransformedTGswSampleArray(backend.params, coeffs, backend.ring)
-        accum = rng.integers(-2**31, 2**31, size=(batch, 2, degree), dtype=numpy.int32)
-        accum[..., :4] = [-2**31, 2**31 - 1, -1, 0]
-        powers = rng.integers(0, 2 * degree, size=(batch, steps), dtype=numpy.int32)
-        powers[:, :min(steps, 3)] = [0, degree, 2 * degree - 1][:min(steps, 3)]
+        key = random_transformed_key(rng, backend, steps)
+        accum, powers = rotation_inputs(rng, batch, steps, degree)
 
         if degree == 2048:
             monkeypatch.setenv('VEYL_NVIDIA_GROUPED_2048', '1')

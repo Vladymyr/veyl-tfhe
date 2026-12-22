@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy
+import pytest
 
 import veyl_tfhe.transform.ntt_cpu as ntt_cpu
 
@@ -46,6 +47,71 @@ def mock_cuda_graphs(monkeypatch, driver):
     for name, result in (('cuStreamBeginCapture', (0,)), ('cuStreamEndCapture', (0, 20)),
                          ('cuGraphInstantiate', (0, 21)), ('cuGraphDestroy', (0,)), ('cuGraphLaunch', (0,))):
         monkeypatch.setattr(driver, name, Mock(return_value=result))
+
+
+def streams_after_current_work():
+    """Return two CUDA streams that start after the work submitted so far."""
+    import cupy
+
+    ready = cupy.cuda.get_current_stream().record()
+    streams = [cupy.cuda.Stream(non_blocking=True) for _ in range(2)]
+    for stream in streams:
+        stream.wait_event(ready)
+    return streams
+
+
+def random_transformed_key(rng, backend, steps):
+    """Return a bootstrap key of ``steps`` rows with random Goldilocks coefficients."""
+    import cupy
+    from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
+
+    shape = (steps, 2, backend.params.decomp_length, 2, backend.ring.degree)
+    coeffs = rng.integers(0, ntt_cpu.GaloisNumber.modulus, size=shape, dtype=numpy.uint64)
+    return NvidiaTransformedTGswSampleArray(backend.params, cupy.asarray(coeffs), backend.ring)
+
+
+def rotation_inputs(rng, batch, steps, degree):
+    """Return a random accumulator and rotation powers that start with their extreme values."""
+    accum = rng.integers(-2**31, 2**31, size=(batch, 2, degree), dtype=numpy.int32)
+    accum[..., :4] = [-2**31, 2**31 - 1, -1, 0]
+    powers = rng.integers(0, 2 * degree, size=(batch, steps), dtype=numpy.int32)
+    powers[:, :min(steps, 3)] = [0, degree, 2 * degree - 1][:min(steps, 3)]
+    return accum, powers
+
+
+def check_twiddle_tables(tables, degree):
+    """Check the range of the Goldilocks tables and the order of the root behind them."""
+    modulus = ntt_cpu.GaloisNumber.modulus
+    for name in ('forward_twiddles', 'inverse_twiddles'):
+        assert tables[name].dtype == numpy.uint64
+        assert numpy.all(tables[name] < modulus) and numpy.all(tables[name] > 0)
+    psi = int(ntt_cpu.root_of_unity(2 * degree).val)
+    assert pow(psi, degree, modulus) == modulus - 1
+    assert pow(psi, 2 * degree, modulus) == 1
+
+
+def compile_offline(source, name, *options):
+    """Compile CUDA source without a device. Return the log and, for a compute target, the PTX."""
+    nvrtc = pytest.importorskip('cuda.bindings.nvrtc')
+    err, prog = nvrtc.nvrtcCreateProgram(source.encode(), name.encode(), 0, [], [])
+    assert int(err) == 0
+    try:
+        (compile_err,) = nvrtc.nvrtcCompileProgram(prog, len(options), [opt.encode() for opt in options])
+        _, size = nvrtc.nvrtcGetProgramLogSize(prog)
+        log = bytearray(size)
+        nvrtc.nvrtcGetProgramLog(prog, log)
+        log = log.decode(errors='replace')
+        if int(compile_err) != 0:
+            pytest.fail(f'NVRTC compile failed ({compile_err}):\n{log}')
+        if not any('compute_' in opt for opt in options):
+            return log, None
+        ptx_err, size = nvrtc.nvrtcGetPTXSize(prog)
+        assert int(ptx_err) == 0 and size > 0
+        ptx = bytearray(size)
+        assert int(nvrtc.nvrtcGetPTX(prog, ptx)[0]) == 0
+        return log, bytes(ptx)
+    finally:
+        nvrtc.nvrtcDestroyProgram(prog)
 
 
 def tp_dtype(tp):

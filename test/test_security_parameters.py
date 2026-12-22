@@ -8,16 +8,19 @@ from pathlib import Path
 
 from benchmarks.estimate_security import cached_estimates, export_parameters, instance_key
 
+_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _evidence(name):
+    return json.loads((_ROOT / 'docs/evidence' / name).read_text())
+
 
 def test_parameter_evidence_matches_current_defaults():
-    evidence = Path(__file__).resolve().parents[1] / 'docs/evidence/security-estimates.json'
-    recorded = json.loads(evidence.read_text())
-    assert export_parameters([1024, 2048])['instances'] == recorded['instances']
+    assert export_parameters([1024, 2048])['instances'] == _evidence('security-estimates.json')['instances']
 
 
 def test_reused_estimates_match_both_dimension_and_noise():
-    evidence = Path(__file__).resolve().parents[1] / 'docs/evidence/balanced-128-security.json'
-    cache = cached_estimates(json.loads(evidence.read_text()))
+    cache = cached_estimates(_evidence('balanced-128-security.json'))
     instance = export_parameters([2048], 'conservative-128')['instances'][0]
     assert instance_key(instance, 'tlwe', 'quantum') in cache
     assert instance_key(instance, 'lwe', 'quantum') not in cache
@@ -26,11 +29,14 @@ def test_reused_estimates_match_both_dimension_and_noise():
     assert instance_key(changed_noise, 'tlwe', 'quantum') not in cache
 
 
-def test_reused_estimates_reject_a_different_audit_method():
-    evidence = Path(__file__).resolve().parents[1] / 'docs/evidence/balanced-128-security.json'
-    report = json.loads(evidence.read_text())
-    report['sample_count'] = 'bounded'
-    with pytest.raises(ValueError, match='audit method'):
+@pytest.mark.parametrize('change, message', [
+    (lambda report: report.update(sample_count='bounded'), 'audit method'),
+    (lambda report: report['results'][0]['attacks'].pop('dual_hybrid'), 'full finite'),
+], ids=['different-audit-method', 'missing-lattice-attack'])
+def test_reused_estimates_reject_a_changed_report(change, message):
+    report = _evidence('balanced-128-security.json')
+    change(report)
+    with pytest.raises(ValueError, match=message):
         cached_estimates(report)
 
 
@@ -38,8 +44,7 @@ def test_reused_estimates_reject_a_different_audit_method():
                                                  ('conservative-128', 'conservative', 128),
                                                  ('integer-128', 'integer-128', 132)])
 def test_recorded_profile_security_matches_current_parameters(profile, prefix, target):
-    evidence = Path(__file__).resolve().parents[1] / f'docs/evidence/{prefix}-security.json'
-    report = json.loads(evidence.read_text())
+    report = _evidence(f'{prefix}-security.json')
     assert report['security_profile'] == profile
     assert report['instances'] == export_parameters([2048], profile)['instances']
     assert len(cached_estimates(report)) == 4
@@ -56,9 +61,8 @@ def test_recorded_profile_security_matches_current_parameters(profile, prefix, t
     ('integer-128', 'integer-128-boolean-noise.json'),
 ])
 def test_recorded_boolean_noise_evidence_matches_named_parameters(profile, filename):
-    directory = Path(__file__).resolve().parents[1] / 'docs/evidence'
     instance = export_parameters([2048], profile)['instances'][0]
-    noise = json.loads((directory / filename).read_text())
+    noise = _evidence(filename)
     assert noise['security_profile'] == profile
     assert noise['source_dirty'] is False
     assert noise['parameters']['instances'] == [instance]
@@ -70,8 +74,7 @@ def test_recorded_boolean_noise_evidence_matches_named_parameters(profile, filen
 
 
 def test_recorded_integer_noise_evidence_matches_integer_profile():
-    evidence = Path(__file__).resolve().parents[1] / 'docs/evidence/integer-128-noise.json'
-    report = json.loads(evidence.read_text())
+    report = _evidence('integer-128-noise.json')
     instance = export_parameters([2048], 'integer-128')['instances'][0]
     assert report['security_profile'] == 'integer-128'
     assert report['source_dirty'] is False
@@ -83,20 +86,11 @@ def test_recorded_integer_noise_evidence_matches_integer_profile():
             assert key_entry['patterns'][name]['int_failures'] == 0
 
 
-def test_reused_estimates_reject_missing_lattice_attacks():
-    evidence = Path(__file__).resolve().parents[1] / 'docs/evidence/balanced-128-security.json'
-    report = json.loads(evidence.read_text())
-    del report['results'][0]['attacks']['dual_hybrid']
-    with pytest.raises(ValueError, match='full finite'):
-        cached_estimates(report)
-
-
 @pytest.mark.parametrize('profile', ['balanced-128', 'conservative-128', 'integer-128'])
 def test_named_profile_cli_export_uses_degree_2048(tmp_path, profile):
-    root = Path(__file__).resolve().parents[1]
     output = tmp_path / 'parameters.json'
-    subprocess.run([sys.executable, str(root / 'benchmarks/estimate_security.py'), '--export',
-                    '--security-profile', profile, '--output', str(output)], cwd=root, check=True)
+    subprocess.run([sys.executable, str(_ROOT / 'benchmarks/estimate_security.py'), '--export',
+                    '--security-profile', profile, '--output', str(output)], cwd=_ROOT, check=True)
     report = json.loads(output.read_text())
     assert report['security_profile'] == profile
     assert report['instances'] == export_parameters([2048], profile)['instances']
