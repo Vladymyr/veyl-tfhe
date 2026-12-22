@@ -437,6 +437,8 @@ class Context:
         The cloud key must use ``security_profile='integer-128'`` unless
         ``allow_unaudited_params`` is set.
 
+        :param max_gain: Limit on noise growth before a bootstrap. Raising
+            the default of 9 invalidates the documented error bounds.
         :returns: a :py:class:`~veyl_tfhe.integer.SignedIntegerEvaluator` object.
         """
         self._check_evaluation()

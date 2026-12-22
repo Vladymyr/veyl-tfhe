@@ -111,6 +111,10 @@ failure-probability bound from these observations.
 [Integer noise budget](evidence/integer-128-noise-budget.json),
 [Integer measurements](evidence/integer-128-noise.json)
 
+`BitArray.to_lwe()` preserves the input encoding. A signed bit has a smaller
+amplitude than a Boolean bit. Request `output_encoding='boolean'` on the
+integer operation before passing its result to Boolean gates.
+
 ## Research parameters
 
 `security_profile=None` allows custom parameters. Raising ring degree alone does
@@ -146,13 +150,38 @@ python benchmarks/check_noise.py --integer --security-profile integer-128 --keys
 
 Files use the Python [`pickle`](https://docs.python.org/3/library/pickle.html)
 format. The `load` and `loads` methods accept only parameters, NumPy arrays and
-plain values, so a file cannot run code through them. They also check parameters,
-array types and key dimensions. Do not open these files with `pickle.load`, which
-can run code from the file.
+plain values. They read records first, then build arrays and parameter objects
+from checked values. A crafted file could crash the process or disrupt later
+loads in versions 0.4.0 through 0.6.0. Do not load files from other parties
+with those versions. Never substitute `pickle.load` for the library loaders.
+It can run code from the file.
 
-The loaders do not limit memory use. An evaluator that accepts files from
-unknown clients must limit the file size and run in a process with a memory
-limit. Loading does not prove who made a file or that a ciphertext is valid.
+Authenticate the source before loading files. Loading does not prove who made
+a file or that a ciphertext is valid. The loaders do not limit memory use.
+If you accept files from clients, limit file sizes and isolate loading in a
+process with memory and time limits.
+
+## What the evaluator and others can learn
+
+- The security model assumes an evaluator that follows the protocol. A result
+  does not prove that the evaluator performed the requested computation.
+- **Do not give decrypted results to the evaluator**, or to anyone who can
+  influence the ciphertexts. This includes reactions that depend on a result,
+  such as a retry. This feedback can compromise the secret key.
+- Never publish phases from `decrypt_signed_phases` or `lwe_decrypt`. They
+  contain the noise.
+- The library does not guarantee circuit privacy. Encrypt confidential
+  thresholds and prices. Public operands can appear in the clear.
+- Use `DeterministicRNG` only for tests and reproducible benchmarks.
+- Python does not erase keys from memory after use. Error reports that record
+  local variables can contain a secret key.
+
+## Report a problem
+
+Use GitHub's [private reporting form](https://github.com/Vladymyr/veyl-tfhe/security/advisories/new).
+Leave secret keys and sensitive data out of reports.
+
+## Client without a GPU
 
 `Context(api='CPU')` uses the same parameters, `SecureRNG` and noise as the GPU.
 Only the polynomial product differs: a floating-point FFT on 16-bit halves of the

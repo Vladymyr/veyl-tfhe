@@ -296,11 +296,16 @@ class BitArray:
         ``l1_norm`` states the input noise relative to one bootstrap output:
         ``1`` for fresh encryptions and single-bootstrap gates, ``2`` for
         ``gate_mux`` outputs (two bootstraps before one key switch).
+        Understating it can skip a required refresh in a carry chain.
         """
         return cls(ciphertext, Encoding.BOOLEAN, l1_norm=l1_norm, bit_width=bit_width)
 
     def to_lwe(self) -> LweSampleArray:
-        """Return the underlying ``LweSampleArray``."""
+        """Return the underlying ``LweSampleArray`` without changing the encoding.
+
+        For Boolean gates, request ``output_encoding='boolean'`` on the integer
+        operation first. Signed bits have a smaller amplitude.
+        """
         if not isinstance(self.data, LweSampleArray):
             raise TypeError(f"Expected LweSampleArray backing data, got {type(self.data).__name__}")
         return self.data

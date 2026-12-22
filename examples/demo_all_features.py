@@ -104,7 +104,7 @@ def demo_low_level_api():
 
     # Create thread and RNG
     thr = NvidiaAPI.Thread.create(interactive=True)
-    rng = veyl_tfhe.DeterministicRNG()
+    rng = veyl_tfhe.SecureRNG()
 
     # Use the optional library buffer pool
     memory_pool = GPUMemoryPool(thr, pool_size_mb=256, alignment=256, enable_prealloc=True)
@@ -112,7 +112,7 @@ def demo_low_level_api():
     # Generate keys
     print("\nGenerating keys with low-level API...")
     start_time = time.time()
-    secret_key, cloud_key = veyl_tfhe.make_key_pair(thr, rng, security_profile=None)
+    secret_key, cloud_key = veyl_tfhe.make_key_pair(thr, rng)
     key_time_ms = (time.time() - start_time) * 1000.0
     print(f"Key generation time: {key_time_ms:.2f} ms")
 

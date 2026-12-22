@@ -1,79 +1,70 @@
-import os
+from pathlib import Path
 import random
+from tempfile import TemporaryDirectory, TemporaryFile
+
 import veyl_tfhe
 
 
-def client_prepare():
-
+def client_prepare(folder, key_file):
     size = 32
     bits1 = [random.choice([False, True]) for i in range(size)]
     bits2 = [random.choice([False, True]) for i in range(size)]
     reference = [not (b1 and b2) for b1, b2 in zip(bits1, bits2)]
 
-    ctx = veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True)
-    secret_key, cloud_key = ctx.make_key_pair()
-    ciphertext1 = ctx.encrypt(secret_key, bits1)
-    ciphertext2 = ctx.encrypt(secret_key, bits2)
+    with veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True) as ctx:
+        secret_key, cloud_key = ctx.make_key_pair()
+        ciphertext1 = ctx.encrypt(secret_key, bits1)
+        ciphertext2 = ctx.encrypt(secret_key, bits2)
 
-    with open("secret_key", "wb") as f:
-        secret_key.dump(f)
+        secret_key.dump(key_file)
 
-    with open("cloud_key", "wb") as f:
-        cloud_key.dump(f)
+        with (folder / "cloud_key").open("wb") as f:
+            cloud_key.dump(f)
 
-    with open("ciphertext1", "wb") as f:
-        ciphertext1.dump(f)
+        with (folder / "ciphertext1").open("wb") as f:
+            ciphertext1.dump(f)
 
-    with open("ciphertext2", "wb") as f:
-        ciphertext2.dump(f)
+        with (folder / "ciphertext2").open("wb") as f:
+            ciphertext2.dump(f)
 
-    return reference
-
-
-def cloud_process():
-
-    ctx = veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True)
-
-    with open("cloud_key", "rb") as f:
-        cloud_key = ctx.load_cloud_key(f)
-
-    vm = ctx.make_virtual_machine(cloud_key)
-
-    with open("ciphertext1", "rb") as f:
-        ciphertext1 = vm.load_ciphertext(f)
-
-    with open("ciphertext2", "rb") as f:
-        ciphertext2 = vm.load_ciphertext(f)
-
-    result = vm.gate_nand(ciphertext1, ciphertext2)
-
-    with open("result", "wb") as f:
-        result.dump(f)
+        return reference
 
 
-def client_verify(reference):
+def cloud_process(folder):
+    with veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True) as ctx:
+        with (folder / "cloud_key").open("rb") as f:
+            cloud_key = ctx.load_cloud_key(f)
 
-    ctx = veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True)
+        vm = ctx.make_virtual_machine(cloud_key)
 
-    with open("secret_key", "rb") as f:
-        secret_key = ctx.load_secret_key(f)
+        with (folder / "ciphertext1").open("rb") as f:
+            ciphertext1 = vm.load_ciphertext(f)
 
-    with open("result", "rb") as f:
-        result = ctx.load_ciphertext(f)
+        with (folder / "ciphertext2").open("rb") as f:
+            ciphertext2 = vm.load_ciphertext(f)
 
-    result_bits = ctx.decrypt(secret_key, result)
-    assert all(result_bits == reference)
+        result = vm.gate_nand(ciphertext1, ciphertext2)
 
-
-def cleanup():
-    os.remove("secret_key")
-    os.remove("cloud_key")
-    os.remove("ciphertext1")
-    os.remove("ciphertext2")
-    os.remove("result")
+        with (folder / "result").open("wb") as f:
+            result.dump(f)
 
 
-reference = client_prepare()
-cloud_process()
-client_verify(reference)
-cleanup()
+def client_verify(folder, key_file, reference):
+    with veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True) as ctx:
+        key_file.seek(0)
+        secret_key = ctx.load_secret_key(key_file)
+
+        with (folder / "result").open("rb") as f:
+            result = ctx.load_ciphertext(f)
+
+        result_bits = ctx.decrypt(secret_key, result)
+        assert all(result_bits == reference)
+
+
+if __name__ == "__main__":
+    # Use a private directory for this local demo. Keep the secret key on the client.
+    with TemporaryDirectory() as directory, TemporaryFile() as key_file:
+        folder = Path(directory)
+        reference = client_prepare(folder, key_file)
+        cloud_process(folder)
+        client_verify(folder, key_file, reference)

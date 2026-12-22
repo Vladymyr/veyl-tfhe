@@ -784,11 +784,12 @@ def _crypt_tiles(shape, mask_size):
     return sorted(tiles, key=lambda index: [part.start or 0 for part in index])
 
 
-def _mask_key_product(mask, key):
+def _mask_key_product(mask, key: LweKey):
+    # Keep raw key arrays out of the function arguments shown in tracebacks.
     # Unsigned arithmetic wraps modulo 2**32.
     if isinstance(mask, numpy.ndarray):
-        return numpy.asarray(mask.view(numpy.uint32) @ key.view(numpy.uint32)).view(numpy.int32)
-    product = mask.view(cupy.uint32) * key.view(cupy.uint32)
+        return numpy.asarray(mask.view(numpy.uint32) @ key.key.view(numpy.uint32)).view(numpy.int32)
+    product = mask.view(cupy.uint32) * key.key.view(cupy.uint32)
     return product.sum(axis=-1, dtype=cupy.uint32).view(cupy.int32)
 
 
@@ -804,7 +805,7 @@ def lwe_encrypt(thr, rng, result: LweSampleArray, messages, noise: float, key: L
         for index in _crypt_tiles(messages.shape, key.params.size):
             tile = bodies[(..., *index)]
             mask = rand_uniform_torus32(thr, rng, tile.shape + (key.params.size,))
-            tile += _mask_key_product(mask, key.key)
+            tile += _mask_key_product(mask, key)
             result.a[(..., *index, slice(None))] = mask
         result.b[...] = bodies
         result.current_variances.fill(noise**2)
@@ -819,7 +820,7 @@ def lwe_decrypt(thr, sample: LweSampleArray, key: LweKey):
     with track_pooled_use(sample):
         phases = sample.b.copy()
         for index in _crypt_tiles(sample.shape, key.params.size):
-            phases[index] -= _mask_key_product(sample.a[_mask_index(index)], key.key)
+            phases[index] -= _mask_key_product(sample.a[_mask_index(index)], key)
         return host_array(phases)
 
 

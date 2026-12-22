@@ -13,8 +13,8 @@ thr = NvidiaAPI.Thread.create(interactive=True)
 # Use the optional library buffer pool
 memory_pool = GPUMemoryPool(thr, pool_size_mb=256, alignment=256, enable_prealloc=True)
 
-rng = veyl_tfhe.DeterministicRNG()
-secret_key, cloud_key = veyl_tfhe.make_key_pair(thr, rng, security_profile=None)
+rng = veyl_tfhe.SecureRNG()
+secret_key, cloud_key = veyl_tfhe.make_key_pair(thr, rng)
 
 ciphertext1 = veyl_tfhe.encrypt(thr, rng, secret_key, bits1)
 ciphertext2 = veyl_tfhe.encrypt(thr, rng, secret_key, bits2)

@@ -70,7 +70,7 @@ if __name__ == "__main__":
     reference = [not (b1 and b2) for b1, b2 in zip(bits1, bits2)]
 
     ctx = veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True)
-    secret_key, cloud_key = ctx.make_key_pair(security_profile=None)
+    secret_key, cloud_key = ctx.make_key_pair()
 
     ciphertext1 = ctx.encrypt(secret_key, bits1)
     ciphertext2 = ctx.encrypt(secret_key, bits2)
