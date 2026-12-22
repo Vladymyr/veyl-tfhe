@@ -199,12 +199,40 @@ def test_evaluation_needs_a_gpu(context):
         context.make_integer_evaluator(cloud_key)
 
 
+def test_context_integers(context):
+    secret_key = context.make_secret_key(security_profile='integer-128')
+    values = numpy.array([[0, 255], [17, 128]])
+    encrypted = context.load_integer(context.encrypt_integer(secret_key, values, bit_width=8).dumps())
+    numpy.testing.assert_array_equal(context.decrypt_integer(secret_key, encrypted), values)
+    with pytest.raises(ValueError, match='use decrypt_integer'):
+        context.decrypt(secret_key, encrypted)
+
+    bits = integer.encrypt_signed_bits(context.thread, context.rng, secret_key, [True, False])
+    assert context.decrypt(secret_key, bits).tolist() == [True, False]
+    for ciphertext in (bits, bits.to_lwe()):
+        with pytest.raises(ValueError, match='use decrypt for encrypted bits'):
+            context.decrypt_integer(secret_key, ciphertext)
+
+    other_key = context.make_secret_key(**_SMALL)
+    with pytest.raises(ValueError, match="make_key_pair\\(security_profile='integer-128'\\)"):
+        context.encrypt_integer(other_key, [1], 8)
+    encrypted = context.encrypt_integer(other_key, [1], 8, allow_unaudited_params=True)
+    assert context.decrypt_integer(other_key, encrypted).tolist() == [1]
+    context.close()
+    for call in (lambda: context.encrypt_integer(secret_key, [1], 8),
+                 lambda: context.decrypt_integer(secret_key, encrypted)):
+        with pytest.raises(RuntimeError, match='closed'):
+            call()
+
+
 def test_errors_name_the_mistake(context, tmp_path):
     secret_key, cloud_key = context.make_key_pair(**_SMALL)
     ciphertext = context.encrypt(secret_key, [True])
     integers = integer.encrypt_signed_uint(context.thread, context.rng, secret_key, [3], 4)
     for call in (lambda: context.encrypt(cloud_key, [True]), lambda: context.decrypt(cloud_key, ciphertext),
-                 lambda: context.make_cloud_key(cloud_key)):
+                 lambda: context.make_cloud_key(cloud_key),
+                 lambda: context.encrypt_integer(cloud_key, [1], 8),
+                 lambda: context.decrypt_integer(cloud_key, integers)):
         with pytest.raises(TypeError, match='Expected a VeylSecretKey, got VeylCloudKey'):
             call()
     with pytest.raises(TypeError, match='Expected a VeylSecretKey, got LweSampleArray'):

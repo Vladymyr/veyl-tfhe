@@ -251,6 +251,11 @@ def test_gpu_select_min_max_and_public_operands(integer_context_and_keys):
         numpy.testing.assert_array_equal(decrypt(ctx.thread, sk, result), expected)
 
     check(select(ev, bit, signed, boolean), numpy.where(cond, x, y))
+    vm, flag = ctx.make_virtual_machine(ck), ctx.encrypt(sk, cond)
+    for gate_output in (flag, vm.gate_mux(flag, flag, vm.gate_not(flag))):
+        condition = ctx.decrypt(sk, gate_output)
+        check(select(ev, gate_output, signed, boolean), numpy.where(condition, x, y))
+        check(select(ev, gate_output, 9, signed), numpy.where(condition, 9, x))
     check(select(ev, bit, 200, signed, output_encoding='boolean'), numpy.where(cond, 200, x))
     check(min_uint(ev, signed, boolean), numpy.minimum(x, y))
     check(max_uint(ev, boolean, 100), numpy.maximum(y, 100))

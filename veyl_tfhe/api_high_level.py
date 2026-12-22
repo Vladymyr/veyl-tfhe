@@ -1,5 +1,8 @@
 import sys
 from threading import Lock
+from typing import TYPE_CHECKING
+
+import numpy
 
 from .cuda_env import thread_device as _thread_device
 from .cpu_client import CpuThread
@@ -16,6 +19,9 @@ from .bootstrap import _check_transformed
 from .tgsw import (
     _run_cleanup_jobs, _take_backend_cleanup, finalize_nvidia_tgsw_backend,
 )
+
+if TYPE_CHECKING:
+    from .integer import BitArray, SignedIntegerEvaluator
 
 
 class NvidiaDeviceID:
@@ -290,21 +296,23 @@ class Context:
             # Never raise from a destructor (e.g. during interpreter shutdown).
             pass
 
-    def make_secret_key(self, **params):
+    def make_secret_key(
+            self, *, security_profile: str | None = 'balanced-128', **params) -> VeylSecretKey:
         """
-        Creates a secret key, with ``params`` used to
-        initialize a :py:class:`VeylParameters` object.
+        Creates a secret key, with ``security_profile`` and ``params`` used to
+        initialize a :py:class:`VeylParameters` object. Encrypted integers need
+        ``security_profile='integer-128'``.
 
         The low-level analogue: :py:meth:`VeylSecretKey.from_rng`.
 
         :returns: a :py:class:`VeylSecretKey` object.
         """
         self._check_open()
-        veyl_params = VeylParameters(**params)
+        veyl_params = VeylParameters(security_profile=security_profile, **params)
         with _thread_device(self.thread):
             return VeylSecretKey.from_rng(self.thread, veyl_params, self.rng)
 
-    def make_cloud_key(self, secret_key: VeylSecretKey):
+    def make_cloud_key(self, secret_key: VeylSecretKey) -> VeylCloudKey:
         """
         Creates a cloud key matching the given secret key. A key created with ``api='CPU'``
         must be saved and then loaded by the evaluator with :py:meth:`load_cloud_key`.
@@ -320,20 +328,23 @@ class Context:
         self._retain_nvidia_backend(cloud_key)
         return cloud_key
 
-    def make_key_pair(self, **params):
+    def make_key_pair(
+            self, *, security_profile: str | None = 'balanced-128',
+            **params) -> tuple[VeylSecretKey, VeylCloudKey]:
         """
-        Creates a pair of a secret key and a matching cloud key.
+        Creates a pair of a secret key and a matching cloud key. The parameters are
+        those of :py:meth:`make_secret_key`.
 
         The low-level analogue: :py:func:`make_key_pair`.
 
         :returns: a tuple of a :py:class:`VeylSecretKey` and a :py:class:`VeylCloudKey` objects.
         """
         self._check_open()
-        secret_key = self.make_secret_key(**params)
+        secret_key = self.make_secret_key(security_profile=security_profile, **params)
         cloud_key = self.make_cloud_key(secret_key)
         return secret_key, cloud_key
 
-    def encrypt(self, secret_key: VeylSecretKey, message):
+    def encrypt(self, secret_key: VeylSecretKey, message) -> LweSampleArray:
         """
         Encrypts a message (a list or a ``numpy`` array treated as an array of booleans).
 
@@ -345,9 +356,11 @@ class Context:
         with _thread_device(self.thread):
             return encrypt(self.thread, self.rng, secret_key, message)
 
-    def decrypt(self, secret_key: VeylSecretKey, ciphertext: LweSampleArray):
+    def decrypt(self, secret_key: VeylSecretKey, ciphertext) -> numpy.ndarray:
         """
-        Decrypts a message.
+        Decrypts a message: an :py:class:`LweSampleArray`, or the
+        :py:class:`~veyl_tfhe.integer.BitArray` of a comparison.
+        For integers use :py:meth:`decrypt_integer`.
 
         The low-level analogue: :py:func:`decrypt`.
 
@@ -355,11 +368,53 @@ class Context:
             and the same `shape` as ``ciphertext``.
         """
         self._check_open()
+        from .integer import BitArray
+
+        if isinstance(ciphertext, BitArray):
+            if ciphertext.bit_width is not None:
+                raise ValueError("The ciphertext contains integers; use decrypt_integer")
+            ciphertext = ciphertext.to_lwe()
         with _thread_device(self.thread):
             return decrypt(self.thread, secret_key, ciphertext)
 
-    def make_virtual_machine(
-            self, cloud_key: VeylCloudKey):
+    def encrypt_integer(
+            self, secret_key: VeylSecretKey, values, bit_width: int, *,
+            allow_unaudited_params: bool = False) -> 'BitArray':
+        """
+        Encrypts unsigned integers from ``0`` to ``2**bit_width - 1``.
+        The secret key must use ``security_profile='integer-128'`` unless
+        ``allow_unaudited_params`` is set.
+
+        The low-level analogue: :py:func:`~veyl_tfhe.integer.encrypt_signed_uint`.
+
+        :returns: a :py:class:`~veyl_tfhe.integer.BitArray` object with the batch shape of ``values``.
+        """
+        self._check_open()
+        _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
+        from .integer import _check_integer_params, encrypt_signed_uint
+
+        if not allow_unaudited_params:
+            _check_integer_params(secret_key.params)
+        return encrypt_signed_uint(self.thread, self.rng, secret_key, values, bit_width)
+
+    def decrypt_integer(self, secret_key: VeylSecretKey, ciphertext: 'BitArray') -> numpy.ndarray:
+        """
+        Decrypts unsigned integers.
+
+        The low-level analogue: :py:func:`~veyl_tfhe.integer.decrypt_signed_uint`.
+
+        :returns: a ``numpy.ndarray`` of integers with the batch shape of ``ciphertext``.
+        """
+        self._check_open()
+        _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
+        from .integer import decrypt_signed_uint
+
+        if getattr(ciphertext, 'bit_width', None) is None:
+            raise ValueError(
+                f"Expected encrypted integers, got {ciphertext!r}; use decrypt for encrypted bits")
+        return decrypt_signed_uint(self.thread, secret_key, ciphertext)
+
+    def make_virtual_machine(self, cloud_key: VeylCloudKey) -> 'VirtualMachine':
         """
         Creates an FHE "virtual machine" which can execute logical gates using the given cloud key.
         Requires an NVIDIA GPU.
@@ -375,7 +430,7 @@ class Context:
 
     def make_integer_evaluator(
             self, cloud_key: VeylCloudKey, *, max_gain: int = 9,
-            allow_unaudited_params: bool = False):
+            allow_unaudited_params: bool = False) -> 'SignedIntegerEvaluator':
         """
         Creates a signed-bit integer evaluator bound to this context and cloud key.
         Requires an NVIDIA GPU.
@@ -413,7 +468,7 @@ class Context:
                 self._nvidia_backend_tokens.add(retain_nvidia_tgsw_backend(
                     tgsw.params, self.thread.device_id, int(tgsw.storage.data.ptr)))
 
-    def load_ciphertext(self, file_or_bytestring):
+    def load_ciphertext(self, file_or_bytestring) -> LweSampleArray:
         """
         Load a ciphertext (a :py:class:`LweSampleArray` object) serialized with
         :py:meth:`LweSampleArray.dump` or :py:meth:`LweSampleArray.dumps`
@@ -427,7 +482,7 @@ class Context:
         with _thread_device(self.thread):
             return LweSampleArray.load(open_source(file_or_bytestring), self.thread)
 
-    def load_integer(self, file_or_bytestring):
+    def load_integer(self, file_or_bytestring) -> 'BitArray':
         """
         Load encrypted integers or bits (a :py:class:`~veyl_tfhe.integer.BitArray` object)
         serialized with :py:meth:`BitArray.dump <veyl_tfhe.integer.BitArray.dump>` or
@@ -441,7 +496,7 @@ class Context:
 
         return BitArray.load(open_source(file_or_bytestring), self.thread)
 
-    def load_secret_key(self, file_or_bytestring):
+    def load_secret_key(self, file_or_bytestring) -> VeylSecretKey:
         """
         Load a secret key (a :py:class:`VeylSecretKey` object) serialized with
         :py:meth:`VeylSecretKey.dump` or :py:meth:`VeylSecretKey.dumps`
@@ -455,7 +510,7 @@ class Context:
         with _thread_device(self.thread):
             return VeylSecretKey.load(open_source(file_or_bytestring), self.thread)
 
-    def load_cloud_key(self, file_or_bytestring):
+    def load_cloud_key(self, file_or_bytestring) -> VeylCloudKey:
         """
         Load a cloud key (a :py:class:`VeylCloudKey` object) serialized with
         :py:meth:`VeylCloudKey.dump` or :py:meth:`VeylCloudKey.dumps`
@@ -548,7 +603,8 @@ class Context:
 
 def _check_gate_inputs(args):
     for arg in args:
-        if not hasattr(arg, 'params'):
+        if (hasattr(arg, 'to_lwe') or isinstance(arg, numpy.ndarray)
+                or not hasattr(arg, 'shape')):
             hint = "encrypt it first or use gate_constant for public values"
             if hasattr(arg, 'to_lwe'):
                 hint = "use veyl_tfhe.integer.bitwise_gate for encrypted integers"
@@ -588,10 +644,11 @@ class VirtualMachine:
         with _thread_device(self.thread):
             return empty_ciphertext(self.thread, self.params, shape, memory_pool=self.memory_pool)
 
-    def load_ciphertext(self, file):
+    def load_ciphertext(self, file) -> LweSampleArray:
         """
         Load a ciphertext (a :py:class:`~veyl_tfhe.LweSampleArray` object) serialized with
         :py:meth:`LweSampleArray.dump <veyl_tfhe.LweSampleArray.dump>` into the context memory space.
+        ``file`` can also be the bytes from ``LweSampleArray.dumps``.
 
         The low-level analogue: :py:meth:`LweSampleArray.load <veyl_tfhe.LweSampleArray.load>`.
 

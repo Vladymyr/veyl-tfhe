@@ -414,7 +414,9 @@ def decrypt_signed_uint(
     """Decrypt a :py:class:`BitArray` integer into unsigned NumPy integers."""
     width = ciphertext.bit_width if bit_width is None else bit_width
     if width is None:
-        raise ValueError("bit_width is required when decrypting an untyped BitArray")
+        raise ValueError(
+            "bit_width is required for a BitArray of single bits; "
+            "use decrypt_signed_bits for a comparison result")
     bits = decrypt_signed_bits(thr, secret_key, ciphertext)
     return combine_bits_to_uint(bits, width)
 
@@ -617,6 +619,14 @@ class PlaintextSignedEvaluator:
 # ---------------------------------------------------------------------------
 
 
+def _check_integer_params(params: VeylParameters):
+    if params != VeylParameters(security_profile='integer-128'):
+        raise ValueError(
+            "The signed-bit noise budget is audited only for security_profile='integer-128' "
+            "keys; create them with make_key_pair(security_profile='integer-128'), or pass "
+            "allow_unaudited_params=True for research parameters")
+
+
 class _LutCacheEntry:
     __slots__ = ('array', 'writer_key', 'ready_event')
 
@@ -746,11 +756,8 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
             max_gain: int = DEFAULT_MAX_SIGNED_GAIN,
             memory_pool=None,
             allow_unaudited_params: bool = False):
-        if not allow_unaudited_params and cloud_key.params != VeylParameters(
-                security_profile='integer-128'):
-            raise ValueError(
-                "The signed-bit noise budget is audited only for security_profile='integer-128' "
-                "keys; pass allow_unaudited_params=True for research parameters")
+        if not allow_unaudited_params:
+            _check_integer_params(cloud_key.params)
         import cupy
 
         self.thr = thr
@@ -1578,17 +1585,20 @@ def _broadcast_condition(ev, cond, *branches) -> tuple[BitArray, ...]:
 
 def select(
         ev,
-        cond: BitArray,
+        cond: BitArray | LweSampleArray,
         if_true,
         if_false,
         *,
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Return ``if_true`` where the encrypted bit ``cond`` is 1 and ``if_false`` elsewhere.
 
-    ``cond`` broadcasts over the batch axes, not over the bits of an integer.
+    ``cond`` is a comparison result, or a Boolean ciphertext from ``Context.encrypt`` or a gate.
+    It broadcasts over the batch axes, not over the bits of an integer.
     Uses 2 PBS per bit in 2 waves, or 1 PBS per bit if one branch is one public value for
     the whole batch. ``gate_mux`` outputs with ``l1_norm=2`` add a wave.
     """
+    if isinstance(cond, LweSampleArray):
+        cond = BitArray.from_boolean_ciphertext(cond, l1_norm=2)  # the noise count of gate_mux
     if not isinstance(cond, BitArray) or cond.bit_width is not None:
         raise ValueError("cond must be a BitArray without bit_width, such as a comparison result")
     if not isinstance(if_true, BitArray) and not isinstance(if_false, BitArray):
