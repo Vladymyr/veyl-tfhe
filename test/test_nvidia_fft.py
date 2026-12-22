@@ -6,57 +6,34 @@ try:
 except Exception:  # pragma: no cover - optional GPU dependency at collection time
     cupy = None
 
-from veyl_tfhe.nvidia import NegacyclicCuFFTMultiplier, RingConfig, negacyclic_convolution_reference
+from veyl_tfhe.nvidia import (
+    NegacyclicCuFFTMultiplier, NegacyclicNTT, RingConfig, negacyclic_convolution_reference)
 
 
 pytestmark = pytest.mark.gpu
 
 
-@pytest.mark.parametrize('degree', [1024, 2048])
-def test_negacyclic_cufft_matches_reference(degree):
-    rng = numpy.random.default_rng(0)
-    lhs = rng.integers(-8, 9, size=degree, dtype=numpy.int64)
-    rhs = rng.integers(-8, 9, size=degree, dtype=numpy.int64)
+@pytest.mark.parametrize('seed, shape, limit, on_device', [
+    (0, (1024,), 8, False),
+    (0, (2048,), 8, False),
+    (1, (3, 1024), 4, False),
+    (2, (2, 2048), 4, True),
+], ids=['1024', '2048', 'batch', 'device-inputs'])
+def test_negacyclic_cufft_matches_reference(seed, shape, limit, on_device):
+    rng = numpy.random.default_rng(seed)
+    lhs, rhs = (rng.integers(-limit, limit + 1, size=shape, dtype=numpy.int64) for _ in range(2))
+    operands = (cupy.asarray(lhs), cupy.asarray(rhs)) if on_device else (lhs, rhs)
+    result = NegacyclicCuFFTMultiplier(RingConfig(shape[-1])).multiply(*operands)
+    numpy.testing.assert_array_equal(result, negacyclic_convolution_reference(lhs, rhs))
 
+
+@pytest.mark.parametrize('degree', [2048, 4096, 8192, 16384])
+def test_large_ring_fft_matches_ntt(degree):
+    rng = numpy.random.default_rng(degree + 1)
     ring = RingConfig(degree)
-    multiplier = NegacyclicCuFFTMultiplier(ring)
-
-    result = multiplier.multiply(lhs, rhs)
-    reference = negacyclic_convolution_reference(lhs, rhs)
-
-    numpy.testing.assert_array_equal(result, reference)
-
-
-def test_negacyclic_cufft_supports_batched_inputs():
-    rng = numpy.random.default_rng(1)
-    lhs = rng.integers(-4, 5, size=(3, 1024), dtype=numpy.int64)
-    rhs = rng.integers(-4, 5, size=(3, 1024), dtype=numpy.int64)
-
-    ring = RingConfig(1024)
-    multiplier = NegacyclicCuFFTMultiplier(ring)
-
-    result = multiplier.multiply(lhs, rhs)
-    reference = negacyclic_convolution_reference(lhs, rhs)
-
-    numpy.testing.assert_array_equal(result, reference)
-
-
-@pytest.mark.skipif(cupy is None, reason="CuPy not available")
-def test_negacyclic_cufft_accepts_device_inputs():
-    rng = numpy.random.default_rng(2)
-    lhs_host = rng.integers(-4, 5, size=(2, 2048), dtype=numpy.int64)
-    rhs_host = rng.integers(-4, 5, size=(2, 2048), dtype=numpy.int64)
-
-    lhs = cupy.asarray(lhs_host)
-    rhs = cupy.asarray(rhs_host)
-
-    ring = RingConfig(2048)
-    multiplier = NegacyclicCuFFTMultiplier(ring)
-
-    result = multiplier.multiply(lhs, rhs)
-    reference = negacyclic_convolution_reference(lhs_host, rhs_host)
-
-    numpy.testing.assert_array_equal(result, reference)
+    lhs, rhs = (rng.integers(-8, 9, size=degree, dtype=numpy.int64) for _ in range(2))
+    numpy.testing.assert_array_equal(
+        NegacyclicCuFFTMultiplier(ring).multiply(lhs, rhs), NegacyclicNTT(ring).multiply(lhs, rhs))
 
 
 @pytest.mark.parametrize('minimum_operand', [0, 1])

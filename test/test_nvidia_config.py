@@ -18,20 +18,15 @@ def test_ring_config_reports_exact_coefficient_budget():
     assert 4096 in recommended_ring_degrees()
 
 
-def test_ring_config_rejects_precision_unsafe_inputs():
+@pytest.mark.parametrize('method, limit', [
+    ('validate_precision', 'max_exact_coefficient'),
+    ('validate_ntt_bounds', 'max_exact_ntt_coefficient'),
+])
+def test_ring_config_rejects_coefficients_above_the_limit(method, limit):
     ring = RingConfig(4096)
-    unsafe = [ring.max_exact_coefficient + 1] * ring.degree
-
+    unsafe = [getattr(ring, limit) + 1] * ring.degree
     with pytest.raises(ValueError, match='too large'):
-        ring.validate_precision(unsafe, unsafe)
-
-
-def test_ring_config_rejects_ntt_overflow_inputs():
-    ring = RingConfig(4096)
-    unsafe = [ring.max_exact_ntt_coefficient + 1] * ring.degree
-
-    with pytest.raises(ValueError, match='too large'):
-        ring.validate_ntt_bounds(unsafe, unsafe)
+        getattr(ring, method)(unsafe, unsafe)
 
 
 @pytest.mark.parametrize('method', ['validate_precision', 'validate_ntt_bounds'])

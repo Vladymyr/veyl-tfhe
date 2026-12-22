@@ -55,7 +55,7 @@ python -m pytest -q \
 ```
 
 `test_nvidia_context.py` includes large-ring cases. Select individual tests for
-small changes. Use `test/test_nvidia_large_rings.py` for deliberate large-ring
+small changes. Use `test/test_nvidia_ntt_large_core.py` for deliberate large-ring
 validation. Exclude tests marked `perf` from routine correctness checks.
 
 For a wider gate regression, run the [NVIDIA context tests](../test/test_nvidia_context.py)
