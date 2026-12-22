@@ -74,6 +74,10 @@ def _normalize_polynomial_inputs(
     if not numpy.issubdtype(batch_a.dtype, numpy.integer) or not numpy.issubdtype(batch_b.dtype, numpy.integer):
         raise TypeError("Polynomial coefficients must be integer-valued")
 
+    for batch in (batch_a, batch_b):
+        if batch.size and int(batch.max()) >= 2**63:
+            raise ValueError("Polynomial coefficients are too large for int64")
+
     fits_int32 = all(numpy.can_cast(batch.dtype, numpy.int32) for batch in (batch_a, batch_b))
     output_dtype = numpy.dtype(numpy.int32 if fits_int32 else numpy.int64)
     batch_a = numpy.asarray(batch_a, dtype=output_dtype)
@@ -89,6 +93,18 @@ def _reference_negacyclic_multiplication(
 
     if poly_a64.shape != poly_b64.shape:
         raise ValueError(f"Polynomial shapes must match: {poly_a64.shape} vs {poly_b64.shape}")
+
+    # An int32 result is defined modulo 2**32, so int64 wraparound is harmless there.
+    if output_dtype == numpy.int64:
+        magnitudes_a = numpy.abs(poly_a64).view(numpy.uint64).tolist()
+        magnitudes_b = numpy.abs(poly_b64).view(numpy.uint64).tolist()
+        bound = min(
+            sum(magnitudes_a) * max(magnitudes_b, default=0),
+            max(magnitudes_a, default=0) * sum(magnitudes_b))
+        if bound >= 2**63:
+            raise ValueError(
+                "The requested coefficient magnitudes are too large for exact "
+                "int64 negacyclic multiplication")
 
     degree = poly_a64.shape[-1]
     convolution = numpy.convolve(poly_a64, poly_b64)
@@ -155,6 +171,8 @@ def batch_poly_mul(
 
     This function takes two lists/arrays of polynomials and multiplies them pairwise
     in batches to improve GPU utilization and reduce kernel launch overhead.
+    Inputs that fit int32 give int32 results modulo 2**32. Other integer inputs
+    give int64 results, or ``ValueError`` if a result could be inexact.
 
     :param pols_a: List or array of TorusPolynomials (first operands)
     :param pols_b: List or array of TorusPolynomials (second operands)

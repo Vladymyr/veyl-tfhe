@@ -151,6 +151,51 @@ def test_batch_propagates_bound_errors(monkeypatch, method):
         batch_poly_mul(values, values, method=method)
 
 
+@pytest.mark.parametrize('degree', [3, 8])
+def test_cpu_reference_rejects_results_that_can_overflow_int64(monkeypatch, degree):
+    monkeypatch.setattr(batch_module, '_nvidia_backend_available', lambda: False)
+    large = np.full(degree, 10**10, dtype=np.int64)
+    with pytest.raises(ValueError, match='too large'):
+        batch_poly_mul(large, large, method='NTT')
+    minimum = np.array([np.iinfo(np.int64).min] + [0] * (degree - 1))
+    with pytest.raises(ValueError, match='too large'):
+        batch_poly_mul(minimum, np.eye(1, degree, dtype=np.int64)[0])
+
+    # The largest accepted value, in a sparse polynomial, stays exact.
+    maximum = np.array([0] * (degree - 1) + [np.iinfo(np.int64).max])
+    x = np.eye(1, degree, 1, dtype=np.int64)[0]
+    np.testing.assert_array_equal(
+        batch_poly_mul(maximum, x)[0], [-np.iinfo(np.int64).max] + [0] * (degree - 1))
+
+
+def test_cpu_reference_int32_results_wrap_modulo_2_32(monkeypatch):
+    monkeypatch.setattr(batch_module, '_nvidia_backend_available', lambda: False)
+    values = np.full(8, -2**31, dtype=np.int32)
+    odd = np.full(8, 2**31 - 1, dtype=np.int32)
+    exact = [sum((1 if i <= k else -1) for i in range(8)) * -2**31 * (2**31 - 1) for k in range(8)]
+    wrapped = [(value + 2**31) % 2**32 - 2**31 for value in exact]
+    np.testing.assert_array_equal(batch_poly_mul(values, odd)[0], wrapped)
+
+
+@pytest.mark.parametrize('dtype', ['<u8', '>u8'])
+@pytest.mark.parametrize('gpu', [False, True])
+def test_uint64_above_int64_is_rejected(monkeypatch, gpu, dtype):
+    monkeypatch.setattr(batch_module, '_nvidia_backend_available', lambda: gpu)
+    one = np.array([1, 0], dtype=dtype)
+    with pytest.raises(ValueError, match='too large'):
+        batch_poly_mul(np.array([2**64 - 1, 0], dtype=dtype), one, method='NTT')
+    with pytest.raises(ValueError, match='too large'):
+        batch_poly_mul(one, np.array([2**63, 0], dtype=dtype), method='NTT')
+
+
+@pytest.mark.parametrize('dtype', ['>i4', '>i8', '>u8'])
+def test_byte_swapped_input_gives_native_results(monkeypatch, dtype):
+    monkeypatch.setattr(batch_module, '_nvidia_backend_available', lambda: False)
+    result = batch_poly_mul(np.array([3, 5], dtype=dtype), np.array([2, 1], dtype=dtype))[0]
+    assert result.dtype.isnative
+    np.testing.assert_array_equal(result, [1, 13])
+
+
 def test_fft_reference_single_polynomial():
     from veyl_tfhe.transform.fft import fft_transform_ref
 
