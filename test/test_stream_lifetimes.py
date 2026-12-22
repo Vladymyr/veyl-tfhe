@@ -378,7 +378,7 @@ def test_foreign_integer_stacks(wave, experimental, monkeypatch):
 
 
 def test_integer_device_scope():
-    cloud_key = SimpleNamespace(params=SimpleNamespace(tgsw_params=SimpleNamespace(
+    cloud_key = SimpleNamespace(bootstrap_key=None, params=SimpleNamespace(tgsw_params=SimpleNamespace(
         tlwe_params=SimpleNamespace(polynomial_degree=2048))))
     calls = []
     with mock_device(initial=0) as device, patch.object(
