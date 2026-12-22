@@ -18,13 +18,10 @@ _SMALL = dict(
 
 
 def _exact_product(coeffs, key):
-    """Multiply modulo X^N + 1 with Python integers and reduce to int32."""
+    """Multiply modulo X^N + 1 with int64, which holds every sum, and reduce to int32."""
     degree = len(key)
-    result = [0] * degree
-    for i, a in enumerate(coeffs.tolist()):
-        for j in numpy.flatnonzero(key).tolist():
-            result[(i + j) % degree] += a if i + j < degree else -a
-    return numpy.array([value % 2**32 for value in result], numpy.uint32).view(numpy.int32)
+    full = numpy.append(numpy.convolve(coeffs.astype(numpy.int64), key.astype(numpy.int64)), 0)
+    return (full[:degree] - full[degree:]).astype(numpy.uint32).view(numpy.int32)
 
 
 def _torus_error(values):
