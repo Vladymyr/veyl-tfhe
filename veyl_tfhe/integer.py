@@ -517,6 +517,9 @@ class PlaintextSignedEvaluator:
             'max_effective_ratio_seen': self.stats['max_effective_ratio_seen'],
         }
 
+    def _rotation_widths(self):
+        return 1, 0
+
     def encrypt_bits(self, bits, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
         enc = _as_encoding(encoding)
         return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=None)
@@ -791,6 +794,10 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
 
     def _check_open(self):
         _check_context_open(self._context, self.thr)
+
+    def _rotation_widths(self):
+        return _planner().rotation_widths(
+            self.cloud_key.bootstrap_key, getattr(self.thr, 'device_id', None))
 
     def _ciphertext(self, arr: BitArray) -> LweSampleArray:
         ciphertext = arr.to_lwe()
@@ -1716,14 +1723,69 @@ def _dadda_plan(heights):
     return waves, result
 
 
+@lru_cache(maxsize=64)
+def _dadda_waves(heights, first, lanes, sms, small):
+    """Return the waves of ``_dadda_plan`` with the PBS of the input wires ``first``.
+
+    The GPU rotates one lane per SM at a time, and up to ``small`` lanes in about half
+    that time. Compressors with slack move to a later wave if this saves such steps.
+    The number of waves and PBS stays the same. ``sms=1`` keeps the earliest order.
+    """
+    waves, _ = _dadda_plan(heights)
+    start = [((), (wire,)) for wire in first]
+    consumed = {wire for wave in waves for inputs, _ in wave for wire in inputs}
+    if not waves or not consumed.isdisjoint(first):
+        waves = [start, *waves]
+    else:
+        waves = [start + waves[0], *waves[1:]]
+    if not 0 < lanes < sms:
+        return waves
+
+    def width(tasks):
+        return sum(len(outputs) for _, outputs in tasks)
+
+    def steps(wave):
+        batch = lanes * width(wave)
+        return 0.5 if batch <= small else math.ceil(batch / sms)
+
+    left = [task for wave in waves for task in wave]
+    latest = {}
+
+    def deadline(task):
+        return min(latest.get(wire, len(waves) - 1) for wire in task[1])
+
+    for task in reversed(left):
+        latest.update(dict.fromkeys(task[0], deadline(task) - 1))
+    pending = {wire for _, outputs in left for wire in outputs}
+    moved = []
+    for index in range(len(waves)):
+        ready = sorted((task for task in left if pending.isdisjoint(task[0])), key=deadline)
+        due = width(task for task in ready if deadline(task) <= index)
+        limit = width(ready)
+        for cut in (limit * lanes // sms * sms // lanes, small // lanes):
+            if cut >= max(due, 1):
+                limit = cut
+                break
+        wave = []
+        for task in ready:
+            limit -= len(task[1])
+            if limit < 0:
+                break
+            wave.append(task)
+        moved.append(wave)
+        pending.difference_update(wire for _, outputs in wave for wire in outputs)
+        left = [task for task in left if not pending.isdisjoint(task[1])]
+    return moved if sum(map(steps, moved)) < sum(map(steps, waves)) else waves
+
+
 def _dadda_product(ev, sources, batch_shape, out_enc):
     """Add the columns of ``sources``.
 
     A source is a term, or a pair of encrypted bits for their AND.
     """
-    waves, result = _dadda_plan(tuple(map(len, sources)))
+    heights = tuple(map(len, sources))
+    _, result = _dadda_plan(heights)
     final = set(result)
-    consumed = {wire for wave in waves for inputs, _ in wave for wire in inputs}
     wires, first = {}, {}
     negated = {}
     for wire, source in enumerate(source for col in sources for source in col):
@@ -1742,13 +1804,13 @@ def _dadda_product(ev, sources, batch_shape, out_enc):
             if key not in negated:
                 negated[key] = ev.negate_bit(source[1])
             wires[wire] = negated[key]
-    if not waves or not consumed.isdisjoint(first):
-        wires.update(zip(first, ev.pbs_wave(list(first.values()))))
-        first = {}
-    for wave in waves:
-        items, destinations = list(first.values()), list(first)
-        first = {}
+    for wave in _dadda_waves(heights, tuple(first), math.prod(batch_shape), *ev._rotation_widths()):
+        items, destinations = [], []
         for inputs, outputs in wave:
+            if not inputs:
+                items.append(first.pop(outputs[0]))
+                destinations.extend(outputs)
+                continue
             expr = ev.linear_comb(
                 [(1, wires.pop(wire)) for wire in inputs],
                 constant_t32=-SIGNED_THETA if len(inputs) == 2 else 0)

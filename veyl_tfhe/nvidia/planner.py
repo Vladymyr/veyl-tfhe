@@ -152,6 +152,20 @@ def bootstrap_lane_limit(bk, ks=None, device_id=None):
                            budget, ks_limit, override)
 
 
+def rotation_widths(bk, device_id=None):
+    """Return the lanes of one rotation step (one per SM) and of a faster cooperative launch.
+
+    A step of 1 means that the rotation time has no known steps.
+    """
+    if bk.tgsw is None:
+        return 1, 0
+    from ..tgsw import _nvidia_tgsw_backend
+    backend = _nvidia_tgsw_backend(bk.tgsw.params, device_id)
+    if not backend._use_monolithic_blind_rotate:
+        return 1, 0
+    return max(1, backend._sm_count), backend._coop_2048_crt28_tile_batch
+
+
 def batch_slices(shape, limit):
     """Yield basic slices of one full tile shape, then one remainder shape."""
     if limit < 1:

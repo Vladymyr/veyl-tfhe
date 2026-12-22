@@ -426,6 +426,32 @@ def test_dadda_low_and_full_product_depth(width):
         numpy.testing.assert_array_equal(ev.decrypt_uint(out), x * y if full else (x * y) & mask)
 
 
+@pytest.mark.parametrize('full,earliest,moved', [
+    (False, [36, 21, 13, 7, 3, 2, 2, 1], [32, 15, 16, 7, 8, 4, 2, 1]),
+    (True, [64, 38, 24, 16, 14] + [2] * 10, [64, 32, 16, 16, 16, 8, 8] + [2] * 8),
+])
+def test_dadda_fills_rotation_steps(monkeypatch, full, earliest, moved):
+    ev = PlaintextSignedEvaluator()
+    rng = numpy.random.default_rng(1702)
+    x, y = rng.integers(0, 256, (2, 50), dtype=numpy.int64)
+    x[:3], y[:3] = [0, 255, 255], [255, 255, 1]
+    mask = 0xFFFF if full else 0xFF
+    a, b = ev.encrypt_uint(x, 8), ev.encrypt_uint(y, 8)
+    waves = {}
+    # As if each lane of the batch were a call with one lane on a GPU with 16 SMs.
+    for widths in ((1, 0), (16 * x.size, 8 * x.size)):
+        monkeypatch.setattr(ev, '_rotation_widths', lambda widths=widths: widths)
+        for name, rhs, want in (('product', b, x * y), ('square', a, x * x), ('public', 0x5b, x * 0x5b)):
+            ev.reset_stats()
+            out = mul_uint(ev, a, rhs, full=full, output_encoding=Encoding.BOOLEAN)
+            assert out.encoding is Encoding.BOOLEAN and ev.stats['max_gain_seen'] <= 9
+            numpy.testing.assert_array_equal(ev.decrypt_uint(out), want & mask)
+            waves.setdefault(name, []).append(ev.stats['waves'])
+    assert waves['product'] == [earliest, moved]
+    for old, new in waves.values():
+        assert len(old) == len(new) and sum(old) == sum(new)
+
+
 @pytest.mark.parametrize('width', [1, 8])
 def test_gate_uint_min_wave_depth(monkeypatch, width):
     from veyl_tfhe import operators_integer

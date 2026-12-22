@@ -113,11 +113,14 @@ def test_device_lane_limits(mock_devices, device_id, sm, mib, balanced, large):
 def test_live_backend_dispatch_key_inference_and_overrides(mock_devices, monkeypatch):
     bk = _bootstrap_key(2048, 2, 992)
     bk.tgsw = SimpleNamespace(params=bk.bk_params, storage=SimpleNamespace(device=SimpleNamespace(id=1)))
-    backend = SimpleNamespace(_use_monolithic_blind_rotate=False, _workspace_byte_budget=64 * 1024**2)
+    backend = SimpleNamespace(_use_monolithic_blind_rotate=False, _workspace_byte_budget=64 * 1024**2,
+                              _sm_count=16, _coop_2048_crt28_tile_batch=8)
     monkeypatch.setattr(tgsw, '_nvidia_tgsw_backend', lambda params, device_id: backend)
     assert planner.bootstrap_lane_limit(bk) == 64
+    assert planner.rotation_widths(bk) == (1, 0)
     backend._use_monolithic_blind_rotate = True
     assert planner.bootstrap_lane_limit(bk) == 672
+    assert planner.rotation_widths(bk) == (16, 8)
     bk.in_out_params.size = 2**30
     assert planner.bootstrap_lane_limit(bk) == 1
     assert mock_devices == [1]
