@@ -680,6 +680,34 @@ def test_one_public_value_wave_counts():
         op()
         assert ev.stats['waves'] == waves
 
+    # Equal arrays that are not the same object use the circuit for two ciphertexts.
+    ev.reset_stats()
+    mul_uint(ev, a, ev.copy_bit(a))
+    assert ev.stats['waves'][0] == 36
+    # Only bits that change their encoding need a bootstrap, and they share a wave.
+    boolean = ev.encrypt_uint(numpy.arange(8), 8, encoding='boolean')
+    for op, waves in [
+            (lambda: bitwise_gate(ev, 'true', a, 0, output_encoding='boolean'), []),
+            (lambda: bitwise_gate(ev, 'and', a, 0x0F, output_encoding='boolean'), [4]),
+            (lambda: mul_uint(ev, boolean, 0), []),
+            (lambda: mul_uint(ev, boolean, 4, output_encoding='boolean'), []),
+            (lambda: mul_uint(ev, boolean, 4), [6]),
+            (lambda: mul_uint(ev, a, 3, output_encoding="boolean"), [3] + [2] * 5 + [1])]:
+        ev.reset_stats()
+        op()
+        assert ev.stats['waves'] == waves
+
+
+def test_unchanged_bits_are_copied():
+    ev = PlaintextSignedEvaluator()
+    a = ev.encrypt_uint([5, 6], 4)
+    for result, norm in [
+            (bitwise_gate(ev, 'and', a, 0), 0), (bitwise_gate(ev, 'or', a, 0), 1),
+            (bitwise_gate(ev, 'xor', a, 3), 1), (mul_uint(ev, a, 1), 1),
+            (eq_uint(ev, a, 5), 1), (lt_uint(ev, a, 8), 1), (lt_uint(ev, a, 0), 0)]:
+        assert result.l1_norm == norm
+        assert not numpy.shares_memory(result.data, a.data)
+
 
 @pytest.mark.parametrize('width', [1, 2, 7, 8])
 @pytest.mark.parametrize('encoding', _ENCODINGS)

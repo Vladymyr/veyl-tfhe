@@ -21,6 +21,7 @@ from ..bootstrap import bootstrap_lut
 from ..cuda_env import thread_device as _thread_device
 from ..integer import _EvaluatorLuts, split_uint_to_bits
 from ..lwe import (
+    _noise_count,
     LweSampleArray,
     lwe_add_mul_to,
     lwe_add_to,
@@ -913,10 +914,8 @@ class MultibitEvaluator(_EvaluatorLuts):
 
     @staticmethod
     def _get_l1(ct: LweSampleArray) -> int:
-        # Slices keep their owner (LweSampleArray.__getitem__); inherit its budget.
-        while not hasattr(ct, '_multibit_l1') and getattr(ct, '_owner', None) is not None:
-            ct = ct._owner
-        return int(getattr(ct, '_multibit_l1', 1))
+        count = _noise_count(ct)
+        return 1 if count is None else int(count)
 
     @staticmethod
     def _set_l1(ct: LweSampleArray, l1: int) -> LweSampleArray:
@@ -1205,7 +1204,10 @@ def lt_uint(ev, a, b):
 
 
 def mul_uint(ev, a, b, *, full: bool = False, add_mode: str = 'auto'):
-    """Schoolbook unsigned multiplication on radix-2^m blocks (low K blocks or full 2K blocks)."""
+    """Schoolbook unsigned multiplication on radix-2^m blocks (low K blocks or full 2K blocks).
+
+    ``decrypt_uint`` decodes at most 64 bits of the result.
+    """
     a_blocks = ev.unpack_blocks(a)
     b_blocks = ev.unpack_blocks(b)
     if len(a_blocks) != len(b_blocks):

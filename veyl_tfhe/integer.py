@@ -47,6 +47,7 @@ from .bootstrap import bootstrap_lut
 from .cuda_env import thread_device as _thread_device
 from .lwe import (
     LweSampleArray,
+    _check_lwe_params,
     _planner,
     lwe_add_mul_to,
     lwe_add_to,
@@ -306,7 +307,9 @@ class BitArray:
         """Deserialize from a binary file object into the memory of the thread ``thr``."""
         header = load_object(file_obj)
         if not isinstance(header, tuple) or header[:1] != _BIT_ARRAY_FORMAT[:1]:
-            raise ValueError("Expected data written by BitArray.dump")
+            raise ValueError(
+                "Expected data written by BitArray.dump; Context.load_ciphertext loads "
+                "ciphertexts of single bits")
         if header[:2] != _BIT_ARRAY_FORMAT or len(header) != 5:
             raise ValueError(f"Unsupported encrypted integer format {header!r}")
         encoding, l1_norm, bit_width = header[2:]
@@ -761,6 +764,11 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
     def _check_open(self):
         _check_context_open(self._context, self.thr)
 
+    def _ciphertext(self, arr: BitArray) -> LweSampleArray:
+        ciphertext = arr.to_lwe()
+        _check_lwe_params(self.params.in_out_params, ciphertext)
+        return ciphertext
+
     def reset_stats(self):
         self.stats = {
             'pbs_calls': 0,
@@ -796,7 +804,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         if any(b.encoding is not enc for b in bits):
             raise ValueError("All bits packed into an integer must share one encoding")
         self._check_open()
-        lwes = [b.to_lwe() for b in bits]
+        lwes = [self._ciphertext(b) for b in bits]
         with _thread_device(self.thr):
             ct = lwe_stack(lwes, axis=-1, xp=self._cupy)
         return BitArray(ct, enc, l1_norm=max(b.l1_norm for b in bits), bit_width=len(bits))
@@ -804,7 +812,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
     def copy_bit(self, arr: BitArray, shape: tuple[int, ...] | None = None) -> BitArray:
         """Copy ``arr``, broadcast to ``shape`` if given."""
         self._check_open()
-        src = arr.to_lwe()
+        src = self._ciphertext(arr)
         with _thread_device(self.thr):
             out = empty_ciphertext(
                 self.thr, self.params, src.shape if shape is None else shape,
@@ -814,7 +822,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
 
     def negate_bit(self, arr: BitArray) -> BitArray:
         self._check_open()
-        src = arr.to_lwe()
+        src = self._ciphertext(arr)
         with _thread_device(self.thr):
             out = empty_ciphertext(self.thr, self.params, src.shape, memory_pool=self.memory_pool)
             lwe_negate(self.thr, out, src)
@@ -848,6 +856,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         if not terms:
             raise ValueError("linear_comb requires at least one term")
         shape = numpy.broadcast_shapes(*(t.shape for _, t in terms))
+        terms = [(int(coeff), src, self._ciphertext(src)) for coeff, src in terms]
         with _thread_device(self.thr):
             out = empty_ciphertext(self.thr, self.params, shape, memory_pool=self.memory_pool)
             const_val = _wrap_i32(constant_t32)
@@ -855,19 +864,17 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
             if constant_t32 != 0:
                 lwe_noiseless_trivial_constant(self.thr, out, const_val)
             else:
-                coeff0, src0 = terms[0]
+                coeff0, src0, lwe0 = terms[0]
                 if coeff0 == 1 and src0.shape == shape:
-                    lwe_copy(self.thr, out, src0.to_lwe())
+                    lwe_copy(self.thr, out, lwe0)
                     start_idx = 1
                 elif coeff0 == -1 and src0.shape == shape:
-                    lwe_negate(self.thr, out, src0.to_lwe())
+                    lwe_negate(self.thr, out, lwe0)
                     start_idx = 1
                 else:
                     lwe_noiseless_trivial_constant(self.thr, out, Torus32(0))
 
-            for coeff, src in terms[start_idx:]:
-                c = int(coeff)
-                lwe = src.to_lwe()
+            for c, _, lwe in terms[start_idx:]:
                 if c == 1:
                     lwe_add_to(self.thr, out, lwe)
                 elif c == -1:
@@ -877,7 +884,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
                 elif c < 0:
                     lwe_sub_mul_to(self.thr, out, -c, lwe)
 
-        l1 = sum(abs(int(coeff)) * src.l1_norm for coeff, src in terms if int(coeff) != 0)
+        l1 = sum(abs(coeff) * src.l1_norm for coeff, src, _ in terms)
         radius = self.signed_radius if decision_radius is None else float(decision_radius)
         return _LinearExpr(out, l1_norm=l1, decision_radius=radius)
 
@@ -1068,17 +1075,44 @@ def _gate_value(gate: str, a: bool, b: bool) -> bool:
             'xor': a != b, 'xnor': a == b}[gate]
 
 
+def _is_unit_signed(x: BitArray) -> bool:
+    return x.encoding is Encoding.SIGNED and x.l1_norm <= 1
+
+
+# A term is a public bit or a pair (1 or -1, encrypted bit), where -1 means NOT.
+
+
+def _refresh_item(ev, term, out_enc: Encoding) -> tuple[_LinearExpr, str]:
+    """Bootstrap an encrypted term of any encoding to a bit of ``out_enc`` with unit noise."""
+    radius = 0.125 if term[1].encoding is Encoding.BOOLEAN else ev.signed_radius
+    return ev.linear_comb([term], decision_radius=radius), _lut_name('sign', out_enc)
+
+
+def _term_bits(ev, terms, batch_shape, out_enc: Encoding) -> list[BitArray]:
+    """Return new encrypted bits. Terms of another encoding share one wave."""
+    converted = iter(ev.pbs_wave([
+        _refresh_item(ev, term, out_enc) for term in terms
+        if not isinstance(term, bool) and term[1].encoding is not out_enc]))
+    bits = []
+    for term in terms:
+        if isinstance(term, bool):
+            bits.append(ev.trivial_constant(term, batch_shape, encoding=out_enc))
+        elif term[1].encoding is not out_enc:
+            bits.append(next(converted))
+        else:
+            bits.append(ev.copy_bit(term[1]) if term[0] > 0 else ev.negate_bit(term[1]))
+    return bits
+
+
 def _bitwise_public(ev, gate, x, bits, public_first, out_enc) -> BitArray:
     """Each output bit is 0, 1, the input bit or its complement."""
-    results = []
+    terms = []
     for bit, public in zip(_bit_list(ev, x), bits):
         zero, one = (_gate_value(gate, *((public, v) if public_first else (v, public)))
                      for v in (False, True))
-        if zero is one:
-            results.append(ev.trivial_constant(zero, x.batch_shape, encoding=x.encoding))
-        else:
-            results.append(ev.copy_bit(bit) if one else ev.negate_bit(bit))
-    return to_encoding(ev, results[0] if x.bit_width is None else ev.pack_bits(results), out_enc)
+        terms.append(zero if zero is one else (1 if one else -1, bit))
+    results = _term_bits(ev, terms, x.batch_shape, out_enc)
+    return results[0] if x.bit_width is None else ev.pack_bits(results)
 
 
 def bitwise_gate(
@@ -1233,16 +1267,6 @@ def _bit_list(ev, arr: BitArray) -> list[BitArray]:
     return [arr] if arr.bit_width is None else ev.unpack_bits(arr)
 
 
-def _is_unit_signed(x: BitArray) -> bool:
-    return x.encoding is Encoding.SIGNED and x.l1_norm <= 1
-
-
-def _refresh_item(ev, bit: BitArray) -> tuple[_LinearExpr, str]:
-    """Bootstrap a bit of any encoding to a signed bit with unit noise."""
-    radius = 0.125 if bit.encoding is Encoding.BOOLEAN else ev.signed_radius
-    return ev.linear_comb([(1, bit)], decision_radius=radius), 'sign_s'
-
-
 def _ripple_operands(ev, a, b):
     # Refresh noisy Boolean inputs together before adding a carry.
     operands = [a, b]
@@ -1356,9 +1380,6 @@ def _compare_should_use_tree(bit_width: int, lanes: int, mode: str, unit_signed:
     raise ValueError(f"Unknown compare mode {mode!r}; expected 'auto', 'ripple', or 'tree'")
 
 
-# A term is a public bit or a pair (1 or -1, encrypted bit), where -1 means NOT.
-
-
 def _fold_majority(terms):
     """Return the majority of three terms if it needs no PBS, else ``None``."""
     public = [t for t in terms if isinstance(t, bool)]
@@ -1381,14 +1402,6 @@ def _majorities(ev, triples, lut):
                 constant_t32=constant * SIGNED_THETA), lut))
     outputs = iter(ev.pbs_wave(items))
     return [(1, next(outputs)) if known is None else known for known in results]
-
-
-def _term_bit(ev, term, batch_shape, out_enc) -> BitArray:
-    """Return a new encrypted bit for a term that no PBS produced."""
-    if isinstance(term, bool):
-        return ev.trivial_constant(term, batch_shape, encoding=out_enc)
-    sign, bit = term
-    return to_encoding(ev, ev.copy_bit(bit) if sign > 0 else ev.negate_bit(bit), out_enc)
 
 
 def _compare_ripple(
@@ -1439,7 +1452,7 @@ def _compare_tree(ev, r, pairs, batch_shape, out_enc) -> BitArray:
         if final:
             return r[1]
         pairs = list(zip(merged[::2], merged[1::2])) + rest[len(rest) // 2 * 2:]
-    return _term_bit(ev, r, batch_shape, out_enc)
+    return _term_bits(ev, [r], batch_shape, out_enc)[0]
 
 
 def _compare(ev, a, b, *, inclusive: bool, mode: str, output_encoding) -> BitArray:
@@ -1518,7 +1531,7 @@ def eq_uint(
         x, bits, _ = public
         terms = [(1 if public_bit else -1, bit) for bit, public_bit in zip(ev.unpack_bits(x), bits)]
         if len(terms) == 1:
-            return _term_bit(ev, terms[0], x.batch_shape, out_enc)
+            return _term_bits(ev, terms, x.batch_shape, out_enc)[0]
     else:
         a, b = _uint_operands(ev, a, b)
         # Per-bit XNOR emitting SIGNED (zero conversion for any input encodings).
@@ -1670,12 +1683,38 @@ def _dadda_plan(heights):
     return waves, result
 
 
-def _dadda_product(ev, cols, batch_shape, out_enc):
-    waves, result = _dadda_plan(tuple(map(len, cols)))
+def _dadda_product(ev, sources, batch_shape, out_enc):
+    """Add the columns of ``sources``.
+
+    A source is a term, or a pair of encrypted bits for their AND.
+    """
+    waves, result = _dadda_plan(tuple(map(len, sources)))
     final = set(result)
-    wires = dict(enumerate(bit for col in cols for bit in col))
+    consumed = {wire for wave in waves for inputs, _ in wave for wire in inputs}
+    wires, first = {}, {}
+    negated = {}
+    for wire, source in enumerate(source for col in sources for source in col):
+        # Output bits that no compressor changes get the output encoding directly.
+        enc = out_enc if wire in final else Encoding.SIGNED
+        if isinstance(source, bool):
+            wires[wire] = ev.trivial_constant(source, batch_shape, encoding=enc)
+        elif isinstance(source[0], BitArray):
+            first[wire] = _two_input_expr_and_lut(ev, 'and', *source, enc)
+        elif source[1].encoding is not enc or source[1].l1_norm > 1:
+            first[wire] = _refresh_item(ev, source, enc)
+        elif source[0] > 0:
+            wires[wire] = source[1]
+        else:
+            key = id(source[1])
+            if key not in negated:
+                negated[key] = ev.negate_bit(source[1])
+            wires[wire] = negated[key]
+    if not waves or not consumed.isdisjoint(first):
+        wires.update(zip(first, ev.pbs_wave(list(first.values()))))
+        first = {}
     for wave in waves:
-        items, destinations = [], []
+        items, destinations = list(first.values()), list(first)
+        first = {}
         for inputs, outputs in wave:
             expr = ev.linear_comb(
                 [(1, wires.pop(wire)) for wire in inputs],
@@ -1685,10 +1724,6 @@ def _dadda_product(ev, cols, batch_shape, out_enc):
                 items.append((expr, _lut_name(kind, enc)))
                 destinations.append(wire)
         wires.update(zip(destinations, ev.pbs_wave(items)))
-    # A product column can be an input bit that no compressor converted.
-    direct = [wire for wire in result if wire is not None and wires[wire].encoding is not out_enc]
-    wires.update(zip(direct, ev.pbs_wave([
-        (ev.linear_comb([(1, wires[wire])]), _lut_name('sign', out_enc)) for wire in direct])))
     return ev.pack_bits([
         wires[wire] if wire is not None else ev.trivial_constant(False, batch_shape, encoding=out_enc)
         for wire in result])
@@ -1796,13 +1831,6 @@ def _final_column_add(
     return ev.pack_bits(out_bits)
 
 
-def _reduce_products(ev, cols, batch_shape, mode, out_enc) -> BitArray:
-    if mode == 'dadda':
-        return _dadda_product(ev, cols, batch_shape, out_enc)
-    cols = _reduce_columns_ripple_csa(ev, cols, len(cols), out_enc)
-    return _final_column_add(ev, cols, batch_shape, out_enc)
-
-
 def _public_factor(bits, bit_width: int, width: int):
     """Write a public factor as signed powers of two with the smaller Dadda plan.
 
@@ -1833,40 +1861,24 @@ def _public_factor(bits, bit_width: int, width: int):
     return min(candidates, key=lambda candidate: candidate[0])[1:]
 
 
-def _direct_products(ev, x, bits, width: int):
-    """Return the product columns of ``x`` and a public factor, or of ``x * x`` for ``bits=None``."""
-    K = x.bit_width
+def _public_product(ev, x, bits, width: int, out_enc) -> BitArray:
     x_bits = ev.unpack_bits(x)
-    cols: list[list[BitArray]] = [[] for _ in range(width)]
-    pairs = [] if bits is not None else [
-        (i, j) for i in range(K) for j in range(i + 1, K) if i + j + 1 < width]
-    items = [_two_input_expr_and_lut(ev, 'and', x_bits[i], x_bits[j], Encoding.SIGNED) for i, j in pairs]
-    if not _is_unit_signed(x):
-        items += [_refresh_item(ev, bit) for bit in x_bits]
-    outputs = ev.pbs_wave(items)
-    if not _is_unit_signed(x):
-        x_bits = outputs[len(pairs):]
-    if bits is None:
-        # x_i * x_i = x_i, and x_i * x_j occurs twice.
-        for i, bit in enumerate(x_bits):
-            if 2 * i < width:
-                cols[2 * i].append(bit)
-        for (i, j), bit in zip(pairs, outputs):
-            cols[i + j + 1].append(bit)
-        return cols
-
-    shifts, constant = _public_factor(bits, K, width)
-    negated = [ev.negate_bit(bit) for bit in x_bits] if any(d < 0 for _, d in shifts) else None
+    shifts, constant = _public_factor(bits, x.bit_width, width)
+    cols = [[True] if constant >> c & 1 else [] for c in range(width)]
     for shift, digit in shifts:
-        for i, bit in enumerate(x_bits if digit > 0 else negated):
-            if i + shift < width:
-                cols[i + shift].append(bit)
-    if constant:
-        one = ev.trivial_constant(True, x.batch_shape)
-        for c in range(width):
-            if constant >> c & 1:
-                cols[c].append(one)
-    return cols
+        for col, bit in zip(cols[shift:], x_bits):
+            col.append((digit, bit))
+    return _dadda_product(ev, cols, x.batch_shape, out_enc)
+
+
+def _square(ev, x, width: int, out_enc) -> BitArray:
+    x_bits = ev.unpack_bits(x)
+    cols = [[] for _ in range(2 * len(x_bits))]
+    for i, bit in enumerate(x_bits):
+        cols[2 * i].append((1, bit))  # x_i * x_i = x_i
+        for j in range(i):
+            cols[i + j + 1].append((bit, x_bits[j]))  # x_i * x_j occurs twice
+    return _dadda_product(ev, cols[:width], x.batch_shape, out_enc)
 
 
 def mul_uint(
@@ -1885,7 +1897,7 @@ def mul_uint(
     combination of ``Encoding.SIGNED`` and ``Encoding.BOOLEAN`` inputs.
 
     A factor that is one public value for the whole batch, and ``mul_uint(ev, x, x)``,
-    need fewer partial products.
+    use a smaller circuit, whatever the ``mode``.
     """
     public = _single_public_operand(a, b)
     square = a is b and isinstance(a, BitArray)
@@ -1901,11 +1913,19 @@ def mul_uint(
     width = 2 * K if full else K
     if width > 64:
         raise ValueError(f"Product width {width} exceeds the 64-bit integer decoding limit")
-    if public is not None or square:
-        cols = _direct_products(ev, a, None if public is None else public[1], width)
-        return _reduce_products(ev, cols, a.batch_shape, mode, out_enc)
+    if public is not None:
+        return _public_product(ev, a, public[1], width, out_enc)
+    if square:
+        return _square(ev, a, width, out_enc)
     a_bits = ev.unpack_bits(a)
     b_bits = ev.unpack_bits(b)
+
+    if mode == 'dadda':
+        cols = [[] for _ in range(width)]
+        for i in range(K):
+            for j in range(min(K, width - i)):
+                cols[i + j].append((a_bits[i], b_bits[j]))
+        return _dadda_product(ev, cols, a.batch_shape, out_enc)
 
     # Wave 1: all partial products a[i] & b[j] with i + j < width.
     # Column 0 always has height 1 and never enters reduction, so emit out_enc directly.
@@ -1925,7 +1945,8 @@ def mul_uint(
     for bit, col_idx in zip(wave1_out, wave1_cols):
         cols[col_idx].append(bit)
 
-    return _reduce_products(ev, cols, a.batch_shape, mode, out_enc)
+    cols = _reduce_columns_ripple_csa(ev, cols, width, out_enc)
+    return _final_column_add(ev, cols, a.batch_shape, out_enc)
 
 
 __all__ = [

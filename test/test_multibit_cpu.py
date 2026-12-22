@@ -183,7 +183,11 @@ def test_split_combine_and_l1_guard():
     with veyl_tfhe.Context(api='CPU') as ctx:
         secret_key = ctx.make_secret_key(security_profile=None, tlwe_polynomial_degree=64)
         ct = stub._set_l1(ctx.encrypt(secret_key, [True, False]), 4)
-    for copied in (ct.copy(), ct[1:].copy(), ct[[0]], ct[1:][[0]]):
+        joined, assigned = ctx.encrypt(secret_key, [True] * 4), ctx.encrypt(secret_key, [True, False])
+    veyl_tfhe.concatenate([assigned, ct], out=joined)
+    assigned[:1][...] = ct[1:]
+    for copied in (ct.copy(), ct[1:].copy(), ct[[0]], ct[1:][[0]], joined, assigned,
+                   veyl_tfhe.concatenate([ct[:1], ct[1:]])):
         with pytest.raises(ValueError, match='L1 noise budget exceeded'):
             stub.pbs_wave([(copied, 'msg')])
     stub.stats['waves'].append(2)

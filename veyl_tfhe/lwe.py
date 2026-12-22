@@ -160,7 +160,12 @@ class LweParams:
 
 def _check_loaded_params(params, owner):
     if not isinstance(params, LweParams):
-        raise ValueError(f"Expected LweParams for {owner}, got {type(params).__name__}")
+        hint = ""
+        if isinstance(params, tuple) and params[:1] == ('veyl-tfhe-bit-array',):
+            hint = "; the file contains encrypted integers, use Context.load_integer"
+        elif type(params).__name__ == 'VeylParameters':
+            hint = "; the file contains a key, use Context.load_secret_key or load_cloud_key"
+        raise ValueError(f"Expected LweParams for {owner}, got {type(params).__name__}{hint}")
     size, *noises = (getattr(params, name, None) for name in ('size', 'min_noise', 'max_noise'))
     if type(size) is not int or size < 1 or not all(
             isinstance(noise, (float, numpy.floating)) for noise in noises):
@@ -251,8 +256,12 @@ class LweSampleArrayShapeInfo:
 
 def _check_lwe_params(params, *samples):
     for sample in samples:
-        if sample.params is not params and sample.params != params:
-            raise ValueError("Mismatched LWE parameters")
+        found = getattr(sample, 'params', None)
+        if found is None:
+            raise TypeError(f"Expected a ciphertext (LweSampleArray), got {type(sample).__name__}")
+        if found is not params and found != params:
+            raise ValueError(
+                "Mismatched LWE parameters: the keys and ciphertexts use different profiles")
 
 
 def _array_index(index):
@@ -264,6 +273,23 @@ def _array_index(index):
 def _mask_index(index):
     axes = index if isinstance(index, tuple) else (index,)
     return axes + (slice(None),)
+
+
+def _noise_count(sample):
+    """Return the count that the multibit evaluator attached to ``sample`` or its owner, or ``None``."""
+    while sample is not None:
+        if hasattr(sample, '_multibit_l1'):
+            return sample._multibit_l1
+        sample = getattr(sample, '_owner', None)
+    return None
+
+
+def _raise_noise_count(result, *sources):
+    """Give ``result`` and its owners at least the highest noise count of ``sources``."""
+    counts = [count for count in map(_noise_count, sources) if count is not None]
+    while counts and result is not None:
+        result._multibit_l1 = max(*counts, _noise_count(result) or 0)
+        result = getattr(result, '_owner', None)
 
 
 class LweSampleArray:
@@ -298,6 +324,10 @@ class LweSampleArray:
             except Exception:
                 # Ignore errors during cleanup to avoid issues during shutdown
                 pass
+
+    def __repr__(self):
+        device = 'CPU' if isinstance(self.a, numpy.ndarray) else f'GPU {self.a.device.id}'
+        return f"LweSampleArray(shape={self.shape}, lwe_dimension={self.params.size}, device={device!r})"
 
     @classmethod
     def empty(cls, thr, params: LweParams, shape, memory_pool=None):
@@ -365,7 +395,7 @@ class LweSampleArray:
                 # A pooled owner returns its buffers on deletion; keep it alive while views exist.
                 view._owner = self
             else:
-                self._keep_noise_count(view)
+                _raise_noise_count(view, self)
             return view
         except BaseException:
             failed = True
@@ -393,23 +423,17 @@ class LweSampleArray:
             self.a[_mask_index(index)] = value.a
             self.b[index] = value.b
             self.current_variances[index] = value.current_variances
-
-    def _keep_noise_count(self, result):
-        """Give a copy the noise count that the multibit evaluator attached. Views use their owner's."""
-        source = self
-        while not hasattr(source, '_multibit_l1') and getattr(source, '_owner', None) is not None:
-            source = source._owner
-        if hasattr(source, '_multibit_l1'):
-            result._multibit_l1 = source._multibit_l1
-        return result
+        _raise_noise_count(self, value)
 
     def copy(self):
         """
         Returns a copy of the ciphertext.
         """
         with track_pooled_use(self):
-            return self._keep_noise_count(LweSampleArray(
-                self.params, self.a.copy(), self.b.copy(), self.current_variances.copy()))
+            result = LweSampleArray(
+                self.params, self.a.copy(), self.b.copy(), self.current_variances.copy())
+        _raise_noise_count(result, self)
+        return result
 
     def roll(self, shift, axis=-1):
         """
@@ -421,7 +445,7 @@ class LweSampleArray:
 
         Works equivalently to ``numpy.roll`` (except ``axis=None`` is not supported).
         """
-        if not -len(self.shape) <= axis < len(self.shape):
+        if axis is None or not -len(self.shape) <= axis < len(self.shape):
             raise ValueError(f"Invalid roll axis {axis} for shape {self.shape}")
         if shift == 0:
             return
@@ -882,7 +906,7 @@ def concatenate(lwe_sample_arrays, axis=0, out=None):
             xp.concatenate(lwes_a, axis=a_axis, out=out.a)
             xp.concatenate(lwes_b, axis=axis, out=out.b)
             xp.concatenate(lwes_cv, axis=axis, out=out.current_variances)
-
+    _raise_noise_count(out, *lwe_sample_arrays)
     return out
 
 
