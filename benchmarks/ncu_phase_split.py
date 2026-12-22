@@ -12,6 +12,10 @@ import re
 ARITHMETIC = {
     "mul_mod", "add_mod", "sub_mod", "signed_to_field", "field_to_signed",
     "ff_to_i32", "reduce128", "lsh_mod", "field_mul", "ff_swap",
+    "crt28_shoup_lazy", "crt28_barrett_2p", "crt28_reduce_p", "crt28_mont_mul_lazy",
+    "crt28_i32_to_mod", "crt28_bfly2", "crt28_bfly4", "crt28_bfly8", "crt28_r4_fwd",
+    "crt28_r8_fwd", "crt28_r4_inv", "crt28_r8_inv", "crt28_shfl_swap_pair",
+    "crt28_shfl_transpose_4x2", "crt28_shfl_transpose_8",
 }
 
 

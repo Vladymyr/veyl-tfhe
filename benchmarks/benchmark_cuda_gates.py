@@ -335,7 +335,7 @@ def _benchmark_ab(args, ctx, vm, secret_key, gate_fn, ct_lhs, ct_rhs, expected, 
             batch_size=int(numpy.size(expected)) * _gate_lane_multiplier(gate_name)))
 
     forced = ({'VEYL_NVIDIA_COOP_2048': '1', 'VEYL_NVIDIA_GROUPED_2048': '1'}
-              if args.ab_security_profile else
+              if ab_profile else
               {'VEYL_NVIDIA_GROUPED_2048': '1', 'VEYL_NVIDIA_FUSED_2048': '1'}
               if args.ab_env == NTT2048_FIELD_ENV else
               {'VEYL_NVIDIA_COOP_2048': '0'} if args.ab_env == 'VEYL_NVIDIA_GROUPED_2048' else {})

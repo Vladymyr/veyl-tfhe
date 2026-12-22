@@ -81,12 +81,12 @@ def main():
                     or not backend.diagnostics()['device_attributes']['CooperativeLaunch']):
                 raise RuntimeError('The device does not support the cooperative degree-1024 path')
             blocks = driver.cuOccupancyMaxActiveBlocksPerMultiprocessor(
-                backend._external_product_kernel.blind_rotate_1024_2x2_coop2,
+                backend._external_product_kernel.blind_rotate_1024_2x2_coop2_fused,
                 _COOP_1024_BLOCK_SIZE, 0)
             check_cuda(blocks, 'cuOccupancyMaxActiveBlocksPerMultiprocessor')
             capacity = (blocks[1] * report['device']['multiprocessors']
                         // _COOP_1024_BLOCKS_PER_SAMPLE)
-            backend._coop_1024_tile_batch = min(capacity, 8)
+            backend._coop_1024_fused_tile_batch = min(capacity, 8)
             for batch in args.batches:
                 rng = numpy.random.default_rng(123 + keyset + batch)
                 lhs = rng.integers(0, 2, batch).astype(numpy.bool_)
@@ -98,16 +98,16 @@ def main():
                     args, ctx, vm, secret_key, vm.gate_nand,
                     ctx.encrypt(secret_key, lhs), ctx.encrypt(secret_key, rhs),
                     ~(lhs & rhs), emit=False)
-                if backend._coop_1024_tile_batch != min(capacity, 8):
+                if backend._coop_1024_fused_tile_batch != min(capacity, 8):
                     raise RuntimeError('Cooperative launch failed during the comparison')
                 extra_bytes = sum(
                     array.nbytes
-                    for (length, _, _), workspace in backend._blind_rotate_workspace_cache.items()
+                    for (_, length, _, _), workspace in backend._blind_rotate_workspace_cache.items()
                     if length == batch
                     for array in (workspace.coop_exchange_u64, workspace.coop_barrier_counter)
                     if array is not None)
                 result.update(keyset=keyset, batch=batch,
-                              cooperative_eligible=batch <= backend._coop_1024_tile_batch,
+                              cooperative_eligible=batch <= backend._coop_1024_fused_tile_batch,
                               physical_capacity=capacity,
                               cooperative_workspace_bytes=extra_bytes)
                 report['results'].append(result)

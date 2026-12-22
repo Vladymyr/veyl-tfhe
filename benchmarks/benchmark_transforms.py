@@ -17,7 +17,6 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from veyl_tfhe.transform_bench import benchmark_fft_ntt
-from veyl_tfhe.performance import choose_transform
 
 
 def format_time(mean_us: float, stddev_us: float) -> str:
@@ -41,8 +40,9 @@ def benchmark_and_print(size: int, backend: str, repeat: int = 100, output: str 
     # Run benchmark
     results = benchmark_fft_ntt(size, backend, repeat)
 
-    # Get optimal transform
-    optimal = choose_transform(size, backend)
+    optimal = min(results, key=lambda name: results[name][0])
+    if results[optimal][0] == float('inf'):
+        optimal = None
 
     title = "Transform benchmark results"
     print(f"\n{title}")
@@ -50,7 +50,7 @@ def benchmark_and_print(size: int, backend: str, repeat: int = 100, output: str 
     print(f"Ring degree: {size}")
     print(f"Backend: {backend}")
     print(f"Repetitions: {repeat}")
-    print(f"Optimal transform: {optimal}\n")
+    print(f"Optimal transform: {optimal.upper() if optimal else 'not supported'}\n")
 
     print(f"{'Transform':<10}  {'Time':<26}  {'Status'}")
     print(f"{'-' * 10}  {'-' * 26}  {'-' * 7}")

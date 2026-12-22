@@ -230,3 +230,113 @@ def test_report_status_distinguishes_failure_and_memory_skip(code, errors, bench
 
 def test_invalid_child_json_is_a_failure():
     assert _report_status({'stable': {'subprocess': {'returncode': 0}}}) == 'failed'
+
+
+@pytest.mark.parametrize('variant, mode, batch, extracted, kernel', [
+    ('2048_coop2_fused_crt28', 'cooperative', 1, True, 'blind_rotate_2048_2x2_coop2_fused_crt28'),
+    ('2048_grouped256_fused_crt28', 'graph', 32, True, 'blind_rotate_chunk_2048_2x2_grouped256_fused_crt28'),
+    ('1024_coop2_fused', 'cooperative', 1, False, 'blind_rotate_1024_2x2_coop2_fused'),
+    ('1024_fused', 'graph', 32, False, 'blind_rotate_chunk_1024_2x2_fused'),
+])
+def test_stage_profiler_accepts_the_default_paths(variant, mode, batch, extracted, kernel):
+    from benchmarks import profile_gate_stages as stages
+
+    params = VeylParameters(tlwe_polynomial_degree=int(variant[:4]), security_profile=None)
+    backend = SimpleNamespace(
+        _last_blind_rotate_variant=variant, _last_blind_rotate_mode=mode, _last_blind_rotate_fallback=False,
+        _last_blind_rotate_extracted=extracted, _monolithic_chunk_size=8)
+    path = stages.rotation_path(backend, params, batch)
+    assert path['kernel'] == kernel
+
+    names = ['fused_gate_phases_init_accum', 'blind_rotation_compute', 'key_switch']
+    if not extracted:
+        names.append('tlwe_to_lwe_extraction')
+    raw = [{'stage': name, 'milliseconds': 1.0, 'launches': 1} for name in names]
+    split = stages.group_sample(raw, 5.0, path)
+    assert split['valid'], split['issues']
+    assert split['stage_sum_ms'] == len(names)
+    assert split['groups_ms']['extraction'] == (0.0 if extracted else 1.0)
+    assert not stages.group_sample(raw[1:], 5.0, path)['valid']
+
+
+@pytest.mark.parametrize('degree', [1024, 2048])
+def test_static_attributes_skip_kernels_of_other_degrees(monkeypatch, degree):
+    pytest.importorskip('cupy')
+    driver = pytest.importorskip('cuda.bindings.driver')
+    from benchmarks import profile_gate_stages as stages
+    from veyl_tfhe.nvidia import primitives
+
+    class DegreeBundle:
+        def __getattr__(self, name):
+            return object() if f'_{degree}_' in name else None
+
+    class PrimitiveBundle:
+        def __getattr__(self, name):
+            return object()
+
+    monkeypatch.setattr(primitives, '_primitives_for_device',
+                        lambda device_id: SimpleNamespace(_kernels=PrimitiveBundle()))
+    monkeypatch.setattr(driver, 'cuFuncGetAttribute', lambda *args: (0, 1))
+    monkeypatch.setattr(driver, 'cuOccupancyMaxActiveBlocksPerMultiprocessor', lambda *args: (0, 1))
+    params = VeylParameters(tlwe_polynomial_degree=degree, security_profile=None)
+    records = stages.static_attributes(SimpleNamespace(_external_product_kernel=DegreeBundle()), params, 0)
+    rotation = {name for name in records if not name.startswith('lwe_')}
+    assert rotation and all(f'_{degree}_' in name for name in rotation)
+    assert not any(record['errors'] for record in records.values())
+
+
+def test_ab_benchmark_runs_without_a_security_profile_argument(monkeypatch):
+    # benchmark_cooperative.py calls this with only the arguments it defines.
+    event = SimpleNamespace(record=lambda: None)
+    monkeypatch.setattr(bench, 'cupy', SimpleNamespace(cuda=SimpleNamespace(
+        Event=lambda: event, get_elapsed_time=lambda start, end: 1.0)))
+    monkeypatch.setenv('VEYL_NVIDIA_COOP_BLIND_ROTATE', '1')
+    args = SimpleNamespace(ab_env='VEYL_NVIDIA_COOP_BLIND_ROTATE', ab_baseline_value='0',
+                           ab_candidate_value='1', warmups=1, iterations=2)
+    expected = numpy.array([True, False])
+    ctx = SimpleNamespace(thread=SimpleNamespace(synchronize=lambda: None), decrypt=lambda key, value: expected)
+    vm = SimpleNamespace(empty_ciphertext=lambda shape: None)
+    source = SimpleNamespace(shape=(2,))
+    result = bench._benchmark_ab(
+        args, ctx, vm, None, lambda *inputs, dest: None, source, source, expected, emit=False)
+    assert result['forced_controls'] == {} and len(result['pairs']) == 2
+
+
+@pytest.mark.parametrize('ntt_us, optimal', [(5.0, 'ntt'), (float('inf'), 'fft')])
+def test_transform_benchmark_marks_the_measured_winner(monkeypatch, tmp_path, capsys, ntt_us, optimal):
+    import csv
+    from benchmarks import benchmark_transforms
+
+    monkeypatch.setattr(benchmark_transforms, 'benchmark_fft_ntt',
+                        lambda size, backend, runs: {'fft': (10.0, 1.0), 'ntt': (ntt_us, 0.5)})
+    output = tmp_path / 'transforms.csv'
+    benchmark_transforms.benchmark_and_print(1024, 'cuda', 2, str(output))
+    with output.open(newline='') as stream:
+        rows = {row['transform']: row['optimal'] for row in csv.DictReader(stream)}
+    assert rows == {name: str(name == optimal) for name in ('fft', 'ntt')}
+    assert f'Optimal transform: {optimal.upper()}' in capsys.readouterr().out
+
+
+def test_phase_split_attributes_inlined_crt28_arithmetic(tmp_path):
+    from benchmarks import ncu_phase_split
+    from veyl_tfhe.nvidia import ntt2048_crt
+
+    source = next(value for value in vars(ntt2048_crt).values()
+                  if isinstance(value, str) and 'crt28_recon_u32(' in value)
+    helpers = set(ncu_phase_split.function_owners(source).values())
+    phases = {'crt28_dual_fwd_1bar_shfl_mont', 'crt28_dual_inv_1bar_shfl_mont', 'crt28_recon_u32'}
+    assert helpers - ncu_phase_split.ARITHMETIC == phases
+
+    source_path, csv_path = tmp_path / 'kernel.cu', tmp_path / 'kernel.csv'
+    source_path.write_text(source)
+    owners = ncu_phase_split.function_owners(source)
+    line = {name: next(number for number, owner in owners.items() if owner == name) for name in helpers}
+    rows = ['Function Name,kernel',
+            'Line No,Address,Source,Warp Stall Sampling (All Samples),Instructions Executed',
+            f'{line["crt28_dual_fwd_1bar_shfl_mont"]},0x10,,3,4',
+            f'{line["crt28_mont_mul_lazy"]},0x10,,3,4',
+            f'{line["crt28_bfly2"]},0x20,,1,2']
+    csv_path.write_text('\n'.join(rows) + '\n')
+    result = ncu_phase_split.analyze(csv_path, source_path, 'kernel')
+    assert set(result['helpers']) == {'crt28_dual_fwd_1bar_shfl_mont'}
+    assert result['samples'] == 4

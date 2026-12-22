@@ -24,7 +24,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 GROUPS = {
-    "phase_and_accumulator_init": ("fused_gate_phases", "direct_accumulator_init"),
+    "phase_and_accumulator_init": ("fused_gate_phases_init_accum",),
     "blind_rotation_compute": ("blind_rotation_compute",),
     "extraction": ("tlwe_to_lwe_extraction",),
     "key_switch": ("key_switch",),
@@ -216,6 +216,8 @@ def static_attributes(backend, params, device_id):
         (bundle, "transform_tgsw_2048_crt28", None, 256, 0),
         (bundle, "blind_rotate_chunk_1024_2x2", None, tgsw._MONOLITHIC_BLOCK_SIZE, 0),
         (bundle, "blind_rotate_1024_2x2_coop2", None, tgsw._COOP_1024_BLOCK_SIZE, 0),
+        (bundle, "blind_rotate_chunk_1024_2x2_fused", None, tgsw._MONOLITHIC_BLOCK_SIZE, 0),
+        (bundle, "blind_rotate_1024_2x2_coop2_fused", None, tgsw._COOP_1024_BLOCK_SIZE, 0),
         (bundle, "blind_rotate_4096_3x2_coop16_fused", None, tgsw._COOP_4096_BLOCK_SIZE, 0),
         (bundle, "blind_rotate_8192_3x2_coop16_fused", None, tgsw._COOP_8192_BLOCK_SIZE, 0),
         (primitive_bundle, "lwe_keyswitch_naf", primitive_kernel("lwe_keyswitch_naf"),
@@ -232,8 +234,12 @@ def static_attributes(backend, params, device_id):
          primitive_kernel("lwe_keyswitch_naf_gemm", (32, True)), primitives._KEYSWITCH_BATCH_BLOCK_OUT, 0),
     )
     attributes = ("NUM_REGS", "SHARED_SIZE_BYTES", "MAX_THREADS_PER_BLOCK", "LOCAL_SIZE_BYTES")
+    # The backend loads only the kernels of its own ring degree.
+    degree = params.tgsw_params.tlwe_params.polynomial_degree
     records = {}
     for owner, name, explicit_function, threads, dynamic_bytes in kernels:
+        if owner is bundle and f"_{degree}_" not in name:
+            continue
         record = {"block_threads": threads, "dynamic_shared_bytes": dynamic_bytes,
                   "handle_source": "backend._external_product_kernel" if owner is bundle
                   else "_primitives_for_device(device_id)._kernels", "errors": {}}
@@ -267,29 +273,30 @@ def rotation_path(backend, params, batch):
     degree = params.tgsw_params.tlwe_params.polynomial_degree
     variant = backend._last_blind_rotate_variant
     mode = backend._last_blind_rotate_mode
+    # The phase kernel clears the cooperative counters, so the rotation is one launch.
+    common = {"counter_clear_operations": 0, "profile_launch_annotation": 1,
+              "extraction_fused": backend._last_blind_rotate_extracted}
     if mode == "cooperative" and variant in (
-            "1024_coop2", "2048_coop2", "2048_coop2_fused", "2048_coop2_fused_crt28"):
+            "1024_coop2", "1024_coop2_fused", "2048_coop2", "2048_coop2_fused", "2048_coop2_fused_crt28"):
         suffix = {
+            "1024_coop2_fused": "_fused",
             "2048_coop2_fused": "_fused",
             "2048_coop2_fused_crt28": "_fused_crt28",
         }.get(variant, "")
         return {"mode": "cooperative", "kernel": f"blind_rotate_{degree}_2x2_coop2{suffix}",
-                "kernel_nodes": 1, "graph_submissions": 0, "grid_blocks": batch * 2,
-                "counter_clear_operations": 1, "profile_launch_annotation": 2}
+                "kernel_nodes": 1, "graph_submissions": 0, "grid_blocks": batch * 2, **common}
     if mode == "cooperative" and variant in ("generic_coop16_4096_fused", "generic_coop16_8192_fused"):
         return {"mode": "cooperative", "kernel": f"blind_rotate_{degree}_3x2_coop16_fused",
-                "kernel_nodes": 1, "graph_submissions": 0, "grid_blocks": batch * 16,
-                "counter_clear_operations": 1, "profile_launch_annotation": 2}
+                "kernel_nodes": 1, "graph_submissions": 0, "grid_blocks": batch * 16, **common}
     if mode == "graph":
-        suffix = {"2048_grouped": "_grouped", "2048_grouped_fused": "_grouped_fused",
+        suffix = {"1024_fused": "_fused", "2048_grouped": "_grouped", "2048_grouped_fused": "_grouped_fused",
                   "2048_grouped_fused_crt28": "_grouped_fused_crt28",
                   "2048_grouped256_fused_crt28": "_grouped256_fused_crt28",
                   "2048_48k": "_48k"}.get(variant, "")
         return {"mode": "graph", "kernel": f"blind_rotate_chunk_{degree}_2x2{suffix}",
                 "fallback": backend._last_blind_rotate_fallback,
                 "kernel_nodes": math.ceil(steps / backend._monolithic_chunk_size),
-                "graph_submissions": 1, "grid_blocks": batch,
-                "counter_clear_operations": 0, "profile_launch_annotation": 1}
+                "graph_submissions": 1, "grid_blocks": batch, **common}
     return {"mode": "explicit_fallback", "kernel_nodes": None, "graph_submissions": 0,
             "profile_launch_annotation": None,
             "issue": "Existing blind_rotation_compute events exclude explicit fallback work"}
@@ -302,10 +309,12 @@ def group_sample(raw, event_ms, path):
     issues = []
     groups = {}
     for group, names in GROUPS.items():
+        if group == "extraction" and path.get("extraction_fused"):
+            names = ()
         if any(len(by_name.get(name, [])) != 1 for name in names):
             issues.append(f"Missing or repeated stage in {group}")
         else:
-            groups[group] = sum(by_name[name][0]["milliseconds"] for name in names)
+            groups[group] = sum((by_name[name][0]["milliseconds"] for name in names), 0.0)
     compute = by_name.get("blind_rotation_compute", [])
     if path["mode"] == "explicit_fallback":
         issues.append(path["issue"])
@@ -442,9 +451,9 @@ def launch_counts(params, batch, path):
         blocks = math.ceil(batch * params.in_out_params.size / plan.block_out)
         init_ops = 0
     return {"scope": "per gate; expected from dispatch/code, not a CUDA trace",
-            "phase_and_accumulator_init_kernel_nodes": 2,
+            "phase_and_accumulator_init_kernel_nodes": 1,
             "blind_rotation": path,
-            "extraction_array_operations": 3,
+            "extraction_kernel_nodes": 0 if path.get("extraction_fused") else 1,
             "key_switch": {"kernel": kernel, "kernel_nodes": 1, "grid_blocks": blocks,
                            "initialization_operations": init_ops}}
 
