@@ -19,7 +19,7 @@ import numpy
 from ..api_low_level import VeylParameters, VeylSecretKey, VeylCloudKey, empty_ciphertext
 from ..bootstrap import bootstrap_lut
 from ..cuda_env import thread_device as _thread_device
-from ..integer import _EvaluatorLuts
+from ..integer import _EvaluatorLuts, split_uint_to_bits
 from ..lwe import (
     LweSampleArray,
     lwe_add_mul_to,
@@ -270,18 +270,21 @@ def _validate_block_width(bit_width: int, layout: BlockLayout) -> int:
         raise ValueError(
             f"bit_width ({width}) must be a multiple of layout.message_bits "
             f"({layout.message_bits}) for layout {layout.name!r}")
+    if width > 64:
+        raise ValueError(f"bit_width must be <= 64, got {width}")
     return width // layout.message_bits
 
 
 def split_uint_to_blocks(values, bit_width: int, layout: BlockLayout | str) -> numpy.ndarray:
-    """Split unsigned integers into LSB-first radix-2^m blocks in [0, 2^m - 1]."""
+    """Split unsigned integers into LSB-first radix-2^m blocks in [0, 2^m - 1].
+
+    Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``.
+    """
     lay = get_layout(layout)
     num_blocks = _validate_block_width(bit_width, lay)
-    m = lay.message_bits
-    mask = lay.message_modulus - 1
-    vals = numpy.asarray(values, dtype=numpy.int64)
-    shifts = numpy.arange(num_blocks, dtype=numpy.int64) * m
-    return ((vals[..., None] >> shifts) & mask).astype(numpy.int64)
+    bits = split_uint_to_bits(values, bit_width)
+    blocks = bits.reshape(bits.shape[:-1] + (num_blocks, lay.message_bits))
+    return blocks @ (1 << numpy.arange(lay.message_bits, dtype=numpy.int64))
 
 
 def combine_blocks_to_uint(blocks, bit_width: int, layout: BlockLayout | str) -> numpy.ndarray:
@@ -294,8 +297,9 @@ def combine_blocks_to_uint(blocks, bit_width: int, layout: BlockLayout | str) ->
         raise ValueError(
             f"Expected {num_blocks} blocks for bit_width={bit_width} and layout {lay.name!r}, "
             f"got shape {arr.shape}")
-    shifts = numpy.arange(num_blocks, dtype=numpy.int64) * m
-    return (arr << shifts).sum(axis=-1, dtype=numpy.int64)
+    dtype = numpy.uint64 if int(bit_width) == 64 else numpy.int64
+    shifts = numpy.arange(num_blocks, dtype=dtype) * dtype(m)
+    return (arr.astype(dtype) << shifts).sum(axis=-1, dtype=dtype)
 
 
 # ---------------------------------------------------------------------------
@@ -1283,7 +1287,8 @@ def mul_uint(ev, a, b, *, full: bool = False, add_mode: str = 'auto'):
     # Finalize remaining columns of height <= 2 with a single addition over the dirty suffix.
     first_dirty = next((i for i, col in enumerate(cols) if len(col) > 1), None)
     if first_dirty is None:
-        return ev.pack_blocks([col[0][0] for col in cols])
+        return ev.pack_blocks([
+            col[0][0] if col else ev.trivial_zero(batch_shape) for col in cols])
 
     prefix = [cols[i][0][0] for i in range(first_dirty)]
     row_a = []

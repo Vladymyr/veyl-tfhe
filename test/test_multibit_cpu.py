@@ -154,6 +154,14 @@ def test_split_combine_and_l1_guard():
             assert blocks.shape == (64, bits // layout.message_bits)
             numpy.testing.assert_array_equal(combine_blocks_to_uint(blocks, bits, layout), vals)
 
+    for value in (2**63, 2**64 - 1):
+        for values in ([value], numpy.array([value], dtype=numpy.uint64)):
+            blocks = split_uint_to_blocks(values, 64, LAYOUT_2_2)
+            assert combine_blocks_to_uint(blocks, 64, LAYOUT_2_2).tolist() == [value]
+    with pytest.raises(ValueError, match='<= 64'):
+        split_uint_to_blocks([1], 66, LAYOUT_2_2)
+    with pytest.raises(ValueError, match='must be in'):
+        split_uint_to_blocks([256], 8, LAYOUT_2_2)
     with pytest.raises(ValueError, match='multiple'):
         split_uint_to_blocks(numpy.array([127]), 7, LAYOUT_2_2)
     with pytest.raises(ValueError, match='multiple'):
@@ -172,6 +180,12 @@ def test_split_combine_and_l1_guard():
         stub.pbs_wave([(ct_bad, 'msg')])
     with pytest.raises(ValueError, match='L1 noise budget exceeded'):
         stub.bootstrap_single(ct_bad, 'msg')
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        secret_key = ctx.make_secret_key(security_profile=None, tlwe_polynomial_degree=64)
+        ct = stub._set_l1(ctx.encrypt(secret_key, [True, False]), 4)
+    for copied in (ct.copy(), ct[1:].copy(), ct[[0]], ct[1:][[0]]):
+        with pytest.raises(ValueError, match='L1 noise budget exceeded'):
+            stub.pbs_wave([(copied, 'msg')])
     stub.stats['waves'].append(2)
     snap = stub.stats_snapshot()
     stub.stats['waves'].append(5)
@@ -202,6 +216,13 @@ def test_plaintext_add_and_lt_circuits_against_numpy(layout, bits, add_mode):
     lt_ct = lt_uint(ev, a_ct, b_ct)
     assert numpy.all((lt_ct.values == 0) | (lt_ct.values == 1)) and ev.stats['max_l1_seen'] <= 3
     numpy.testing.assert_array_equal(lt_ct.values, (a_vals < b_vals).astype(numpy.int64))
+
+
+def test_full_product_of_one_bit_operands():
+    ev = PlaintextMultibitEvaluator(LAYOUT_1_1)
+    a, b = numpy.array([0, 0, 1, 1]), numpy.array([0, 1, 0, 1])
+    product = mul_uint(ev, ev.encrypt_uint(a, 1), ev.encrypt_uint(b, 1), full=True)
+    numpy.testing.assert_array_equal(ev.decrypt_uint(product, 2), a * b)
 
 
 @pytest.mark.parametrize('layout', [LAYOUT_1_1, LAYOUT_2_2])

@@ -364,6 +364,8 @@ class LweSampleArray:
             if a_shared or b_shared or cv_shared:
                 # A pooled owner returns its buffers on deletion; keep it alive while views exist.
                 view._owner = self
+            else:
+                self._keep_noise_count(view)
             return view
         except BaseException:
             failed = True
@@ -392,13 +394,22 @@ class LweSampleArray:
             self.b[index] = value.b
             self.current_variances[index] = value.current_variances
 
+    def _keep_noise_count(self, result):
+        """Give a copy the noise count that the multibit evaluator attached. Views use their owner's."""
+        source = self
+        while not hasattr(source, '_multibit_l1') and getattr(source, '_owner', None) is not None:
+            source = source._owner
+        if hasattr(source, '_multibit_l1'):
+            result._multibit_l1 = source._multibit_l1
+        return result
+
     def copy(self):
         """
         Returns a copy of the ciphertext.
         """
         with track_pooled_use(self):
-            return LweSampleArray(
-                self.params, self.a.copy(), self.b.copy(), self.current_variances.copy())
+            return self._keep_noise_count(LweSampleArray(
+                self.params, self.a.copy(), self.b.copy(), self.current_variances.copy()))
 
     def roll(self, shift, axis=-1):
         """
