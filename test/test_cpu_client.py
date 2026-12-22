@@ -122,6 +122,33 @@ def test_overlapping_assignment_and_concatenation(context, device):
         numpy.testing.assert_array_equal(ctx.decrypt(secret_key, ciphertext), expected)
 
 
+@pytest.mark.parametrize('value', [
+    'False', b'0', ['0'], None, {True: 1}, {True}, (x for x in [True]), numpy.array([None, True])])
+def test_encryption_rejects_other_values(context, value):
+    secret_key = context.make_secret_key(**_SMALL)
+    with pytest.raises(TypeError, match='plaintext booleans'):
+        context.encrypt(secret_key, value)
+    with pytest.raises(TypeError, match='plaintext booleans'):
+        integer.encrypt_signed_bits(context.thread, context.rng, secret_key, value)
+
+
+def test_encryption_rejects_ciphertexts(context):
+    secret_key = context.make_secret_key(**_SMALL)
+    bit = context.encrypt(secret_key, False)
+    for value in (bit, [bit], integer.BitArray.from_boolean_ciphertext(bit, l1_norm=1)):
+        with pytest.raises(TypeError, match='plaintext values on the host'):
+            context.encrypt(secret_key, value)
+        with pytest.raises(TypeError, match='plaintext values on the host'):
+            integer.encrypt_signed_bits(context.thread, context.rng, secret_key, value)
+
+
+@pytest.mark.parametrize('value', [
+    [1, 0.0, 2], numpy.array([1, 0, 2], dtype=numpy.uint8), numpy.array([True, 0, 1.5], dtype=object)])
+def test_encryption_accepts_numbers(context, value):
+    secret_key = context.make_secret_key(**_SMALL)
+    assert context.decrypt(secret_key, context.encrypt(secret_key, value)).tolist() == [True, False, True]
+
+
 def test_encrypted_integers(context):
     secret_key = context.make_secret_key(**_SMALL)
     values = numpy.array([[0, 255], [17, 128]])

@@ -41,8 +41,8 @@ import numpy
 
 from ._serialization import load_object
 from .api_low_level import (
-    VeylCloudKey, VeylParameters, VeylSecretKey, _check_context_open, _validate_plaintext,
-    empty_ciphertext)
+    VeylCloudKey, VeylParameters, VeylSecretKey, _check_context_open, _plaintext_bits,
+    _validate_plaintext, empty_ciphertext)
 from .bootstrap import bootstrap_lut
 from .cuda_env import thread_device as _thread_device
 from .lwe import (
@@ -116,8 +116,7 @@ def _wrap_i32(value: int) -> Torus32:
 def encode_bits_t32(bits, encoding: Encoding | str = Encoding.SIGNED) -> numpy.ndarray:
     """Encode boolean/0-1 array into Torus32 phases ``+/- amplitude``."""
     amp = numpy.int64(encoding_amplitude(encoding))
-    arr = numpy.asarray(bits, dtype=numpy.bool_)
-    return numpy.where(arr, amp, -amp).astype(Torus32)
+    return numpy.where(_plaintext_bits(bits), amp, -amp).astype(Torus32)
 
 
 def decode_bits_t32(phases) -> numpy.ndarray:

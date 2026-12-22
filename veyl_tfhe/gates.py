@@ -17,7 +17,7 @@ from .lwe import (
     lwe_negate,
     lwe_copy,
     )
-from .api_low_level import VeylCloudKey, bool_to_t32, _validate_plaintext
+from .api_low_level import VeylCloudKey, bool_to_t32, _plaintext_bits
 from .bootstrap import _direct_fused_gate_enabled, bootstrap, bootstrap_fused_gate
 from .nvidia.profiling import stage as _profile_stage
 
@@ -228,8 +228,7 @@ def gate_constant(
 
 
 def _constant_phases(vals):
-    _validate_plaintext(vals)
-    return bool_to_t32(numpy.asarray(vals))
+    return bool_to_t32(_plaintext_bits(vals))
 
 
 def _fill_constant(thr, cloud_key, result, vals):

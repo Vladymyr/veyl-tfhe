@@ -396,9 +396,13 @@ def t32_to_bool(mu):
 
 
 def _validate_plaintext(vals):
+    from .integer import BitArray
+
     def validate(value):
-        if isinstance(value, LweSampleArray) or hasattr(value, '__cuda_array_interface__'):
-            raise TypeError("Expected plaintext values on the host")
+        if (isinstance(value, (LweSampleArray, BitArray))
+                or hasattr(value, '__cuda_array_interface__')):
+            raise TypeError(
+                f"Expected plaintext values on the host, got {type(value).__name__}")
         if isinstance(value, numpy.ndarray) and value.dtype.kind == 'O':
             for item in value.flat:
                 validate(item)
@@ -409,6 +413,17 @@ def _validate_plaintext(vals):
     validate(vals)
 
 
+def _plaintext_bits(vals):
+    """Convert booleans or numbers to a boolean array. Text and other objects are errors."""
+    _validate_plaintext(vals)
+    bits = numpy.asarray(vals)
+    if bits.dtype.kind not in 'biuf' and not (
+            bits.dtype.kind == 'O'
+            and all(isinstance(x, (bool, int, float, numpy.bool_, numpy.number)) for x in bits.flat)):
+        raise TypeError(f"Expected plaintext booleans, got {type(vals).__name__} of {bits.dtype}")
+    return bits.astype(numpy.bool_)
+
+
 def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):
     """
     Encrypts a message.
@@ -416,11 +431,10 @@ def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):
     :param rng: an RNG object, one of :ref:`random-number-generators`.
     :param key: the secret key.
     :param message: a ``numpy`` array of bit values to encrypt;
-        if the ``dtype`` is not ``numpy.bool``, it will be converted to ``numpy.bool``.
+        numbers are converted to ``numpy.bool``.
     :returns: an :py:class:`LweSampleArray` object with the same `shape` as the given array.
     """
-    _validate_plaintext(message)
-    message = numpy.asarray(message)
+    message = _plaintext_bits(message)
     result = empty_ciphertext(thr, key.params, message.shape, memory_pool=memory_pool)
     mus = thr.to_device(bool_to_t32(message))
     noise = key.params.in_out_params.min_noise
