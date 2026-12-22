@@ -1,3 +1,5 @@
+import io
+
 import numpy
 
 import veyl_tfhe.transform.ntt_cpu as ntt_cpu
@@ -52,3 +54,13 @@ def errors_allclose(arr1, arr2):
     # tend to give slightly different answer depending on the device.
     # So the default values of `numpy.allclose` are too strict.
     return numpy.allclose(arr1, arr2, rtol=1e-3)
+
+
+def saved(obj, to_file):
+    """Return what ``obj`` writes to a file, rewound, or its bytestring."""
+    if not to_file:
+        return obj.dumps()
+    file_obj = io.BytesIO()
+    obj.dump(file_obj)
+    file_obj.seek(0)
+    return file_obj
