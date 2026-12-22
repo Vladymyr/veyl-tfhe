@@ -142,7 +142,10 @@ def test_reject_excessive_values():
     nested = ()
     for _ in range(30):
         nested = (nested, nested)
-    for value in (cycle, nested, tuple(range(1000)), {'a': 1}, {1}):
+    deep = 1
+    for _ in range(64):
+        deep = (deep,)
+    for value in (cycle, nested, deep, tuple(range(1000)), {'a': 1}, {1}):
         with pytest.raises(ValueError, match='key or ciphertext file'):
             load_object(_stream(value))
     params = VeylParameters(security_profile=None).tgsw_params

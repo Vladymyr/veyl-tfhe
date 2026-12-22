@@ -16,6 +16,7 @@ import numpy
 
 
 _MAX_VALUES = 500  # The parameters of a cloud key have about 60 values.
+_MAX_DEPTH = 32  # Stop cycles before reaching Python's recursion limit.
 
 
 class _Record:
@@ -207,17 +208,19 @@ def _build(loaded):
     """Replace the records in a loaded object with arrays and parameter objects."""
     count = 0
 
-    def plain(value):
+    def plain(value, depth=0):
         nonlocal count
         count += 1
-        if count > _MAX_VALUES:  # also ends cycles
+        if depth > _MAX_DEPTH:
+            raise ValueError("Too many nested levels in a key or ciphertext file")
+        if count > _MAX_VALUES:
             raise ValueError("Too many values in a key or ciphertext file")
         if value is None or type(value) in (bool, int, float, str, bytes):
             return value
         if type(value) in (tuple, list):
-            return type(value)([plain(item) for item in value])
+            return type(value)([plain(item, depth + 1) for item in value])
         if isinstance(value, _Record) and hasattr(value, 'build'):
-            return value.build(plain)
+            return value.build(lambda field: plain(field, depth + 1))
         raise ValueError(f"Unexpected {type(value).__name__} in a key or ciphertext file")
 
     return plain(loaded)
