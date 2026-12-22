@@ -215,10 +215,9 @@ class GPUMemoryPool:
     """
     A memory pool for managing GPU memory to reduce allocation overhead.
 
-    Buffers are bucketed by device/stream, dtype, and power-of-two size. An
-    exact-bucket lookup keeps acquisition O(1); allocations are tracked by device
-    pointer so that reshaped or sliced views of a pooled buffer can still be
-    returned.
+    Buffers are bucketed by device/stream, dtype, and size class. A lookup
+    checks at most eight classes. Allocations are tracked by device pointer so
+    that reshaped or sliced views of a pooled buffer can still be returned.
 
     Allocations of at most 4KB are served from one slab per stream to avoid
     creating thousands of tiny device allocations. Idle per-stream slabs and
@@ -227,6 +226,7 @@ class GPUMemoryPool:
     """
 
     _TINY_LIMIT = 4096
+    _COARSE_LIMIT = 1024 * 1024
 
     def __init__(
             self, thr, pool_size_mb=256, alignment=256, enable_prealloc=True,
@@ -400,8 +400,9 @@ class GPUMemoryPool:
 
     def _align_size(self, size_bytes):
         """
-        Align to the pool's alignment, then round up to the next power of two
-        so that requests of similar size share a bucket.
+        Align to the pool's alignment, then round up so that requests of similar
+        size share a bucket: to a power of two up to 1 MiB, and above that to an
+        eighth of the power of two below, which wastes at most 12.5% of a large buffer.
         """
         if size_bytes == 0:
             return 0
@@ -410,6 +411,9 @@ class GPUMemoryPool:
         if aligned <= 0:
             return self.alignment
 
+        if aligned > self._COARSE_LIMIT:
+            step = 1 << (int(aligned).bit_length() - 4)
+            return (aligned + step - 1) // step * step
         return 1 << (int(aligned) - 1).bit_length()
 
     def _preallocate_common_sizes(self):
@@ -493,6 +497,16 @@ class GPUMemoryPool:
 
                 key = (dt, aligned_size, owner)
                 free_list = self._free_buffers.get(key)
+                if not free_list and aligned_size > self._COARSE_LIMIT:
+                    # A free buffer below the next power of two beats a new allocation.
+                    step = 1 << (aligned_size.bit_length() - 4)
+                    top = 1 << (aligned_size - 1).bit_length()
+                    for size in range(aligned_size + step, top + 1, step):
+                        free_list = self._free_buffers.get((dt, size, owner))
+                        if free_list:
+                            aligned_size = size
+                            key = (dt, size, owner)
+                            break
 
                 if free_list:
                     buffer = free_list.pop()

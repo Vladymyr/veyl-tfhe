@@ -50,6 +50,12 @@ class TestGPUMemoryPool:
         assert custom.pool_size_bytes == 128 * 1024 * 1024 and custom.alignment == 512 and not custom.enable_prealloc
         assert [memory_pool._align_size(x) for x in (100, 256, 300, 1000)] == [256, 256, 512, 1024]
 
+        mib = 1024 * 1024
+        for size, expected in (
+                (mib - 1, mib), (mib, mib), (mib + 1, mib + mib // 8), (2 * mib, 2 * mib),
+                (1024 * mib + 1, 1152 * mib), (1984 * mib, 2048 * mib)):
+            assert memory_pool._align_size(size) == expected
+
     def test_buffer_allocation_reuse_statistics_and_managed_context(self, memory_pool):
         stats = memory_pool.get_statistics()
         for key in ('allocations', 'deallocations', 'reused_buffers', 'new_buffers',
@@ -80,6 +86,18 @@ class TestGPUMemoryPool:
                 assert mbuf is b4
                 raise RuntimeError("boom")
         assert memory_pool.get_statistics()['free_buffers_count'] == initial_free + 1
+
+    def test_large_request_reuses_a_larger_free_buffer_of_its_size_class(self):
+        pool = GPUMemoryPool(_PointerThread(), enable_prealloc=False)
+        mib = 1024 * 1024
+        big = pool.get_buffer(7 * mib)
+        pool.return_buffer(big)
+        reused = pool.get_buffer(5 * mib)
+        assert np.shares_memory(big, reused) and reused.nbytes == 5 * mib
+        assert pool.get_statistics()['current_usage_bytes'] == 7 * mib
+        pool.return_buffer(reused)
+        assert not np.shares_memory(big, pool.get_buffer(3 * mib))
+        assert np.shares_memory(big, pool.get_buffer(7 * mib))
 
     def test_clear_trims_free_and_preserves_live(self, memory_pool):
         memory_pool.thr.array.side_effect = [_mock_buffer(0x1000), _mock_buffer(0x2000)]
