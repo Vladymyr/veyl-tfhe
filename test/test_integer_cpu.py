@@ -149,6 +149,8 @@ def test_split_and_combine_bits_validation():
     (numpy.uint64(2**63), 63), (numpy.int64(-1), 64),
     (2**64, 64), (numpy.array([2**64], dtype=object), 64),
     ([True], 8), ([1.0], 8), ([0.5], 8),
+    (numpy.timedelta64(1, 'ns'), 8), (numpy.array([1], dtype='m8[ns]'), 8),
+    (numpy.array([numpy.timedelta64(1, 'D')], dtype=object), 8),
 ])
 def test_encrypt_uint_rejects_invalid_values(values, width):
     with pytest.raises(ValueError):

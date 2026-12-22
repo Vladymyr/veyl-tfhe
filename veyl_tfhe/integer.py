@@ -136,11 +136,14 @@ def split_uint_to_bits(values, bit_width: int) -> numpy.ndarray:
     if width < 1 or width > 64:
         raise ValueError(f"bit_width must be in [1, 64], got {width}")
     vals = numpy.asarray(values)
+    if vals.dtype.kind in 'mM':  # NumPy converts some times to integers
+        raise ValueError("values must be integers")
     if vals.dtype.kind not in 'iu':
         # Python sequences mixing magnitudes can infer float64 and lose low bits.
         exact = numpy.asarray(values, dtype=object)
         flat = exact.ravel()
-        if not all(isinstance(v, (int, numpy.integer)) and not isinstance(v, bool) for v in flat):
+        if not all(isinstance(v, (int, numpy.integer))
+                   and not isinstance(v, (bool, numpy.timedelta64)) for v in flat):
             raise ValueError("values must be integers")
         if any(int(v) < 0 or int(v) >= (1 << width) for v in flat):
             raise ValueError(f"values must be in [0, 2**{width})")
@@ -1050,6 +1053,8 @@ def _public_bits(value, bit_width: int | None) -> numpy.ndarray:
 def _single_public_operand(a, b):
     """Return ``(x, bits, public_first)`` if one operand is one public value for all of ``x``.
 
+    A value whose axes would change the batch shape of ``x`` does not count.
+
     Its bits then select the circuit, so they need no bootstraps. Return ``None`` for
     other operands. They use the circuits for two ciphertexts.
     """
@@ -1144,7 +1149,7 @@ def bitwise_gate(
         output_encoding: Encoding | str | None = None) -> BitArray:
     """Evaluate any of the 16 two-input bitwise Boolean gates with zero input conversion.
 
-    One public value for the whole batch needs no PBS if ``output_encoding`` is the
+    A public scalar needs no PBS if ``output_encoding`` is the
     encoding of the ciphertext and its ``l1_norm`` is at most 1.
     """
     name = gate.lower()
@@ -1516,8 +1521,7 @@ def lt_uint(
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Unsigned strict less-than ``a < b``, returning a scalar :py:class:`BitArray`.
 
-    ``mode`` selects the circuit for two ciphertexts. One public value for the whole
-    batch uses a smaller circuit.
+    ``mode`` selects the circuit for two ciphertexts. A public scalar uses a smaller circuit.
     """
     return _compare(ev, a, b, inclusive=False, mode=mode, output_encoding=output_encoding)
 
@@ -1544,7 +1548,7 @@ def eq_uint(
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Unsigned equality ``a == b`` via XNOR + 3-input AND3 reduction tree.
 
-    One public value for the whole batch needs no XNOR.
+    A public scalar needs no XNOR.
     """
     out_enc = _as_encoding(output_encoding)
     public = _single_public_operand(a, b)
@@ -1595,8 +1599,8 @@ def select(
 
     ``cond`` is a comparison result, or a Boolean ciphertext from ``Context.encrypt`` or a gate.
     It broadcasts over the batch axes, not over the bits of an integer.
-    Uses 2 PBS per bit in 2 waves, or 1 PBS per bit if one branch is one public value for
-    the whole batch. ``gate_mux`` outputs with ``l1_norm=2`` add a wave.
+    Uses 2 PBS per bit in 2 waves, or 1 PBS per bit if one branch is a public scalar.
+    ``gate_mux`` outputs with ``l1_norm=2`` add a wave.
     """
     if isinstance(cond, LweSampleArray):
         cond = BitArray.from_boolean_ciphertext(cond, l1_norm=2)  # the noise count of gate_mux
@@ -1920,7 +1924,7 @@ def mul_uint(
     PBS in 16 waves for full 8x8 -> 16). Works with zero input conversion for any
     combination of ``Encoding.SIGNED`` and ``Encoding.BOOLEAN`` inputs.
 
-    A factor that is one public value for the whole batch, and ``mul_uint(ev, x, x)``,
+    A factor that is a public scalar, and ``mul_uint(ev, x, x)``,
     use a smaller circuit, whatever the ``mode``.
     """
     public = _single_public_operand(a, b)

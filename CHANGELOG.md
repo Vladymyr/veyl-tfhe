@@ -13,24 +13,26 @@ Corrections:
   memory after the context closes.
 - Experimental multibit integers: 64-bit values from `2**63` decode correctly
   (as `uint64`) and the full product of one-block integers no longer fails.
-  Copies, joined arrays and assignments keep the highest noise count. Values
-  must be integers that fit the bit width, which is at most 64. Other values
-  raise `ValueError` instead of being converted or wrapped.
+  Copies, joined arrays and assignments keep the highest noise count. Integers
+  outside the bit width raise `ValueError` instead of wrapping, and so do
+  floating-point and boolean arrays. Splitting and decoding support at most 64
+  bits.
 
 Faster integers:
 
 These changes apply to integers from `encrypt_integer` and to results of integer
 operations. Other encodings and noise counts can use the previous circuits.
 
-- Operations with one public value for the whole batch use smaller circuits.
-  This applies to comparisons, `select`, `min_uint`, `max_uint`, `mul_uint` and
-  the bitwise functions. Bitwise functions with a public value need no
-  bootstrap unless they change the encoding.
+- Operations with a public scalar such as `100` use smaller circuits. This
+  applies to comparisons, `select`, `min_uint`, `max_uint`, `mul_uint` and the
+  bitwise functions. Bitwise functions with a public scalar need no bootstrap
+  unless they change the encoding. Arrays of several public values do not use
+  these smaller circuits.
 - `mul_uint(evaluator, x, x)` uses a smaller circuit for squares.
 - The tree mode of `lt_uint` and `le_uint` needs about half the bootstraps. The
   automatic mode now selects it for up to four integers of at least four bits
   instead of one. `min_uint` and `max_uint` use the same comparison.
-- For public values and squares, `mode` no longer selects the circuit.
+- For public scalars and squares, `mode` no longer selects the circuit.
 - [Timings](docs/performance-history.md#integer-128-operations)
 
 Easier to use:
