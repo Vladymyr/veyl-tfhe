@@ -1,4 +1,5 @@
 import io
+import os
 from types import SimpleNamespace
 
 import cupy
@@ -417,6 +418,39 @@ def test_goldilocks_inplace_layout_and_serialization(degree):
     numpy.testing.assert_array_equal(key.storage.get(), host)
 
 
+@pytest.mark.parametrize('options,field,disabled,small,large', [
+    ({'tlwe_polynomial_degree': 1024}, 'goldilocks', None, '1024_coop2_fused', '1024_fused'),
+    ({'tlwe_polynomial_degree': 1024}, 'goldilocks', 'VEYL_NVIDIA_FUSED_1024', '1024_coop2', '1024'),
+    ({'tlwe_polynomial_degree': 2048}, 'goldilocks', None, '2048_coop2_fused', '2048_grouped_fused'),
+    ({'tlwe_polynomial_degree': 2048}, 'goldilocks', 'VEYL_NVIDIA_FUSED_2048', '2048_coop2', '2048_grouped'),
+    ({'security_profile': 'balanced-128'}, 'crt28', None,
+     '2048_coop2_fused_crt28', '2048_grouped256_fused_crt28'),
+    ({'tlwe_polynomial_degree': 4096}, 'goldilocks', None, 'generic_coop16_4096_fused', 'generic_fused_4096'),
+    ({'tlwe_polynomial_degree': 8192}, 'goldilocks', None, 'generic_coop16_8192_fused', 'generic_fused_8192'),
+    ({'tlwe_polynomial_degree': 4096, 'bootstrap_decomp_length': 2, 'bootstrap_log2_base': 10},
+     'goldilocks', None, '4096', '4096'),
+])
+def test_supported_device_uses_fast_paths(monkeypatch, options, field, disabled, small, large):
+    """Other tests skip when a fast path is off, so this one must fail."""
+    attrs = cupy.cuda.Device().attributes
+    needed = {'MaxThreadsPerBlock': 512, 'MaxSharedMemoryPerBlock': 48 * 1024,
+              'MaxSharedMemoryPerBlockOptin': 64 * 1024, 'CooperativeLaunch': 1, 'MultiProcessorCount': 8}
+    if any(attrs.get(name, 0) < value for name, value in needed.items()):
+        pytest.skip(f'Device is below {needed}')
+    for name in [name for name in os.environ if name.startswith('VEYL_NVIDIA_')]:
+        monkeypatch.delenv(name)
+    if disabled:
+        monkeypatch.setenv(disabled, '0')
+    backend = NvidiaTGswNTT(VeylParameters(**{'security_profile': None, **options}).tgsw_params)
+    try:
+        # Each multiprocessor holds at least one block of the kernels that use two blocks per sample.
+        batch = min(8, attrs['MultiProcessorCount'] // 2) if 'coop2' in small else 1
+        assert [backend._blind_rotate_variant(size, ntt_field=field) for size in (1, batch, 10_000)] == [
+            small, small, large]
+    finally:
+        backend.close()
+
+
 def test_blind_rotate_4096_matches_generic():
     from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
 
@@ -452,9 +486,7 @@ def test_direct_backend_gc_destroys_graph(monkeypatch):
     backend = NvidiaTGswNTT(params)
     key = backend.transform_samples(numpy.zeros((1, 2, 2, 2, 1024), numpy.int32), return_device=True)
     backend.external_product(numpy.zeros((1, 2, 1024), numpy.int32), key, 0)
-    if not backend.diagnostics()['graph_count']:
-        backend.close()
-        pytest.skip('External product graph capture unavailable')
+    assert backend.diagnostics()['graph_count'] == 1
     destroyed = []
     destroy = NvidiaTGswNTT._destroy_graph_state
 
