@@ -1009,6 +1009,32 @@ def constant_uint(
     return ev.trivial_constant(bits, bits.shape, encoding=encoding, bit_width=bit_width)
 
 
+def _public_bits(value, bit_width: int | None) -> numpy.ndarray:
+    """Return the bits of public integers, or public booleans if ``bit_width`` is ``None``."""
+    _validate_plaintext(value)
+    if bit_width is not None:
+        return split_uint_to_bits(value, bit_width)
+    bits = numpy.asarray(value)
+    if bits.size and bits.dtype != numpy.bool_:
+        raise ValueError("Public operands of single-bit arrays must be booleans")
+    return bits
+
+
+def _single_public_operand(a, b):
+    """Return ``(x, bits, public_first)`` if one operand is one public value for all of ``x``.
+
+    Its bits then select the circuit, so they need no bootstraps. Return ``None`` for
+    other operands. They use the circuits for two ciphertexts.
+    """
+    for x, value, public_first in ((a, b, False), (b, a, True)):
+        if isinstance(x, BitArray) and not isinstance(value, BitArray):
+            bits = _public_bits(value, x.bit_width)
+            shape = bits.shape if x.bit_width is None else bits.shape[:-1]
+            if math.prod(shape) == 1 and len(shape) <= len(x.batch_shape):
+                return x, bits.ravel().tolist(), public_first
+    return None
+
+
 def _align_operands(ev, *operands) -> tuple[BitArray, ...]:
     """Convert public operands to constants and broadcast all operands to one shape."""
     encrypted = [x for x in operands if isinstance(x, BitArray)]
@@ -1022,13 +1048,8 @@ def _align_operands(ev, *operands) -> tuple[BitArray, ...]:
     def convert(value):
         if isinstance(value, BitArray):
             return value
-        if width is not None:
-            return constant_uint(ev, value, width, encoding=encoding)
-        _validate_plaintext(value)
-        bits = numpy.asarray(value)
-        if bits.size and bits.dtype != numpy.bool_:
-            raise ValueError("Public operands of single-bit arrays must be booleans")
-        return ev.trivial_constant(bits, bits.shape, encoding=encoding)
+        bits = _public_bits(value, width)
+        return ev.trivial_constant(bits, bits.shape, encoding=encoding, bit_width=width)
 
     aligned = [convert(x) for x in operands]
     try:
@@ -1039,6 +1060,27 @@ def _align_operands(ev, *operands) -> tuple[BitArray, ...]:
     return tuple(x if x.shape == shape else ev.copy_bit(x, shape) for x in aligned)
 
 
+def _gate_value(gate: str, a: bool, b: bool) -> bool:
+    if gate in _THRESHOLD_GATES:
+        ca, cb, constant = _THRESHOLD_GATES[gate]
+        return ca * (1 if a else -1) + cb * (1 if b else -1) + constant > 0
+    return {'false': False, 'true': True, 'a': a, 'not_a': not a, 'b': b, 'not_b': not b,
+            'xor': a != b, 'xnor': a == b}[gate]
+
+
+def _bitwise_public(ev, gate, x, bits, public_first, out_enc) -> BitArray:
+    """Each output bit is 0, 1, the input bit or its complement."""
+    results = []
+    for bit, public in zip(_bit_list(ev, x), bits):
+        zero, one = (_gate_value(gate, *((public, v) if public_first else (v, public)))
+                     for v in (False, True))
+        if zero is one:
+            results.append(ev.trivial_constant(zero, x.batch_shape, encoding=x.encoding))
+        else:
+            results.append(ev.copy_bit(bit) if one else ev.negate_bit(bit))
+    return to_encoding(ev, results[0] if x.bit_width is None else ev.pack_bits(results), out_enc)
+
+
 def bitwise_gate(
         ev,
         gate: str,
@@ -1046,11 +1088,20 @@ def bitwise_gate(
         b: BitArray,
         *,
         output_encoding: Encoding | str | None = None) -> BitArray:
-    """Evaluate any of the 16 two-input bitwise Boolean gates with zero input conversion."""
+    """Evaluate any of the 16 two-input bitwise Boolean gates with zero input conversion.
+
+    One public value for the whole batch needs no PBS.
+    """
     name = gate.lower()
     if name not in ALL_TWO_INPUT_GATES:
         raise ValueError(
             f"Unknown two-input gate {gate!r}; expected one of {ALL_TWO_INPUT_GATES}")
+    public = _single_public_operand(a, b)
+    if public is not None and public[0].l1_norm <= 1:
+        x = public[0]
+        return _bitwise_public(
+            ev, name, *public,
+            x.encoding if output_encoding is None else _as_encoding(output_encoding))
     a, b = _align_operands(ev, a, b)
 
     if output_encoding is None:
@@ -1182,6 +1233,16 @@ def _bit_list(ev, arr: BitArray) -> list[BitArray]:
     return [arr] if arr.bit_width is None else ev.unpack_bits(arr)
 
 
+def _is_unit_signed(x: BitArray) -> bool:
+    return x.encoding is Encoding.SIGNED and x.l1_norm <= 1
+
+
+def _refresh_item(ev, bit: BitArray) -> tuple[_LinearExpr, str]:
+    """Bootstrap a bit of any encoding to a signed bit with unit noise."""
+    radius = 0.125 if bit.encoding is Encoding.BOOLEAN else ev.signed_radius
+    return ev.linear_comb([(1, bit)], decision_radius=radius), 'sign_s'
+
+
 def _ripple_operands(ev, a, b):
     # Refresh noisy Boolean inputs together before adding a carry.
     operands = [a, b]
@@ -1282,19 +1343,52 @@ def sub_uint(
     return _add_sub_core(ev, a, b, subtract=True, output_encoding=output_encoding)
 
 
-def _compare_should_use_tree(bit_width: int, lanes: int, mode: str) -> bool:
+def _compare_should_use_tree(bit_width: int, lanes: int, mode: str, unit_signed: bool) -> bool:
     if mode == 'tree':
         return True
     if mode == 'ripple':
         return False
     if mode == 'auto':
-        # Measured on a GTX 1650 Ti at degree 2048: at 1 lane, 8- and 16-bit tree
-        # waves [15,7,3,1] / [31,15,7,3,1] beat ripple [1]*8 / [1]*16 by
-        # 1.44-1.66x. At >= 3 lanes, the extra PBS
-        # rotations push tree waves into the linear grouped regime while ripple
-        # stays on the small-batch coop2 path.
-        return bit_width >= 4 and lanes == 1
+        # Measured on a GTX 1650 Ti with integer-128 at 4, 8, 16 and 32 bits: the tree
+        # is faster up to 4 lanes. From 6 lanes its additional PBS take longer than
+        # the additional waves of the ripple. Other inputs need about twice the PBS.
+        return bit_width >= 4 and lanes <= (4 if unit_signed else 1)
     raise ValueError(f"Unknown compare mode {mode!r}; expected 'auto', 'ripple', or 'tree'")
+
+
+# A term is a public bit or a pair (1 or -1, encrypted bit), where -1 means NOT.
+
+
+def _fold_majority(terms):
+    """Return the majority of three terms if it needs no PBS, else ``None``."""
+    public = [t for t in terms if isinstance(t, bool)]
+    if len(public) < 2:
+        return None
+    if public[0] is public[1]:
+        return public[0]
+    return next((t for t in terms if not isinstance(t, bool)), public[-1])
+
+
+def _majorities(ev, triples, lut):
+    """Evaluate majorities of signed bits in one wave. Public bits only move the threshold."""
+    results = [_fold_majority(terms) for terms in triples]
+    items = []
+    for terms, known in zip(triples, results):
+        if known is None:
+            constant = sum(1 if t else -1 for t in terms if isinstance(t, bool))
+            items.append((ev.linear_comb(
+                [t for t in terms if not isinstance(t, bool)],
+                constant_t32=constant * SIGNED_THETA), lut))
+    outputs = iter(ev.pbs_wave(items))
+    return [(1, next(outputs)) if known is None else known for known in results]
+
+
+def _term_bit(ev, term, batch_shape, out_enc) -> BitArray:
+    """Return a new encrypted bit for a term that no PBS produced."""
+    if isinstance(term, bool):
+        return ev.trivial_constant(term, batch_shape, encoding=out_enc)
+    sign, bit = term
+    return to_encoding(ev, ev.copy_bit(bit) if sign > 0 else ev.negate_bit(bit), out_enc)
 
 
 def _compare_ripple(
@@ -1324,62 +1418,59 @@ def _compare_ripple(
     return res
 
 
-def _compare_tree(
-        ev, a: BitArray, b: BitArray, *, inclusive: bool, out_enc: Encoding) -> BitArray:
-    K = a.bit_width
-    a_bits = ev.unpack_bits(a)
-    b_bits = ev.unpack_bits(b)
-    bit0_gate = 'orny' if inclusive else 'andny'
+def _compare_tree(ev, r, pairs, batch_shape, out_enc) -> BitArray:
+    """Apply all ``pairs``, lowest first, to the borrow ``r`` as a prefix tree.
 
-    if K == 1:
-        expr, lut = _two_input_expr_and_lut(ev, bit0_gate, a_bits[0], b_bits[0], out_enc)
-        (r,) = ev.pbs_wave([(expr, lut)])
-        return r
-
-    # Wave 1: bit 0 produces scalar r0 = f_0(c_0); bits 1..K-1 each produce the
-    # monotone carry-transfer pair (f_i(0), f_i(1)) = (ANDNY, ORNY).
-    # Zero input conversion for all four encoding combinations (S/B x S/B)!
-    wave1 = [_two_input_expr_and_lut(ev, bit0_gate, a_bits[0], b_bits[0], Encoding.SIGNED)]
-    for i in range(1, K):
-        wave1.append(_two_input_expr_and_lut(ev, 'andny', a_bits[i], b_bits[i], Encoding.SIGNED))
-        wave1.append(_two_input_expr_and_lut(ev, 'orny', a_bits[i], b_bits[i], Encoding.SIGNED))
-    res1 = ev.pbs_wave(wave1)
-    scalar = res1[0]
-    pairs: list[tuple[BitArray, BitArray]] = [
-        (res1[1 + 2 * j], res1[2 + 2 * j]) for j in range(K - 1)
-    ]
-
-    mid_lut = _lut_name('sign', Encoding.SIGNED)
-    final_lut = _lut_name('sign', out_enc)
-
-    # Each wave reduces 1 scalar + M pairs to 1 scalar + ceil((M - 1) / 2) pairs
-    # using maj(hi_0, hi_1, x) = sign(hi_0 + hi_1 + x).
+    A pair ``(p, q)`` maps ``r`` to ``majority(p, q, r)``. For fixed inputs this map is
+    constant or the identity, so applying a high pair to both bits of a low pair composes
+    the two maps. Each wave halves the pairs and applies the lowest one to ``r``.
+    """
     while pairs:
-        if len(pairs) == 1:
-            hi0, hi1 = pairs[0]
-            (scalar,) = ev.pbs_wave([(ev.linear_comb([(1, hi0), (1, hi1), (1, scalar)]), final_lut)])
-            break
-
-        hi0, hi1 = pairs[0]
-        wave_items = [(ev.linear_comb([(1, hi0), (1, hi1), (1, scalar)]), mid_lut)]
+        known = _fold_majority((*pairs[0], r))
+        if known is not None:
+            r, pairs = known, pairs[1:]
+            continue
+        final = len(pairs) == 1
+        triples = [(*pairs[0], r)]
         rest = pairs[1:]
-        pair_count = len(rest) // 2
-        for p_idx in range(pair_count):
-            lo0, lo1 = rest[2 * p_idx]
-            h0, h1 = rest[2 * p_idx + 1]
-            wave_items.append((ev.linear_comb([(1, h0), (1, h1), (1, lo0)]), mid_lut))
-            wave_items.append((ev.linear_comb([(1, h0), (1, h1), (1, lo1)]), mid_lut))
+        for low, high in zip(rest[::2], rest[1::2]):
+            triples += [(*high, low[0]), (*high, low[1])]
+        r, *merged = _majorities(ev, triples, _lut_name('sign', out_enc if final else Encoding.SIGNED))
+        if final:
+            return r[1]
+        pairs = list(zip(merged[::2], merged[1::2])) + rest[len(rest) // 2 * 2:]
+    return _term_bit(ev, r, batch_shape, out_enc)
 
-        wave_out = ev.pbs_wave(wave_items)
-        scalar = wave_out[0]
-        next_pairs = [
-            (wave_out[1 + 2 * p_idx], wave_out[2 + 2 * p_idx]) for p_idx in range(pair_count)
-        ]
-        if len(rest) % 2 == 1:
-            next_pairs.append(rest[-1])
-        pairs = next_pairs
 
-    return scalar
+def _compare(ev, a, b, *, inclusive: bool, mode: str, output_encoding) -> BitArray:
+    out_enc = _as_encoding(output_encoding)
+    _compare_should_use_tree(1, 1, mode, True)  # reject unknown modes
+    public = _single_public_operand(a, b)
+    if public is not None and _is_unit_signed(public[0]) and public[0].bit_width is not None:
+        x, bits, public_first = public
+        pairs = [((1, bit), not value) if public_first else (value, (-1, bit))
+                 for bit, value in zip(ev.unpack_bits(x), bits)]
+        return _compare_tree(ev, inclusive, pairs, x.batch_shape, out_enc)
+
+    a, b = _uint_operands(ev, a, b)
+    unit_signed = _is_unit_signed(a) and _is_unit_signed(b)
+    if not _compare_should_use_tree(a.bit_width, a.lanes, mode, unit_signed):
+        return _compare_ripple(ev, a, b, inclusive=inclusive, out_enc=out_enc)
+    a_bits, b_bits = ev.unpack_bits(a), ev.unpack_bits(b)
+    if unit_signed:
+        # The borrow out of bit i is majority(b_i, NOT a_i, r).
+        pairs = [((1, bi), (-1, ai)) for ai, bi in zip(a_bits, b_bits)]
+        return _compare_tree(ev, inclusive, pairs, a.batch_shape, out_enc)
+    # Three raw bits would exceed the noise limit. Start with the borrow out of bit 0 and
+    # with the borrows out of the other bits for r = 0 and r = 1.
+    gates = ['orny' if inclusive else 'andny'] + ['andny', 'orny'] * (a.bit_width - 1)
+    enc = out_enc if a.bit_width == 1 else Encoding.SIGNED
+    r, *rest = ((1, bit) for bit in ev.pbs_wave([
+        _two_input_expr_and_lut(ev, gate, a_bits[(i + 1) // 2], b_bits[(i + 1) // 2], enc)
+        for i, gate in enumerate(gates)]))
+    if not rest:
+        return r[1]
+    return _compare_tree(ev, r, list(zip(rest[::2], rest[1::2])), a.batch_shape, out_enc)
 
 
 def lt_uint(
@@ -1389,13 +1480,12 @@ def lt_uint(
         *,
         mode: str = 'auto',
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
-    """Unsigned strict less-than ``a < b``, returning a scalar :py:class:`BitArray`."""
-    a, b = _uint_operands(ev, a, b)
-    K = a.bit_width
-    out_enc = _as_encoding(output_encoding)
-    if _compare_should_use_tree(K, a.lanes, mode):
-        return _compare_tree(ev, a, b, inclusive=False, out_enc=out_enc)
-    return _compare_ripple(ev, a, b, inclusive=False, out_enc=out_enc)
+    """Unsigned strict less-than ``a < b``, returning a scalar :py:class:`BitArray`.
+
+    ``mode`` selects the circuit for two ciphertexts. One public value for the whole
+    batch uses a smaller circuit.
+    """
+    return _compare(ev, a, b, inclusive=False, mode=mode, output_encoding=output_encoding)
 
 
 def le_uint(
@@ -1405,13 +1495,11 @@ def le_uint(
         *,
         mode: str = 'auto',
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
-    """Unsigned less-than-or-equal ``a <= b``, returning a scalar :py:class:`BitArray`."""
-    a, b = _uint_operands(ev, a, b)
-    K = a.bit_width
-    out_enc = _as_encoding(output_encoding)
-    if _compare_should_use_tree(K, a.lanes, mode):
-        return _compare_tree(ev, a, b, inclusive=True, out_enc=out_enc)
-    return _compare_ripple(ev, a, b, inclusive=True, out_enc=out_enc)
+    """Unsigned less-than-or-equal ``a <= b``, returning a scalar :py:class:`BitArray`.
+
+    See :py:func:`lt_uint`.
+    """
+    return _compare(ev, a, b, inclusive=True, mode=mode, output_encoding=output_encoding)
 
 
 def eq_uint(
@@ -1420,48 +1508,46 @@ def eq_uint(
         b: BitArray,
         *,
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
-    """Unsigned equality ``a == b`` via XNOR + 3-input AND3 reduction tree."""
-    a, b = _uint_operands(ev, a, b)
-    K = a.bit_width
-    out_enc = _as_encoding(output_encoding)
-    a_bits = ev.unpack_bits(a)
-    b_bits = ev.unpack_bits(b)
-    if K == 1:
-        expr, lut = _two_input_expr_and_lut(ev, 'xnor', a_bits[0], b_bits[0], out_enc)
-        (res,) = ev.pbs_wave([(expr, lut)])
-        return res
+    """Unsigned equality ``a == b`` via XNOR + 3-input AND3 reduction tree.
 
-    # Wave 1: per-bit XNOR emitting SIGNED (zero conversion for any input encodings).
-    bits = ev.pbs_wave([
-        _two_input_expr_and_lut(ev, 'xnor', ai, bi, Encoding.SIGNED)
-        for ai, bi in zip(a_bits, b_bits)
-    ])
-    while len(bits) > 1:
-        is_final = len(bits) <= 3
-        lut = _lut_name('sign', out_enc if is_final else Encoding.SIGNED)
-        wave_items = []
-        carry_over = []
-        pos = 0
-        n_bits = len(bits)
-        while pos < n_bits:
-            rem = n_bits - pos
-            if rem >= 3:
-                expr = ev.linear_comb(
-                    [(1, bits[pos]), (1, bits[pos + 1]), (1, bits[pos + 2])],
-                    constant_t32=-2 * SIGNED_THETA)
-                wave_items.append((expr, lut))
-                pos += 3
-            elif rem == 2:
-                expr = ev.linear_comb(
-                    [(1, bits[pos]), (1, bits[pos + 1])],
-                    constant_t32=-SIGNED_THETA)
-                wave_items.append((expr, lut))
-                pos += 2
-            else:
-                carry_over.append(bits[pos])
-                pos += 1
-        bits = ev.pbs_wave(wave_items) + carry_over
-    return bits[0]
+    One public value for the whole batch needs no XNOR.
+    """
+    out_enc = _as_encoding(output_encoding)
+    public = _single_public_operand(a, b)
+    if public is not None and _is_unit_signed(public[0]) and public[0].bit_width is not None:
+        x, bits, _ = public
+        terms = [(1 if public_bit else -1, bit) for bit, public_bit in zip(ev.unpack_bits(x), bits)]
+        if len(terms) == 1:
+            return _term_bit(ev, terms[0], x.batch_shape, out_enc)
+    else:
+        a, b = _uint_operands(ev, a, b)
+        # Per-bit XNOR emitting SIGNED (zero conversion for any input encodings).
+        enc = out_enc if a.bit_width == 1 else Encoding.SIGNED
+        terms = [(1, bit) for bit in ev.pbs_wave([
+            _two_input_expr_and_lut(ev, 'xnor', ai, bi, enc)
+            for ai, bi in zip(ev.unpack_bits(a), ev.unpack_bits(b))])]
+    while len(terms) > 1:
+        lut = _lut_name('sign', out_enc if len(terms) <= 3 else Encoding.SIGNED)
+        groups = [terms[i:i + 3] for i in range(0, len(terms), 3)]
+        alone = groups.pop() if len(groups[-1]) == 1 else []
+        terms = [(1, bit) for bit in ev.pbs_wave([
+            (ev.linear_comb(group, constant_t32=(1 - len(group)) * SIGNED_THETA), lut)
+            for group in groups])] + alone
+    return terms[0][1]
+
+
+def _broadcast_condition(ev, cond, *branches) -> tuple[BitArray, ...]:
+    batch_shape, width = branches[0].batch_shape, branches[0].bit_width
+    try:
+        batch = numpy.broadcast_shapes(cond.shape, batch_shape)
+    except ValueError:
+        raise ValueError(f"Mismatched shapes: {cond.shape} vs {batch_shape}") from None
+    if batch_shape != batch:
+        shape = batch if width is None else batch + (width,)
+        branches = [ev.copy_bit(x, shape) for x in branches]
+    if cond.shape != batch:
+        cond = ev.copy_bit(cond, batch)
+    return (cond, *branches)
 
 
 def select(
@@ -1474,24 +1560,26 @@ def select(
     """Return ``if_true`` where the encrypted bit ``cond`` is 1 and ``if_false`` elsewhere.
 
     ``cond`` broadcasts over the batch axes, not over the bits of an integer.
-    Uses 2 PBS per bit in 2 waves. ``gate_mux`` outputs with ``l1_norm=2`` add a wave.
+    Uses 2 PBS per bit in 2 waves, or 1 PBS per bit if one branch is one public value for
+    the whole batch. ``gate_mux`` outputs with ``l1_norm=2`` add a wave.
     """
     if not isinstance(cond, BitArray) or cond.bit_width is not None:
         raise ValueError("cond must be a BitArray without bit_width, such as a comparison result")
     if not isinstance(if_true, BitArray) and not isinstance(if_false, BitArray):
         raise TypeError("if_true or if_false must be a BitArray; wrap a public integer in constant_uint")
     out_enc = _as_encoding(output_encoding)
-    a, b = _align_operands(ev, if_true, if_false)
-    try:
-        batch = numpy.broadcast_shapes(cond.shape, a.batch_shape)
-    except ValueError:
-        raise ValueError(f"Mismatched shapes: {cond.shape} vs {a.batch_shape}") from None
-    if a.batch_shape != batch:
-        shape = batch if a.bit_width is None else batch + (a.bit_width,)
-        a, b = ev.copy_bit(a, shape), ev.copy_bit(b, shape)
-    if cond.shape != batch:
-        cond = ev.copy_bit(cond, batch)
+    public = _single_public_operand(if_true, if_false)
+    if public is not None and cond.l1_norm + public[0].l1_norm <= 3:
+        x, public_bits, public_true = public
+        cond, x = _broadcast_condition(ev, cond, x)
+        # A public 0 or 1 leaves an AND or an OR of the other branch with the condition.
+        gates = ('andyn', 'or') if public_true else ('and', 'oryn')
+        bits = ev.pbs_wave([
+            _two_input_expr_and_lut(ev, gates[public_bit], bit, cond, out_enc)
+            for bit, public_bit in zip(_bit_list(ev, x), public_bits)])
+        return bits[0] if x.bit_width is None else ev.pack_bits(bits)
 
+    cond, a, b = _broadcast_condition(ev, cond, *_align_operands(ev, if_true, if_false))
     a, b = _ripple_operands(ev, a, b)
     a_bits, b_bits = _bit_list(ev, a), _bit_list(ev, b)
     # tie = XNOR(cond, a) equals the selected bit wherever a and b differ,
@@ -1506,7 +1594,8 @@ def select(
 
 
 def _select_smaller(ev, a, b, *, smallest, mode, output_encoding):
-    a, b = _ripple_operands(ev, *_uint_operands(ev, a, b))
+    if _single_public_operand(a, b) is None:
+        a, b = _ripple_operands(ev, *_uint_operands(ev, a, b))
     chosen = (a, b) if smallest else (b, a)
     return select(ev, lt_uint(ev, a, b, mode=mode), *chosen, output_encoding=output_encoding)
 
@@ -1596,6 +1685,10 @@ def _dadda_product(ev, cols, batch_shape, out_enc):
                 items.append((expr, _lut_name(kind, enc)))
                 destinations.append(wire)
         wires.update(zip(destinations, ev.pbs_wave(items)))
+    # A product column can be an input bit that no compressor converted.
+    direct = [wire for wire in result if wire is not None and wires[wire].encoding is not out_enc]
+    wires.update(zip(direct, ev.pbs_wave([
+        (ev.linear_comb([(1, wires[wire])]), _lut_name('sign', out_enc)) for wire in direct])))
     return ev.pack_bits([
         wires[wire] if wire is not None else ev.trivial_constant(False, batch_shape, encoding=out_enc)
         for wire in result])
@@ -1703,6 +1796,79 @@ def _final_column_add(
     return ev.pack_bits(out_bits)
 
 
+def _reduce_products(ev, cols, batch_shape, mode, out_enc) -> BitArray:
+    if mode == 'dadda':
+        return _dadda_product(ev, cols, batch_shape, out_enc)
+    cols = _reduce_columns_ripple_csa(ev, cols, len(cols), out_enc)
+    return _final_column_add(ev, cols, batch_shape, out_enc)
+
+
+def _public_factor(bits, bit_width: int, width: int):
+    """Write a public factor as signed powers of two with the smaller Dadda plan.
+
+    Return ``(shifts, constant)``. For ``(shift, -1)`` the product adds ``NOT x`` instead of
+    ``x``, and ``constant`` corrects the difference modulo ``2**width``.
+    """
+    binary = [(j, 1) for j, bit in enumerate(bits) if bit]
+    value, naf = sum(1 << j for j, _ in binary), []
+    while value:
+        shift = (value & -value).bit_length() - 1
+        digit = 2 - ((value >> shift) & 3)
+        naf.append((shift, digit))
+        value -= digit << shift
+
+    candidates = []
+    for shifts in (binary, naf):
+        # -x * 2^j = (NOT x) * 2^j - (2^K - 1) * 2^j
+        constant = sum(-((1 << bit_width) - 1) << j for j, digit in shifts if digit < 0) % (1 << width)
+        heights = [constant >> c & 1 for c in range(width)]
+        for j, _ in shifts:
+            for c in range(j, min(j + bit_width, width)):
+                heights[c] += 1
+        cost = 0
+        if max(heights) > 1:
+            waves, _ = _dadda_plan(tuple(heights))
+            cost = sum(len(outputs) for wave in waves for _, outputs in wave)
+        candidates.append((cost, shifts, constant))
+    return min(candidates, key=lambda candidate: candidate[0])[1:]
+
+
+def _direct_products(ev, x, bits, width: int):
+    """Return the product columns of ``x`` and a public factor, or of ``x * x`` for ``bits=None``."""
+    K = x.bit_width
+    x_bits = ev.unpack_bits(x)
+    cols: list[list[BitArray]] = [[] for _ in range(width)]
+    pairs = [] if bits is not None else [
+        (i, j) for i in range(K) for j in range(i + 1, K) if i + j + 1 < width]
+    items = [_two_input_expr_and_lut(ev, 'and', x_bits[i], x_bits[j], Encoding.SIGNED) for i, j in pairs]
+    if not _is_unit_signed(x):
+        items += [_refresh_item(ev, bit) for bit in x_bits]
+    outputs = ev.pbs_wave(items)
+    if not _is_unit_signed(x):
+        x_bits = outputs[len(pairs):]
+    if bits is None:
+        # x_i * x_i = x_i, and x_i * x_j occurs twice.
+        for i, bit in enumerate(x_bits):
+            if 2 * i < width:
+                cols[2 * i].append(bit)
+        for (i, j), bit in zip(pairs, outputs):
+            cols[i + j + 1].append(bit)
+        return cols
+
+    shifts, constant = _public_factor(bits, K, width)
+    negated = [ev.negate_bit(bit) for bit in x_bits] if any(d < 0 for _, d in shifts) else None
+    for shift, digit in shifts:
+        for i, bit in enumerate(x_bits if digit > 0 else negated):
+            if i + shift < width:
+                cols[i + shift].append(bit)
+    if constant:
+        one = ev.trivial_constant(True, x.batch_shape)
+        for c in range(width):
+            if constant >> c & 1:
+                cols[c].append(one)
+    return cols
+
+
 def mul_uint(
         ev,
         a: BitArray,
@@ -1717,8 +1883,17 @@ def mul_uint(
     for full 8x8 -> 16); ``mode='ripple'`` uses greedy carry-save reduction (206
     PBS in 16 waves for full 8x8 -> 16). Works with zero input conversion for any
     combination of ``Encoding.SIGNED`` and ``Encoding.BOOLEAN`` inputs.
+
+    A factor that is one public value for the whole batch, and ``mul_uint(ev, x, x)``,
+    need fewer partial products.
     """
-    a, b = _uint_operands(ev, a, b)
+    public = _single_public_operand(a, b)
+    square = a is b and isinstance(a, BitArray)
+    if public is not None and public[0].bit_width is not None:
+        a = b = public[0]
+    else:
+        public = None
+        a, b = _uint_operands(ev, a, b)
     K = a.bit_width
     if mode not in ('dadda', 'ripple'):
         raise ValueError(f"Unknown mul mode {mode!r}; expected 'dadda' or 'ripple'")
@@ -1726,6 +1901,9 @@ def mul_uint(
     width = 2 * K if full else K
     if width > 64:
         raise ValueError(f"Product width {width} exceeds the 64-bit integer decoding limit")
+    if public is not None or square:
+        cols = _direct_products(ev, a, None if public is None else public[1], width)
+        return _reduce_products(ev, cols, a.batch_shape, mode, out_enc)
     a_bits = ev.unpack_bits(a)
     b_bits = ev.unpack_bits(b)
 
@@ -1747,10 +1925,7 @@ def mul_uint(
     for bit, col_idx in zip(wave1_out, wave1_cols):
         cols[col_idx].append(bit)
 
-    if mode == 'dadda':
-        return _dadda_product(ev, cols, a.batch_shape, out_enc)
-    cols = _reduce_columns_ripple_csa(ev, cols, width, out_enc)
-    return _final_column_add(ev, cols, a.batch_shape, out_enc)
+    return _reduce_products(ev, cols, a.batch_shape, mode, out_enc)
 
 
 __all__ = [

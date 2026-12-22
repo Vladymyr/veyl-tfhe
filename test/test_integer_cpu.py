@@ -70,6 +70,10 @@ _GATE_REFS = {
 }
 
 
+def _bits(*values):
+    return numpy.broadcast_arrays(*(split_uint_to_bits(v, 4) for v in values))
+
+
 @pytest.mark.parametrize('N,out_enc', [(64, Encoding.SIGNED), (2048, Encoding.BOOLEAN), (8192, Encoding.SIGNED)])
 def test_signed_lut_geometry_all_safe_bins(N, out_enc):
     amp = BOOLEAN_MU if out_enc is Encoding.BOOLEAN else SIGNED_THETA
@@ -202,7 +206,7 @@ def test_exhaustive_8bit_arithmetic_and_comparisons():
             res = op(ev, a_s, b_s, output_encoding=out_enc)
             assert res.encoding is out_enc and ev.stats['pbs_per_lane'] == 15
             numpy.testing.assert_array_equal(ev.decrypt_uint(res), want)
-        for mode, want_pbs in (('ripple', 8), ('tree', 26)):
+        for mode, want_pbs in (('ripple', 8), ('tree', 12)):
             for op, want in ((lt_uint, x < y), (le_uint, x <= y)):
                 ev.reset_stats()
                 res = op(ev, a_s, b_s, mode=mode, output_encoding=out_enc)
@@ -281,13 +285,14 @@ def test_arbitrary_bit_widths(width):
 
 def test_compare_auto_dispatch_and_16bit_wave_counts():
     ev = PlaintextSignedEvaluator(2048)
-    for bits, tree_waves, ripple_waves in ((8, [15, 7, 3, 1], [1] * 8), (16, [31, 15, 7, 3, 1], [1] * 16)):
+    for bits, encoding, lanes, waves in (
+            (8, 'signed', 4, [7, 3, 1, 1]), (8, 'signed', 5, [1] * 8),
+            (16, 'signed', 4, [15, 7, 3, 1, 1]), (16, 'signed', 5, [1] * 16),
+            (8, 'boolean', 1, [15, 7, 3, 1]), (8, 'boolean', 2, [1] * 8)):
+        a = ev.encrypt_uint(numpy.arange(lanes), bits, encoding=encoding)
         ev.reset_stats()
-        lt_uint(ev, ev.encrypt_uint(numpy.array([12]), bits), ev.encrypt_uint(numpy.array([34]), bits), mode='auto')
-        assert ev.stats['waves'] == tree_waves
-        ev.reset_stats()
-        lt_uint(ev, ev.encrypt_uint(numpy.arange(4), bits), ev.encrypt_uint(numpy.arange(4) + 1, bits), mode='auto')
-        assert ev.stats['waves'] == ripple_waves
+        lt_uint(ev, a, a, mode='auto')
+        assert ev.stats['waves'] == waves
 
     a16, b16 = ev.encrypt_uint(numpy.array([0x1234]), 16), ev.encrypt_uint(numpy.array([0x5678]), 16)
     ev.reset_stats()
@@ -627,6 +632,80 @@ def test_public_operands_and_broadcasting(encoding, x_shape, y_shape):
     for op, expected in ((lt_uint, x < y), (le_uint, x <= y), (eq_uint, x == y)):
         for left, right in ((a, b), (a, y), (x, b)):
             numpy.testing.assert_array_equal(ev.decrypt_bits(op(ev, left, right)), expected)
+
+
+@pytest.mark.parametrize('encoding,norm', [('signed', 1), ('boolean', 1), ('boolean', 2)])
+@pytest.mark.parametrize('out_enc', _ENCODINGS)
+def test_one_public_value_exhaustive(encoding, norm, out_enc):
+    ev = PlaintextSignedEvaluator()
+    x = numpy.arange(16)
+    cond = x % 3 == 0
+    a, bit = ev.encrypt_uint(x, 4, encoding=encoding), ev.encrypt_bits(cond, encoding=encoding)
+    a.l1_norm = bit.l1_norm = norm
+    kw = {'output_encoding': out_enc}
+    for k in range(16):
+        for result, expected in [
+                (lt_uint(ev, a, k, **kw), x < k), (lt_uint(ev, k, a, **kw), k < x),
+                (le_uint(ev, a, k, **kw), x <= k), (le_uint(ev, k, a, **kw), k <= x),
+                (eq_uint(ev, a, k, **kw), x == k), (eq_uint(ev, k, a, **kw), x == k),
+                (select(ev, bit, a, k, **kw), numpy.where(cond, x, k)),
+                (select(ev, bit, k, a, **kw), numpy.where(cond, k, x)),
+                (min_uint(ev, a, k, **kw), numpy.minimum(x, k)),
+                (max_uint(ev, k, a, **kw), numpy.maximum(x, k)),
+                *((mul_uint(ev, a, k, full=full, mode=mode, **kw), x * k % (256 if full else 16))
+                  for full in (False, True) for mode in ('dadda', 'ripple')),
+                *((bitwise_gate(ev, gate, *args, **kw), _GATE_REFS[gate](*bits))
+                  for gate in ALL_TWO_INPUT_GATES
+                  for args, bits in (((a, k), _bits(x, k)), ((k, a), _bits(k, x))))]:
+            assert result.encoding is out_enc and result.l1_norm <= max(1, norm)
+            decrypted = ev.decrypt_bits(result)
+            if result.bit_width is not None and expected.dtype != bool:
+                decrypted = ev.decrypt_uint(result)
+            numpy.testing.assert_array_equal(decrypted, expected)
+
+
+def test_one_public_value_wave_counts():
+    ev = PlaintextSignedEvaluator()
+    a, bit = ev.encrypt_uint(numpy.arange(8), 8), ev.encrypt_bits(True)
+    for op, waves in [
+            (lambda: eq_uint(ev, a, 100), [3, 1]), (lambda: eq_uint(ev, a, [100]), [3, 1]),
+            (lambda: lt_uint(ev, a, 100), [3, 1, 1]), (lambda: lt_uint(ev, a, 128), []),
+            (lambda: lt_uint(ev, a, 0), []), (lambda: le_uint(ev, a, 255), []),
+            (lambda: select(ev, bit, a, 100), [8]), (lambda: min_uint(ev, a, 100), [3, 1, 1, 8]),
+            (lambda: bitwise_gate(ev, 'and', a, 0x0F), []),
+            (lambda: mul_uint(ev, a, 0), []), (lambda: mul_uint(ev, a, 8), []),
+            (lambda: mul_uint(ev, a, 100), [5, 2, 1]), (lambda: mul_uint(ev, a, 255), [2] * 7 + [1]),
+            (lambda: mul_uint(ev, a, a), [12, 9, 5, 2, 2, 2, 1])]:
+        ev.reset_stats()
+        op()
+        assert ev.stats['waves'] == waves
+
+
+@pytest.mark.parametrize('width', [1, 2, 7, 8])
+@pytest.mark.parametrize('encoding', _ENCODINGS)
+def test_square(width, encoding):
+    ev = PlaintextSignedEvaluator()
+    x = numpy.arange(1 << width)
+    a = ev.encrypt_uint(x, width, encoding=encoding)
+    for mode in ('dadda', 'ripple'):
+        for out_enc in _ENCODINGS:
+            for full in (False, True):
+                result = mul_uint(ev, a, a, full=full, mode=mode, output_encoding=out_enc)
+                assert result.encoding is out_enc
+                numpy.testing.assert_array_equal(
+                    ev.decrypt_uint(result), x * x % (1 << width * (1 + full)))
+
+
+@pytest.mark.parametrize('width', [16, 32])
+def test_wide_public_factors(width):
+    ev = PlaintextSignedEvaluator()
+    x = numpy.random.RandomState(width).randint(0, 1 << width, 4, dtype=numpy.int64)
+    a = ev.encrypt_uint(x, width)
+    for k in (1, (1 << width) - 1, 0x5A5A5A5A % (1 << width), 1 << (width - 1)):
+        for full in (False, True):
+            expected = [int(v) * k % (1 << width * (1 + full)) for v in x]
+            assert ev.decrypt_uint(mul_uint(ev, a, k, full=full)).tolist() == expected
+        numpy.testing.assert_array_equal(ev.decrypt_bits(lt_uint(ev, a, k)), x < k)
 
 
 def test_select_broadcasts_over_batch_axes():
