@@ -195,9 +195,11 @@ def _check_cloud_key(params, bootstrap_key, keyswitch_key):
                   polynomials, tlwe_params.polynomial_degree)
     if (bootstrap_key.in_out_params != params.in_out_params
             or bootstrap_key.tgsw.params != tgsw_params
+            or not numpy.array_equal(bootstrap_key.tgsw.params.base_powers, tgsw_params.base_powers)
             or tuple(bootstrap_key.tgsw.storage.shape) != tgsw_shape):
         raise ValueError("The bootstrap key does not match the cloud key parameters")
-    if ((keyswitch_key.input_size, keyswitch_key.decomp_length, keyswitch_key.output_size)
+    if keyswitch_key.params != params.in_out_params or (
+            (keyswitch_key.input_size, keyswitch_key.decomp_length, keyswitch_key.output_size)
             != (tlwe_params.extracted_lweparams.size, params.ks_decomp_length, params.in_out_params.size)):
         raise ValueError("The key-switch key does not match the cloud key parameters")
 

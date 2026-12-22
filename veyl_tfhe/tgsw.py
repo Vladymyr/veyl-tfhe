@@ -141,8 +141,9 @@ class TGswSampleArray:
     def load(cls, file_obj):
         """Read the coefficients into main memory."""
         params = load_object(file_obj)
-        if not isinstance(params, TGswParams):
-            raise ValueError(f"Expected TGswParams for a bootstrap key, got {type(params).__name__}")
+        if not isinstance(params, TGswParams) or not isinstance(
+                getattr(params, 'tlwe_params', None), TLweParams):
+            raise ValueError("Invalid TGswParams for a bootstrap key")
         coeffs = load_array(file_obj, Torus32, ndim=5)
         variances = numpy.full(coeffs.shape[:-2], params.tlwe_params.min_noise**2, ErrorFloat)
         return cls(params, TLweSampleArray(

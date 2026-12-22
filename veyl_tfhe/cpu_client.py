@@ -29,6 +29,9 @@ class CpuThread:
         self._closed = True
 
 
+_MAX_DEGREE = 65536
+
+
 @lru_cache(maxsize=4)
 def _twist(degree):
     twist = numpy.exp(1j * numpy.pi * numpy.arange(degree) / degree)
@@ -41,10 +44,12 @@ def binary_key_multiplier(key):
     Return a function that multiplies ``int32`` polynomials by the binary polynomials
     ``key`` modulo ``X^N + 1`` and ``2^32``. Leading axes broadcast.
 
-    The products are exact. Each FFT carries two signed 16-bit halves of the coefficients,
-    so a product coefficient stays below ``2^15 * N``. The rounding error of float64
-    is far below 1/2 for every ring degree that fits in memory.
+    Each FFT carries two signed 16-bit halves of the coefficients. The result is exact while
+    the float64 error stays below 1/2. A worst-case estimate gives 0.0012 at degree 2048
+    and 0.3 at the largest accepted degree.
     """
+    if key.shape[-1] > _MAX_DEGREE:
+        raise ValueError(f"CPU key generation supports ring degrees up to {_MAX_DEGREE}")
     twist = _twist(key.shape[-1])
     key_transformed = numpy.fft.fft(key * twist)
 

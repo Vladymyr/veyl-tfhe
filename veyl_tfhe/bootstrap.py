@@ -74,7 +74,7 @@ _COEFFICIENTS_KIND = 'coefficients'
 
 
 _UNSUPPORTED_KEY_ERROR = (
-    "Unsupported bootstrap key format; regenerate the cloud key with api='NVIDIA'")
+    "Unsupported bootstrap key format; create the cloud key again from the secret key")
 
 
 def _check_transformed(tgsw):

@@ -487,6 +487,7 @@ class LweKeyswitchKey:
         decomp_length = _validate_keyswitch_decomp(decomp_length)
 
         self.lwe = lwe
+        self.params = lwe.params
         self.input_size = input_size # length of the input key: s'
         self.output_size = lwe.params.size # params of the output key s
         self.decomp_length = decomp_length # decomposition length
@@ -597,7 +598,7 @@ class SeededLweKeyswitchKey:
         self.bodies = bodies
 
     def dump(self, file_obj):
-        for value in (self.format, self.params, self.seed.get(), self.bodies.get()):
+        for value in (self.format, self.params, host_array(self.seed), host_array(self.bodies)):
             pickle.dump(value, file_obj)
 
     def __eq__(self, other):

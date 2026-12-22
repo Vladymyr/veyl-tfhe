@@ -128,6 +128,7 @@ def test_reject_mismatched_cloud_key(part):
     size = tlwe.mask_size + 1
     shape = [params.in_out_params.size, size, tgsw.decomp_length, size, tlwe.polynomial_degree]
     keyswitch = SimpleNamespace(
+        params=params.in_out_params,
         input_size=tlwe.polynomial_degree * tlwe.mask_size,
         decomp_length=params.ks_decomp_length, output_size=params.in_out_params.size)
     bootstrap = SimpleNamespace(
