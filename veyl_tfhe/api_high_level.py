@@ -397,10 +397,12 @@ class Context:
         _check_transformed(tgsw)
         if not is_nvidia_transformed_sample_array(tgsw):
             return
-        token = ((tgsw.params, self.thread.device_id), int(tgsw.storage.data.ptr))
-        if token not in self._nvidia_backend_tokens:
-            self._nvidia_backend_tokens.add(retain_nvidia_tgsw_backend(
-                tgsw.params, self.thread.device_id, int(tgsw.storage.data.ptr)))
+        with self._close_lock:
+            self._check_open()
+            token = ((tgsw.params, self.thread.device_id), int(tgsw.storage.data.ptr))
+            if token not in self._nvidia_backend_tokens:
+                self._nvidia_backend_tokens.add(retain_nvidia_tgsw_backend(
+                    tgsw.params, self.thread.device_id, int(tgsw.storage.data.ptr)))
 
     def load_ciphertext(self, file_or_bytestring):
         """

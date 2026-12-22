@@ -1,9 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
 import io
 import os
 from pathlib import Path
 import pickle
 import subprocess
 import sys
+import time
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,6 +13,7 @@ import pytest
 
 import veyl_tfhe
 import veyl_tfhe.api_high_level as api_module
+import veyl_tfhe.tgsw as tgsw_module
 from veyl_tfhe.bootstrap import BootstrapKey
 from veyl_tfhe.transform_bench import benchmark_fft_ntt
 from veyl_tfhe.performance import choose_transform
@@ -77,6 +80,25 @@ def test_unknown_api_fails_before_device_access(monkeypatch, api, source):
 def test_context_rejects_non_nvidia_execution_objects(options):
     with pytest.raises(ValueError, match='Only NVIDIA'):
         veyl_tfhe.Context(**options)
+
+
+def test_threads_retain_a_shared_key_once(monkeypatch):
+    samples = SimpleNamespace(params='shared', storage=SimpleNamespace(data=SimpleNamespace(ptr=1)))
+    cloud_key = SimpleNamespace(bootstrap_key=SimpleNamespace(tgsw=samples))
+    key = ('shared', 0)
+    monkeypatch.setattr(api_module, '_check_transformed', lambda tgsw: None)
+    monkeypatch.setattr(tgsw_module, 'is_nvidia_transformed_sample_array', lambda tgsw: True)
+    monkeypatch.setattr(tgsw_module, '_import_cupy', lambda: time.sleep(0.1))  # let both threads enter
+    monkeypatch.setitem(tgsw_module._NVIDIA_BACKENDS, key, SimpleNamespace(_closed=False, close=lambda: None))
+    ctx = veyl_tfhe.Context(
+        thread=SimpleNamespace(nvidia_backend=True, device_id=0), enable_memory_pool=False)
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(ctx._retain_nvidia_backend, [cloud_key] * 2))
+    assert tgsw_module._NVIDIA_BACKEND_REFS[key] == 1
+    ctx.close()
+    assert key not in tgsw_module._NVIDIA_BACKEND_REFS
+    with pytest.raises(RuntimeError, match='closed'):
+        ctx._retain_nvidia_backend(cloud_key)
 
 
 @pytest.mark.parametrize('key_class', [veyl_tfhe.VeylSecretKey, veyl_tfhe.VeylCloudKey])
