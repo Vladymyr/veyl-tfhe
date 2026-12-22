@@ -4,7 +4,6 @@ import pytest
 
 import veyl_tfhe
 from veyl_tfhe.tgsw import _nvidia_tgsw_backend
-from utils import nvidia_available as _nvidia_available
 
 try:
     import cupy
@@ -36,7 +35,6 @@ def test_cuda_backend_paths_and_broadcasting(monkeypatch, degree, pool, direct):
             ctx.decrypt(secret, vm.gate_mux(a, b, vm.gate_not(b))), numpy.where(lhs, rhs, ~rhs))
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_cuda_balanced_profile_dispatch(monkeypatch):
     monkeypatch.setenv('VEYL_NVIDIA_COOP_2048', '1')
     monkeypatch.setenv('VEYL_NVIDIA_GROUPED_2048', '1')
@@ -66,7 +64,6 @@ def test_cuda_balanced_profile_dispatch(monkeypatch):
             assert not diag['last_blind_rotate_fallback'] and diag['grouped_2048_failures'] == diag['coop_2048_failures'] == 0
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 @pytest.mark.parametrize('profile', ['research', 'default', 'conservative-128', 'published'])
 def test_cuda_profile_gates_planning_and_serialization(profile, tmp_path):
     from veyl_tfhe.parameter_tuning import TFHE_RS_165
@@ -115,7 +112,6 @@ def test_cuda_profile_gates_planning_and_serialization(profile, tmp_path):
             numpy.where(selector, lhs, rhs))
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_cuda_coop_1024_dispatch_boundary_and_fallback(monkeypatch):
     import veyl_tfhe.nvidia.tgsw as backend_module
 
@@ -152,7 +148,6 @@ def test_cuda_coop_1024_dispatch_boundary_and_fallback(monkeypatch):
         assert len(failed) == 1 and backend._coop_1024_tile_batch == 0
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_cuda_classic_2048_grouped_and_coop_fallbacks(monkeypatch):
     from veyl_tfhe.nvidia import tgsw as module
     from veyl_tfhe.nvidia._driver import CudaDriverError
@@ -218,7 +213,6 @@ def test_cuda_classic_2048_grouped_and_coop_fallbacks(monkeypatch):
         assert not backend._grouped_2048_available
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_cuda_context_lifecycle_shared_backend_and_vram_cleanup():
     from veyl_tfhe.nvidia import NvidiaThread
 
@@ -245,35 +239,32 @@ def test_cuda_context_lifecycle_shared_backend_and_vram_cleanup():
     ctx2.close()
     assert backend.diagnostics()['closed'] and veyl_tfhe.nvidia_cache_diagnostics()['active_backend_references'] == 0
 
-    if cupy is not None:
-        def cycle():
-            with veyl_tfhe.Context(api='NVIDIA', enable_memory_pool=False) as c:
-                sk, ck = c.make_key_pair(security_profile=None)
-                vm = c.make_virtual_machine(ck)
-                for bs in (1, 32):
-                    ct_b = c.encrypt(sk, numpy.arange(bs, dtype=numpy.int32).astype(numpy.bool_))
-                    vm.gate_nand(ct_b, ct_b)
-                c.thread.synchronize()
+    def cycle():
+        with veyl_tfhe.Context(api='NVIDIA', enable_memory_pool=False) as c:
+            sk, ck = c.make_key_pair(security_profile=None)
+            vm = c.make_virtual_machine(ck)
+            for bs in (1, 32):
+                ct_b = c.encrypt(sk, numpy.arange(bs, dtype=numpy.int32).astype(numpy.bool_))
+                vm.gate_nand(ct_b, ct_b)
+            c.thread.synchronize()
 
+    cycle()
+    retained = []
+    for _ in range(3):
         cycle()
-        retained = []
-        for _ in range(3):
-            cycle()
-            gc.collect()
-            veyl_tfhe.clear_nvidia_caches()
-            cupy.cuda.runtime.deviceSynchronize()
-            free_b, total_b = cupy.cuda.runtime.memGetInfo()
-            retained.append(total_b - free_b)
-            assert veyl_tfhe.nvidia_cache_diagnostics()['backend_count'] == 0
-        assert retained[-1] <= min(retained) + 16 * 1024 * 1024
+        gc.collect()
+        veyl_tfhe.clear_nvidia_caches()
+        cupy.cuda.runtime.deviceSynchronize()
+        free_b, total_b = cupy.cuda.runtime.memGetInfo()
+        retained.append(total_b - free_b)
+        assert veyl_tfhe.nvidia_cache_diagnostics()['backend_count'] == 0
+    assert retained[-1] <= min(retained) + 16 * 1024 * 1024
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 @pytest.mark.parametrize('degree', [4096, 8192])
 def test_cuda_context_supports_large_polynomial_degree(degree):
-    if cupy is not None:
-        cupy.get_default_memory_pool().free_all_blocks()
-        cupy.get_default_pinned_memory_pool().free_all_blocks()
+    cupy.get_default_memory_pool().free_all_blocks()
+    cupy.get_default_pinned_memory_pool().free_all_blocks()
 
     with veyl_tfhe.Context(api='NVIDIA', enable_memory_pool=False) as ctx:
         plan = ctx.plan_cuda_fullstack(
@@ -283,10 +274,8 @@ def test_cuda_context_supports_large_polynomial_degree(degree):
             pytest.skip(f"Insufficient memory for degree={degree}")
         try:
             secret_key, cloud_key = ctx.make_key_pair(security_profile=None, tlwe_polynomial_degree=degree)
-        except Exception as exc:
-            if cupy is not None and isinstance(exc, cupy.cuda.memory.OutOfMemoryError):
-                pytest.skip(f"Insufficient memory for degree={degree}: {exc}")
-            raise
+        except cupy.cuda.memory.OutOfMemoryError as exc:
+            pytest.skip(f"Insufficient memory for degree={degree}: {exc}")
 
         vm = ctx.make_virtual_machine(cloud_key)
         backend = _nvidia_tgsw_backend(cloud_key.bootstrap_key.tgsw.params)
@@ -299,10 +288,7 @@ def test_cuda_context_supports_large_polynomial_degree(degree):
             ~(bits1 & bits2))
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_cuda_4096_two_level_monolithic_and_fullstack_planner():
-    if cupy is None:
-        pytest.skip("CuPy is required to inspect CUDA device attributes")
     attrs = cupy.cuda.Device().attributes
     with veyl_tfhe.Context(api='NVIDIA', enable_memory_pool=False) as ctx:
         if attrs.get('MaxThreadsPerBlock', 0) >= 512 and attrs.get('MaxSharedMemoryPerBlockOptin', 0) >= 65536:

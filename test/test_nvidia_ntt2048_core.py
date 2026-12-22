@@ -259,13 +259,7 @@ def _cuda_source(swizzled_input=False):
 
 @pytest.fixture(scope='module', params=[False, True], ids=['linear_input', 'swizzled_input'])
 def gpu(request):
-    cupy = pytest.importorskip('cupy')
-    try:
-        count = cupy.cuda.runtime.getDeviceCount()
-    except Exception as exc:
-        pytest.skip(f'CUDA unavailable: {type(exc).__name__}: {exc}')
-    if count == 0:
-        pytest.skip('No CUDA device available')
+    import cupy
 
     from cuda.bindings import driver
     from veyl_tfhe.nvidia._driver import check_cuda, compile_module, launch_1d, launch_blockwise

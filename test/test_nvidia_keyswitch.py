@@ -18,7 +18,7 @@ from veyl_tfhe.lwe_cpu import LweKeyswitchReference
 from veyl_tfhe.numeric_functions import ErrorFloat, Torus32
 from veyl_tfhe.nvidia import NvidiaThread
 
-from utils import errors_allclose, nvidia_available as _nvidia_available
+from utils import errors_allclose
 
 
 pytestmark = pytest.mark.gpu
@@ -45,7 +45,6 @@ pytestmark = pytest.mark.gpu
         ((32,), 133, 257, 14),
         ((3, 5), 65, 141, 14),
     ])
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_nvidia_naf_lwe_keyswitch_matches_flat_and_reference(
         monkeypatch, batch_shape, input_size, output_size, decomp_length):
     thr = NvidiaThread()
@@ -88,7 +87,6 @@ def test_nvidia_naf_lwe_keyswitch_matches_flat_and_reference(
 
 
 @pytest.mark.parametrize('batch_len', [1, 4, 32])
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_nvidia_naf_lwe_keyswitch_all_zero_and_boundary_digits(monkeypatch, batch_len):
     thr = NvidiaThread()
     decomp_length, input_size, output_size = 14, 96, 992
@@ -136,7 +134,6 @@ def test_nvidia_naf_lwe_keyswitch_all_zero_and_boundary_digits(monkeypatch, batc
     ({'security_profile': None}, '0'),
     ({'security_profile': 'balanced-128'}, '1'),
 ])
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_nvidia_gates_with_naf_ks_and_mean_compensation(monkeypatch, thread, param_kwargs, fused_phases):
     monkeypatch.setenv('VEYL_NVIDIA_FUSED_GATE_PHASES', fused_phases)
     rng = DeterministicRNG(314)

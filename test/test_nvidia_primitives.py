@@ -17,7 +17,6 @@ from veyl_tfhe.polynomials import (
 from veyl_tfhe.polynomials_cpu import ShiftTorusPolynomialReference
 from veyl_tfhe.tlwe import TLweParams, TLweSampleArray, tlwe_noiseless_trivial
 
-from utils import nvidia_available as _nvidia_available
 
 
 pytestmark = pytest.mark.gpu
@@ -29,7 +28,6 @@ pytestmark = pytest.mark.gpu
     (2048, (2, 3, 4), (4,), (2, 1, 4), (-1, 1)),
     (2048, (5,), (1,), (5,), (1, -1)),
 ])
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_nvidia_fused_and_direct_modulus_switch_phases_match_reference(
         degree, result_shape, source0_shape, source1_shape, coefficients):
     thr = NvidiaThread()
@@ -73,7 +71,6 @@ def test_nvidia_fused_and_direct_modulus_switch_phases_match_reference(
 
 
 @pytest.mark.parametrize('degree,all_powers', [(16, True), (1024, False), (2048, False)])
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_nvidia_direct_accumulator_init_matches_shift_and_trivial(degree, all_powers):
     import cupy
 
@@ -101,7 +98,6 @@ def test_nvidia_direct_accumulator_init_matches_shift_and_trivial(degree, all_po
     numpy.testing.assert_array_equal(powers1.get(), bara)
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_nvidia_negacyclic_shift_matches_reference():
     thr = NvidiaThread()
     rng = numpy.random.default_rng(8)

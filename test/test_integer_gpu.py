@@ -31,7 +31,6 @@ from veyl_tfhe.integer import (
     sub_uint,
     )
 from veyl_tfhe.nvidia import planner
-from utils import nvidia_available as _nvidia_available
 
 
 pytestmark = pytest.mark.gpu
@@ -59,8 +58,6 @@ _GATE_REFS = {
 
 @pytest.fixture(scope='module')
 def integer_context_and_keys():
-    if not _nvidia_available():
-        pytest.skip("NVIDIA runtime not available")
     rng = veyl_tfhe.DeterministicRNG(2026)
     with veyl_tfhe.Context(api='NVIDIA', rng=rng) as ctx:  # default pool: views must keep owners
         sk, ck = ctx.make_key_pair(security_profile='integer-128')

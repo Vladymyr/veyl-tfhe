@@ -223,13 +223,7 @@ extern "C" __global__ void __launch_bounds__(512, 1) test_fused_8192_conv(
 
 @pytest.fixture(scope='module')
 def large_ntt_gpu():
-    cupy = pytest.importorskip('cupy')
-    try:
-        count = cupy.cuda.runtime.getDeviceCount()
-    except Exception as exc:
-        pytest.skip(f'CUDA unavailable: {type(exc).__name__}: {exc}')
-    if count == 0:
-        pytest.skip('No CUDA device available')
+    import cupy
 
     from cuda.bindings import driver
     from veyl_tfhe.nvidia import tgsw
@@ -333,7 +327,7 @@ def test_gpu_fused_large_ntt_matches_per_stage_random_and_adversarial(large_ntt_
 @pytest.mark.gpu
 @pytest.mark.parametrize('degree,batch,steps', [(4096, 1, 1), (4096, 4, 17), (8192, 1, 3), (8192, 4, 17)])
 def test_gpu_fused_large_blind_rotate_matches_generic_exact(monkeypatch, degree, batch, steps):
-    cupy = pytest.importorskip('cupy')
+    import cupy
     from veyl_tfhe.api_low_level import VeylParameters
     from veyl_tfhe.nvidia import NvidiaTGswNTT
     from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
@@ -376,7 +370,7 @@ def test_gpu_fused_large_blind_rotate_matches_generic_exact(monkeypatch, degree,
 @pytest.mark.gpu
 @pytest.mark.parametrize('degree,steps', [(4096, 1), (4096, 17), (8192, 1), (8192, 17)])
 def test_gpu_coop_large_blind_rotate_matches_fused_exact(monkeypatch, degree, steps):
-    cupy = pytest.importorskip('cupy')
+    import cupy
     from veyl_tfhe.api_low_level import VeylParameters
     from veyl_tfhe.nvidia import NvidiaTGswNTT
     from veyl_tfhe.nvidia.tgsw import NvidiaTransformedTGswSampleArray
@@ -418,7 +412,7 @@ def test_gpu_coop_large_blind_rotate_matches_fused_exact(monkeypatch, degree, st
 @pytest.mark.parametrize('degree', [4096, 8192])
 def test_gpu_large_ring_full_gates_bit_identical(monkeypatch, degree):
     """Checks generic vs fused-large vs coop16-large full NAND/XOR/MUX bit-exactness."""
-    cupy = pytest.importorskip('cupy')
+    import cupy
     import veyl_tfhe
     from veyl_tfhe.tgsw import _nvidia_tgsw_backend
 

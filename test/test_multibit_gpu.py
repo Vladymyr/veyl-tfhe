@@ -22,13 +22,11 @@ from veyl_tfhe.experimental.multibit import (
 from veyl_tfhe.numeric_functions import Torus32, phase_to_t32
 from veyl_tfhe.nvidia import NvidiaThread
 from veyl_tfhe.nvidia.primitives import init_blind_rotate_accumulator_lut_cuda
-from utils import nvidia_available as _nvidia_available
 
 
 pytestmark = pytest.mark.gpu
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_gpu_init_blind_rotate_accumulator_lut_matches_cpu():
     import cupy
 
@@ -65,7 +63,6 @@ def test_gpu_init_blind_rotate_accumulator_lut_matches_cpu():
         numpy.testing.assert_array_equal(p1.get(), want_p, err_msg=mode)
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 def test_gpu_bootstrap_lut_matches_direct_vs_materialized_and_boolean(monkeypatch):
     spec = make_research_parameters('w32_1_1_n2048_64')
     p = spec.params
@@ -113,7 +110,6 @@ def test_gpu_bootstrap_lut_matches_direct_vs_materialized_and_boolean(monkeypatc
     veyl_tfhe.clear_nvidia_caches(free_cupy_pool=True)
 
 
-@pytest.mark.skipif(not _nvidia_available(), reason="NVIDIA runtime not available")
 @pytest.mark.parametrize('preset', ['w32_1_1_n2048_64', 'w32_2_2_n4096_64'])
 def test_gpu_multibit_integer_ops_end_to_end(preset):
     spec = make_research_parameters(preset)

@@ -99,13 +99,7 @@ extern "C" __global__ void test_ntt1024_fused_conv(
 
 @pytest.mark.gpu
 def test_fused_1024_negacyclic_conv_matches_existing_ntt():
-    cupy = pytest.importorskip('cupy')
-    try:
-        count = cupy.cuda.runtime.getDeviceCount()
-    except Exception as exc:
-        pytest.skip(f'CUDA unavailable: {type(exc).__name__}: {exc}')
-    if count == 0:
-        pytest.skip('No CUDA device available')
+    import cupy
 
     from veyl_tfhe.nvidia import NegacyclicNTT, RingConfig
     from veyl_tfhe.nvidia._driver import compile_module, launch_blockwise

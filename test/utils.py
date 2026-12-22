@@ -5,14 +5,6 @@ import numpy
 import veyl_tfhe.transform.ntt_cpu as ntt_cpu
 
 
-def nvidia_available() -> bool:
-    try:
-        from veyl_tfhe.nvidia import NvidiaRuntime
-        return NvidiaRuntime.device_count() > 0
-    except Exception:
-        return False
-
-
 def tp_dtype(tp):
     if isinstance(tp, str) and tp == 'ff_number':
         return numpy.uint64
