@@ -217,7 +217,7 @@ def _lut_name(kind: str, output_encoding: Encoding) -> str:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(repr=False)
 class BitArray:
     """Encrypted (or CPU plaintext-phase) bit array with explicit encoding and L1 budget.
 
@@ -250,6 +250,19 @@ class BitArray:
             if len(self.shape) < 1 or self.shape[-1] != self.bit_width:
                 raise ValueError(
                     f"data shape {self.shape} does not match bit_width={self.bit_width}")
+
+    def __repr__(self):
+        return (f"BitArray(batch_shape={self.batch_shape}, bit_width={self.bit_width}, "
+                f"encoding={self.encoding.value!r}, l1_norm={self.l1_norm})")
+
+    def __getitem__(self, index) -> 'BitArray':
+        """Index the batch axes. Each integer keeps all its bits."""
+        if self.bit_width is not None:
+            index = (index if isinstance(index, tuple) else (index,)) + (slice(None),)
+        data = self.data[index]
+        if isinstance(self.data, numpy.ndarray):
+            data = numpy.asarray(data)
+        return BitArray(data, self.encoding, l1_norm=self.l1_norm, bit_width=self.bit_width)
 
     @property
     def shape(self) -> tuple[int, ...]:

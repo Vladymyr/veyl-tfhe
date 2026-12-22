@@ -4,6 +4,8 @@ The files are consecutive pickles of parameter objects, tuples and NumPy arrays.
 """
 
 import copyreg
+import io
+import os
 import pickle
 
 import numpy
@@ -52,6 +54,17 @@ class _Unpickler(pickle.Unpickler):
         except KeyError:
             raise pickle.UnpicklingError(
                 f"Unexpected type {module}.{name} in a key or ciphertext file") from None
+
+
+def open_source(source):
+    """Return a readable file for a binary file object or for bytes."""
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        return io.BytesIO(source)
+    if isinstance(source, (str, os.PathLike)):
+        raise TypeError(
+            f"Expected bytes or an open binary file, got {type(source).__name__}; "
+            "open the path first with open(path, 'rb')")
+    return source
 
 
 def load_object(file_obj):

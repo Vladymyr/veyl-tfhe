@@ -1,5 +1,6 @@
 import contextlib
 import io
+from numbers import Number
 import pickle
 
 import numpy
@@ -204,6 +205,16 @@ def _check_cloud_key(params, bootstrap_key, keyswitch_key):
         raise ValueError("The key-switch key does not match the cloud key parameters")
 
 
+def _describe(params):
+    degree = params.tgsw_params.tlwe_params.polynomial_degree
+    return f"lwe_dimension={params.in_out_params.size}, polynomial_degree={degree}"
+
+
+def _require_key(key, attribute, expected):
+    if not hasattr(key, attribute):
+        raise TypeError(f"Expected a {expected}, got {type(key).__name__}")
+
+
 class VeylSecretKey:
     """
     A secret key for the FHE scheme.
@@ -217,6 +228,9 @@ class VeylSecretKey:
         """__init__()""" # hide the signature from Sphinx
         self.params = params
         self.lwe_key = lwe_key
+
+    def __repr__(self):
+        return f"VeylSecretKey({_describe(self.params)})"
 
     @classmethod
     def from_rng(cls, thr, params: VeylParameters, rng):
@@ -253,7 +267,10 @@ class VeylSecretKey:
         using the thread ``thr`` to store arrays.
         """
         params = _load_parameters(file_obj)
-        lwe_key = LweKey.load(file_obj, thr)
+        try:
+            lwe_key = LweKey.load(file_obj, thr)
+        except ValueError as error:
+            raise ValueError(f"The file does not contain a valid secret key: {error}") from None
         if lwe_key.params != params.in_out_params:
             raise ValueError("Mismatched LWE parameters in secret key")
         return cls(params, lwe_key)
@@ -291,6 +308,9 @@ class VeylCloudKey:
         self.bootstrap_key = bootstrap_key
         self.keyswitch_key = keyswitch_key
 
+    def __repr__(self):
+        return f"VeylCloudKey({_describe(self.params)})"
+
     @classmethod
     def from_rng(
             cls, thr, params: VeylParameters, rng, secret_key: VeylSecretKey):
@@ -304,7 +324,7 @@ class VeylCloudKey:
         """
 
         _check_keygen_backend(thr, params)
-
+        _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
         tgsw_key = TGswKey.from_rng(thr, params.tgsw_params, rng)
         check_same_memory(secret_key.lwe_key.key, tgsw_key.tlwe_key.key.coeffs)
         bk = BootstrapKey.from_rng(thr, rng, secret_key.lwe_key, tgsw_key)
@@ -417,9 +437,9 @@ def _plaintext_bits(vals):
     """Convert booleans or numbers to a boolean array. Text and other objects are errors."""
     _validate_plaintext(vals)
     bits = numpy.asarray(vals)
-    if bits.dtype.kind not in 'biuf' and not (
+    if bits.dtype.kind not in 'biufc' and not (
             bits.dtype.kind == 'O'
-            and all(isinstance(x, (bool, int, float, numpy.bool_, numpy.number)) for x in bits.flat)):
+            and all(isinstance(x, (Number, numpy.bool_)) for x in bits.flat)):
         raise TypeError(f"Expected plaintext booleans, got {type(vals).__name__} of {bits.dtype}")
     return bits.astype(numpy.bool_)
 
@@ -434,6 +454,7 @@ def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):
         numbers are converted to ``numpy.bool``.
     :returns: an :py:class:`LweSampleArray` object with the same `shape` as the given array.
     """
+    _require_key(key, 'lwe_key', 'VeylSecretKey')
     message = _plaintext_bits(message)
     result = empty_ciphertext(thr, key.params, message.shape, memory_pool=memory_pool)
     mus = thr.to_device(bool_to_t32(message))
@@ -451,7 +472,7 @@ def decrypt(thr, key: VeylSecretKey, ciphertext: LweSampleArray):
     :returns: a ``numpy.ndarray`` object of the type ``numpy.bool``
         and the same `shape` as ``ciphertext``.
     """
-
+    _require_key(key, 'lwe_key', 'VeylSecretKey')
     mus = lwe_decrypt(thr, ciphertext, key.lwe_key)
     return t32_to_bool(mus)
 

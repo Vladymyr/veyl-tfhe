@@ -21,7 +21,7 @@ from veyl_tfhe.performance import choose_transform
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('api', [None, 'NVIDIA', 'CUDA'])
+@pytest.mark.parametrize('api', [None, 'NVIDIA', 'CUDA', 'nvidia', 'Cuda'])
 def test_api_aliases_select_nvidia(monkeypatch, api):
     thread = SimpleNamespace(nvidia_backend=True, close=Mock())
     selected = SimpleNamespace(Thread=SimpleNamespace(create=Mock(return_value=thread)))

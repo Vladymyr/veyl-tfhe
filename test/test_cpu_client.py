@@ -1,3 +1,6 @@
+from decimal import Decimal
+from fractions import Fraction
+import io
 import pickle
 
 import numpy
@@ -143,7 +146,8 @@ def test_encryption_rejects_ciphertexts(context):
 
 
 @pytest.mark.parametrize('value', [
-    [1, 0.0, 2], numpy.array([1, 0, 2], dtype=numpy.uint8), numpy.array([True, 0, 1.5], dtype=object)])
+    [1, 0.0, 2], numpy.array([1, 0, 2], dtype=numpy.uint8), [1j, 0, 1],
+    numpy.array([True, Decimal(0), Fraction(1, 2)], dtype=object)])
 def test_encryption_accepts_numbers(context, value):
     secret_key = context.make_secret_key(**_SMALL)
     assert context.decrypt(secret_key, context.encrypt(secret_key, value)).tolist() == [True, False, True]
@@ -193,6 +197,53 @@ def test_evaluation_needs_a_gpu(context):
         context.make_virtual_machine(cloud_key)
     with pytest.raises(ValueError, match='only be evaluated on an NVIDIA GPU'):
         context.make_integer_evaluator(cloud_key)
+
+
+def test_errors_name_the_mistake(context, tmp_path):
+    secret_key, cloud_key = context.make_key_pair(**_SMALL)
+    ciphertext = context.encrypt(secret_key, [True])
+    integers = integer.encrypt_signed_uint(context.thread, context.rng, secret_key, [3], 4)
+    for call in (lambda: context.encrypt(cloud_key, [True]), lambda: context.decrypt(cloud_key, ciphertext),
+                 lambda: context.make_cloud_key(cloud_key)):
+        with pytest.raises(TypeError, match='Expected a VeylSecretKey, got VeylCloudKey'):
+            call()
+    with pytest.raises(TypeError, match='Expected a VeylSecretKey, got LweSampleArray'):
+        context.decrypt(ciphertext, secret_key)
+    for loader, data, message in [
+            (context.load_secret_key, cloud_key, 'does not contain a valid secret key'),
+            (context.load_cloud_key, secret_key, 'contains a secret key'),
+            (context.load_ciphertext, secret_key, 'load_secret_key'),
+            (context.load_ciphertext, integers, 'load_integer'),
+            (context.load_integer, ciphertext, 'load_ciphertext')]:
+        with pytest.raises(ValueError, match=message):
+            loader(data.dumps())
+    for loader in (context.load_secret_key, context.load_cloud_key,
+                   context.load_ciphertext, context.load_integer):
+        for path in ('key.bin', tmp_path / 'key.bin'):
+            with pytest.raises(TypeError, match=r"open\(path, 'rb'\)"):
+                loader(path)
+    for source in (bytearray, memoryview, io.BytesIO):
+        assert context.load_ciphertext(source(ciphertext.dumps())) == ciphertext
+
+
+def test_repr_and_integer_indexing(context):
+    secret_key, cloud_key = context.make_key_pair(**_SMALL)
+    ciphertext = context.encrypt(secret_key, [True, False])
+    assert repr(ciphertext) == "LweSampleArray(shape=(2,), lwe_dimension=20, device='CPU')"
+    assert repr(secret_key) == 'VeylSecretKey(lwe_dimension=20, polynomial_degree=64)'
+    assert repr(cloud_key) == 'VeylCloudKey(lwe_dimension=20, polynomial_degree=64)'
+    values = numpy.arange(12).reshape(3, 4)
+    encrypted = integer.encrypt_signed_uint(context.thread, context.rng, secret_key, values, 4)
+    assert repr(encrypted) == "BitArray(batch_shape=(3, 4), bit_width=4, encoding='signed', l1_norm=1)"
+    for index in (0, (1, 2), slice(1, None), (..., 0), (slice(None), [0, 3]), values > 5):
+        numpy.testing.assert_array_equal(
+            integer.decrypt_signed_uint(context.thread, secret_key, encrypted[index]), values[index])
+    with pytest.raises(IndexError):
+        encrypted[0, 0, 0]
+    evaluator = integer.PlaintextSignedEvaluator()
+    numpy.testing.assert_array_equal(
+        evaluator.decrypt_uint(evaluator.encrypt_uint(values, 4)[1, 2]), values[1, 2])
+    assert evaluator.decrypt_bits(evaluator.encrypt_bits([True, False])[1]).tolist() is False
 
 
 def test_cpu_context_rejects_a_device():

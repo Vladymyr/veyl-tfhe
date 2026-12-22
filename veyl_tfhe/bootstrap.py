@@ -155,6 +155,8 @@ class BootstrapKey:
         in_out_params = load_object(file_obj)
         next_obj = load_object(file_obj)
 
+        if isinstance(next_obj, numpy.ndarray):
+            raise ValueError("The file contains a secret key, not a cloud key")
         if not isinstance(next_obj, tuple) or next_obj[:2] != _BOOTSTRAP_KEY_FORMAT_MARKER:
             raise ValueError(_UNSUPPORTED_KEY_ERROR)
         if len(next_obj) != 3:

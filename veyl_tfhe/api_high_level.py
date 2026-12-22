@@ -3,10 +3,11 @@ from threading import Lock
 
 from .cuda_env import thread_device as _thread_device
 from .cpu_client import CpuThread
+from ._serialization import open_source
 from .lwe import LweSampleArray
 from .api_low_level import (
     VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
-    encrypt, decrypt, empty_ciphertext)
+    _require_key, encrypt, decrypt, empty_ciphertext)
 from . import gates
 from .random_numbers import SecureRNG
 from .memory_management import GPUMemoryPool
@@ -66,8 +67,12 @@ def _get_nvidia_api():
     return NvidiaAPI()
 
 
+def _api_name(api):
+    return api.upper() if isinstance(api, str) else api
+
+
 def _validate_api_name(api):
-    if api not in (None, 'CUDA', 'NVIDIA'):
+    if _api_name(api) not in (None, 'CUDA', 'NVIDIA'):
         raise ValueError(
             f"Unknown GPU API {api!r}; expected None, 'NVIDIA', or 'CUDA' ('CPU' only for Context)")
 
@@ -161,7 +166,8 @@ class Context:
             memory_pool_size_mb=256,
             enable_memory_pool=True):
 
-        if api == 'CPU':
+        on_cpu = _api_name(api) == 'CPU'
+        if on_cpu:
             if device_id is not None or (thread is not None and not isinstance(thread, CpuThread)):
                 raise ValueError("api='CPU' does not use a GPU; omit device_id and thread")
         else:
@@ -173,12 +179,13 @@ class Context:
         if thread is not None:
             if not isinstance(thread, CpuThread) and not getattr(thread, 'nvidia_backend', False):
                 raise ValueError("Only NVIDIA threads and CpuThread are supported")
-        elif api == 'CPU':
+        elif on_cpu:
             thread = CpuThread()
         elif device_id is not None:
             if not isinstance(device_id, NvidiaDeviceID):
                 raise ValueError(
-                    f"Only NVIDIA device identifiers are supported, got {type(device_id).__name__}")
+                    "Only NVIDIA device identifiers from veyl_tfhe.find_devices() are supported, "
+                    f"got {type(device_id).__name__}")
             api_obj, device = device_id.get_api_and_device()
             thread = api_obj.Thread(device)
         else:
@@ -360,6 +367,7 @@ class Context:
         :returns: a :py:class:`~veyl_tfhe.api_high_level.VirtualMachine` object.
         """
         self._check_evaluation()
+        _require_key(cloud_key, 'bootstrap_key', 'VeylCloudKey')
         self._retain_nvidia_backend(cloud_key)
         vm = VirtualMachine(self.thread, cloud_key, memory_pool=self.memory_pool)
         vm._context = self
@@ -377,6 +385,7 @@ class Context:
         :returns: a :py:class:`~veyl_tfhe.integer.SignedIntegerEvaluator` object.
         """
         self._check_evaluation()
+        _require_key(cloud_key, 'bootstrap_key', 'VeylCloudKey')
         from .integer import SignedIntegerEvaluator
 
         evaluator = SignedIntegerEvaluator(
@@ -416,10 +425,7 @@ class Context:
         """
         self._check_open()
         with _thread_device(self.thread):
-            if isinstance(file_or_bytestring, bytes):
-                return LweSampleArray.loads(file_or_bytestring, self.thread)
-            else:
-                return LweSampleArray.load(file_or_bytestring, self.thread)
+            return LweSampleArray.load(open_source(file_or_bytestring), self.thread)
 
     def load_integer(self, file_or_bytestring):
         """
@@ -433,9 +439,7 @@ class Context:
         self._check_open()
         from .integer import BitArray
 
-        if isinstance(file_or_bytestring, bytes):
-            return BitArray.loads(file_or_bytestring, self.thread)
-        return BitArray.load(file_or_bytestring, self.thread)
+        return BitArray.load(open_source(file_or_bytestring), self.thread)
 
     def load_secret_key(self, file_or_bytestring):
         """
@@ -449,10 +453,7 @@ class Context:
         """
         self._check_open()
         with _thread_device(self.thread):
-            if isinstance(file_or_bytestring, bytes):
-                return VeylSecretKey.loads(file_or_bytestring, self.thread)
-            else:
-                return VeylSecretKey.load(file_or_bytestring, self.thread)
+            return VeylSecretKey.load(open_source(file_or_bytestring), self.thread)
 
     def load_cloud_key(self, file_or_bytestring):
         """
@@ -467,10 +468,7 @@ class Context:
         """
         self._check_open()
         with _thread_device(self.thread):
-            if isinstance(file_or_bytestring, bytes):
-                cloud_key = VeylCloudKey.loads(file_or_bytestring, self.thread)
-            else:
-                cloud_key = VeylCloudKey.load(file_or_bytestring, self.thread)
+            cloud_key = VeylCloudKey.load(open_source(file_or_bytestring), self.thread)
         self._retain_nvidia_backend(cloud_key)
         return cloud_key
 
@@ -548,22 +546,23 @@ class Context:
             reserved_bytes=reserved_memory_mb * 1024 * 1024)
 
 
+def _check_gate_inputs(args):
+    for arg in args:
+        if not hasattr(arg, 'params'):
+            hint = "encrypt it first or use gate_constant for public values"
+            if hasattr(arg, 'to_lwe'):
+                hint = "use veyl_tfhe.integer.bitwise_gate for encrypted integers"
+            raise TypeError(
+                f"Gate inputs must be ciphertexts (LweSampleArray), got {type(arg).__name__}; {hint}")
+
+
 class VirtualMachine:
     """
     A fully encrypted virtual machine capable of executing gates on ciphertexts
     (:py:class:`~veyl_tfhe.LweSampleArray` objects) using an encapsulated cloud key.
 
-    .. method:: gate_<operator>(*args, dest: LweSampleArray=None)
-
-        Calls one of :ref:`logical-gates`, using the context, the cloud key,
-        and the cloud key of the virtual machine.
-
-        If ``dest`` is ``None``, creates a new ciphertext and uses it
-        to store the output of the gate;
-        otherwise ``dest`` is used for that purpose.
-
-        :returns: an :py:class:`~veyl_tfhe.LweSampleArray` object
-            with the result of the gate application.
+    The ``gate_*`` methods call the :ref:`logical-gates` elementwise and follow NumPy
+    broadcasting rules. They return a new ciphertext, or write to ``dest`` and return it.
     """
 
     def __init__(self, thread, cloud_key: VeylCloudKey, memory_pool=None):
@@ -600,12 +599,12 @@ class VirtualMachine:
         """
         self._check_open()
         with _thread_device(self.thread):
-            if isinstance(file, bytes):
-                return LweSampleArray.loads(file, self.thread)
-            return LweSampleArray.load(file, self.thread)
+            return LweSampleArray.load(open_source(file), self.thread)
 
-    def _gate(self, name, *args, dest: LweSampleArray=None):
+    def _gate(self, name, *args, dest: LweSampleArray=None) -> LweSampleArray:
         self._check_open()
+        if name != 'gate_constant':
+            _check_gate_inputs(args)
         with _thread_device(self.thread):
             if name == 'gate_constant':
                 phases = gates._constant_phases(*args)
@@ -622,8 +621,60 @@ class VirtualMachine:
             gate_func(self.thread, self.cloud_key, dest, *args, memory_pool=self.memory_pool)
             return dest
 
-    def __getattr__(self, name):
-        if name.startswith('gate_') and hasattr(gates, name):
-            return lambda *args, **kwds: self._gate(name, *args, **kwds)
-        else:
-            raise AttributeError(name)
+    def gate_and(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``a and b``."""
+        return self._gate('gate_and', a, b, dest=dest)
+
+    def gate_or(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``a or b``."""
+        return self._gate('gate_or', a, b, dest=dest)
+
+    def gate_xor(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``a xor b``."""
+        return self._gate('gate_xor', a, b, dest=dest)
+
+    def gate_nand(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``not (a and b)``."""
+        return self._gate('gate_nand', a, b, dest=dest)
+
+    def gate_nor(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``not (a or b)``."""
+        return self._gate('gate_nor', a, b, dest=dest)
+
+    def gate_xnor(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``not (a xor b)``."""
+        return self._gate('gate_xnor', a, b, dest=dest)
+
+    def gate_andny(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``(not a) and b``."""
+        return self._gate('gate_andny', a, b, dest=dest)
+
+    def gate_andyn(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``a and (not b)``."""
+        return self._gate('gate_andyn', a, b, dest=dest)
+
+    def gate_orny(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``(not a) or b``."""
+        return self._gate('gate_orny', a, b, dest=dest)
+
+    def gate_oryn(self, a: LweSampleArray, b: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``a or (not b)``."""
+        return self._gate('gate_oryn', a, b, dest=dest)
+
+    def gate_not(self, a: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``not a``. Needs no bootstrap."""
+        return self._gate('gate_not', a, dest=dest)
+
+    def gate_copy(self, a: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return a copy of ``a``. Needs no bootstrap."""
+        return self._gate('gate_copy', a, dest=dest)
+
+    def gate_constant(self, vals, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Wrap public booleans as a ciphertext that anyone can read. Needs no bootstrap."""
+        return self._gate('gate_constant', vals, dest=dest)
+
+    def gate_mux(
+            self, a: LweSampleArray, b: LweSampleArray, c: LweSampleArray, *,
+            dest: LweSampleArray | None = None) -> LweSampleArray:
+        """Return the encrypted result of ``b if a else c``."""
+        return self._gate('gate_mux', a, b, c, dest=dest)

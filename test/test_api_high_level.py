@@ -132,6 +132,32 @@ def test_unknown_gate(context_and_key_pair):
     assert not hasattr(ctx.make_virtual_machine(cloud), 'gate_unknown')
 
 
+def test_virtual_machine_has_every_gate():
+    names = {name for name in dir(veyl_tfhe) if name.startswith('gate_')}
+    assert names == {name for name in dir(veyl_tfhe.api_high_level.VirtualMachine) if name.startswith('gate_')}
+    assert all(getattr(veyl_tfhe, name).__name__ == name for name in names)
+
+
+def test_evaluation_errors_name_the_mistake(context_and_key_pair):
+    ctx, key, cloud = context_and_key_pair
+    vm, bits = ctx.make_virtual_machine(cloud), ctx.encrypt(key, [True, False])
+    for value in ([True, False], True, numpy.array([True, False])):
+        with pytest.raises(TypeError, match='gate_constant'):
+            vm.gate_and(bits, value)
+    with pytest.raises(TypeError, match='bitwise_gate'):
+        vm.gate_not(veyl_tfhe.integer.BitArray.from_boolean_ciphertext(bits, l1_norm=1))
+    for make in (ctx.make_virtual_machine, ctx.make_integer_evaluator):
+        with pytest.raises(TypeError, match='Expected a VeylCloudKey, got VeylSecretKey'):
+            make(key)
+    other = veyl_tfhe.integer.BitArray.from_boolean_ciphertext(
+        ctx.encrypt(ctx.make_secret_key(security_profile='balanced-128'), [True, False]), l1_norm=1)
+    evaluator = ctx.make_integer_evaluator(cloud, allow_unaudited_params=True)
+    for call in (lambda: veyl_tfhe.integer.bitwise_not(evaluator, other),
+                 lambda: veyl_tfhe.integer.bitwise_and(evaluator, other, other)):
+        with pytest.raises(ValueError, match='different profiles'):
+            call()
+
+
 def test_vm_load_bytes(context_and_key_pair):
     ctx, key, cloud = context_and_key_pair
     ciphertext = ctx.encrypt(key, [True])

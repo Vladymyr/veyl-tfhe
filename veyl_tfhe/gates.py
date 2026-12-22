@@ -129,7 +129,7 @@ _TWO_INPUT_GATE_DOCSTRING = """
     """
 
 
-def _make_two_input_gate(name, const_num, coefficients):
+def _make_two_input_gate(name, const_num, coefficients, formula=''):
     gate_const = phase_to_t32(const_num, 8)
 
     def gate(
@@ -143,7 +143,7 @@ def _make_two_input_gate(name, const_num, coefficients):
 
     gate.__name__ = 'gate_' + name.lower()
     gate.__qualname__ = gate.__name__
-    gate.__doc__ = _TWO_INPUT_GATE_DOCSTRING.format(name=name)
+    gate.__doc__ = _TWO_INPUT_GATE_DOCSTRING.format(name=name + formula)
     return gate
 
 
@@ -154,10 +154,10 @@ gate_and = _make_two_input_gate('AND', -1, (1, 1))      # (0,-1/8) + a + b
 gate_xor = _make_two_input_gate('XOR', 2, (2, 2))       # (0,1/4) + 2a + 2b
 gate_xnor = _make_two_input_gate('XNOR', -2, (-2, -2))  # (0,-1/4) - 2a - 2b
 gate_nor = _make_two_input_gate('NOR', -1, (-1, -1))    # (0,-1/8) - a - b
-gate_andny = _make_two_input_gate('ANDNY (`(not a) and b`)', -1, (-1, 1))
-gate_andyn = _make_two_input_gate('ANDYN (`a and (not b)`)', -1, (1, -1))
-gate_orny = _make_two_input_gate('ORNY (`(not a) or b`)', 1, (-1, 1))
-gate_oryn = _make_two_input_gate('ORYN (`a or (not b)`)', 1, (1, -1))
+gate_andny = _make_two_input_gate('ANDNY', -1, (-1, 1), ' (`(not a) and b`)')
+gate_andyn = _make_two_input_gate('ANDYN', -1, (1, -1), ' (`a and (not b)`)')
+gate_orny = _make_two_input_gate('ORNY', 1, (-1, 1), ' (`(not a) or b`)')
+gate_oryn = _make_two_input_gate('ORYN', 1, (1, -1), ' (`a or (not b)`)')
 
 
 def gate_not(
