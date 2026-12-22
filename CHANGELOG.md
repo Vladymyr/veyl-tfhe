@@ -1,5 +1,39 @@
 # Release notes
 
+## 0.7.0
+
+### Security
+
+- The key, ciphertext and integer loaders now validate records before building
+  arrays and parameters. Crafted files could crash the process or disrupt
+  later loads in versions 0.4.0 through 0.6.0. The file format is unchanged.
+  [Handling files from other parties](docs/security.md#serialized-data)
+- The low-level examples use the default profile and secure random numbers.
+  The serialization example keeps the secret key in a private temporary file.
+- Tests check for missing randomness in keys, masks and noise, and for errors
+  from the operating system's random number generator.
+
+### Performance and correctness
+
+- The first run compiles GPU kernels for the key's ring degree and compiles
+  gate primitives in parallel. On a GTX 1650 Ti, the first NAND with a saved
+  key and empty caches took about 6 seconds, down from 15.
+- The default workspace cache holds up to 64 groups under the same byte
+  budget. This speeds up many small jobs on separate streams. One mixed
+  integer workload took 6% longer. Set `VEYL_WORKSPACE_CACHE_GROUPS=8` to
+  restore the old limit. [Timings and memory use](docs/performance.md#independent-small-jobs)
+- For small batches, `mul_uint` can move independent work to later GPU
+  launches to use more of the device in each launch.
+- The GPU memory pool rounds allocations above 1 MiB in smaller steps and
+  can reuse larger free buffers within the same power-of-two range.
+- `batch_poly_mul` rejects unsigned coefficients of `2**63` or more. Its CPU
+  fallback raises `ValueError` when it cannot guarantee an exact int64
+  product. Int32 results still wrap modulo `2**32`.
+- Experimental multibit memory estimates no longer count the bootstrap key
+  twice. `expected_kernel_dispatch` no longer returns `prepared_bsk_mib`.
+- Updated the cooperative, transform and gate profiling tools and expanded
+  the CPU checks on GitHub.
+
 ## 0.6.0
 
 Corrections:
