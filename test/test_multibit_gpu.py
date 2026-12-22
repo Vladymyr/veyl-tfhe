@@ -134,6 +134,13 @@ def test_gpu_multibit_integer_ops_end_to_end(preset):
             numpy.testing.assert_array_equal(
                 decrypt_uint(ctx.thread, sk, res_add, 8, layout), (a_vals + b_vals) & 0xFF)
 
+        owner = ev.pack_blocks([ev.trivial_zero(a_vals.shape)] * 2)
+        block = ev.unpack_blocks(a_ct)[0]
+        ev.bootstrap_single(block, 'msg', dest=ev.unpack_blocks(owner)[0])
+        numpy.testing.assert_array_equal(
+            decrypt_blocks(ctx.thread, sk, owner[:, 0], layout), a_vals % layout.message_modulus)
+        assert ev._get_l1(owner) == ev._get_l1(owner[:, 0]) == 1
+
         res_lt = lt_uint(ev, a_ct, b_ct)
         numpy.testing.assert_array_equal(
             decrypt_blocks(ctx.thread, sk, res_lt, layout), (a_vals < b_vals).astype(numpy.int64))

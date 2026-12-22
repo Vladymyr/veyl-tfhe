@@ -19,15 +19,17 @@ Corrections:
 
 Faster integers:
 
+These changes apply to integers from `encrypt_integer` and to results of integer
+operations. Other encodings and noise counts can use the previous circuits.
+
 - Operations with one public value for the whole batch use smaller circuits.
   This applies to comparisons, `select`, `min_uint`, `max_uint`, `mul_uint` and
   the bitwise functions. Bitwise functions with a public value need no
   bootstrap unless they change the encoding.
 - `mul_uint(evaluator, x, x)` uses a smaller circuit for squares.
-- The tree mode of `lt_uint` and `le_uint` needs about half the bootstraps for
-  signed encoding, which `encrypt_integer` uses. The automatic mode now selects
-  it for up to four integers of at least four bits instead of one. `min_uint`
-  and `max_uint` use the same comparison.
+- The tree mode of `lt_uint` and `le_uint` needs about half the bootstraps. The
+  automatic mode now selects it for up to four integers of at least four bits
+  instead of one. `min_uint` and `max_uint` use the same comparison.
 - For public values and squares, `mode` no longer selects the circuit.
 - [Timings](docs/performance-history.md#integer-128-operations)
 

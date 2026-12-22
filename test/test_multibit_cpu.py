@@ -207,6 +207,11 @@ def test_split_combine_and_l1_guard():
     view[...] = zero
     partial[...] = ct
     assert get(view) == get(view.copy()) == get(partial) == 4
+    # A bootstrap into a view raises an owner without noise, and refreshes one that it fills.
+    for owner_count, index, expected in ((0, slice(1), 1), (4, slice(1), 4), (4, slice(None), 1)):
+        owner = stub._set_l1(fresh.copy(), owner_count)
+        stub._set_written_l1(owner[index])
+        assert get(owner) == get(owner[index]) == get(owner[1:]) == expected
     stub.stats['waves'].append(2)
     snap = stub.stats_snapshot()
     stub.stats['waves'].append(5)

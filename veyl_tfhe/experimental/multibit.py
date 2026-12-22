@@ -922,6 +922,14 @@ class MultibitEvaluator(_EvaluatorLuts):
         ct._multibit_l1 = int(l1)
         return ct
 
+    @classmethod
+    def _set_written_l1(cls, dest: LweSampleArray):
+        """Set the count of a bootstrap output. An owner with other elements keeps a higher count."""
+        size = dest.b.size
+        while dest is not None:
+            cls._set_l1(dest, 1 if dest.b.size == size else max(1, cls._get_l1(dest)))
+            dest = getattr(dest, '_owner', None)
+
     def _check_l1_budget(self, ct: LweSampleArray, label: str) -> int:
         l1 = self._get_l1(ct)
         if l1 > self.max_l1:
@@ -954,7 +962,7 @@ class MultibitEvaluator(_EvaluatorLuts):
             bootstrap_lut(
                 self.thr, dest, self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key,
                 tv, ciphertext, no_keyswitch=no_keyswitch, memory_pool=self.memory_pool)
-        self._set_l1(dest, 1)
+        self._set_written_l1(dest)
         self.stats['pbs_calls'] += 1
         self.stats['pbs_per_lane'] += 1
         self.stats['waves'].append(1)
