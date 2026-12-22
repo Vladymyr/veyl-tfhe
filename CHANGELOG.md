@@ -15,8 +15,8 @@ Corrections:
   (as `uint64`) and the full product of one-block integers no longer fails.
   Copies, joined arrays and assignments keep the highest noise count. Integers
   outside the bit width raise `ValueError` instead of wrapping, and so do
-  floating-point and boolean arrays. Splitting and decoding support at most 64
-  bits.
+  nonempty floating-point and boolean arrays. Splitting and decoding support at
+  most 64 bits.
 
 Faster integers:
 
