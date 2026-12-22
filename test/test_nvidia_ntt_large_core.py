@@ -48,6 +48,28 @@ def test_offline_compile(tgsw_ptx):
     assert b'.entry transform_tgsw_2048_crt28(' not in fallback
 
 
+@pytest.mark.parametrize('degree', [512, 1024, 2048, 4096, 8192])
+def test_backend_module_holds_only_the_kernels_of_its_degree(monkeypatch, degree):
+    from veyl_tfhe.nvidia import tgsw
+
+    entries, loaded = set(), set()
+
+    def compile_module(_device, _arch, source, _name):
+        entries.update(re.findall(r'\.entry (\w+)\(', _compile_to_ptx(source).decode()))
+        return object(), lambda name: loaded.add(name) or name
+
+    monkeypatch.setattr(tgsw, '_compile_module', compile_module)
+    build = tgsw._compile_tgsw_kernels
+    build.cache_clear()
+    try:
+        build(0, 'offline', degree)
+    finally:
+        build.cache_clear()
+    assert loaded == {name for name in entries if not name.startswith(('cache_nonce', 'test_'))}
+    assert {int(size) for name in loaded for size in re.findall(r'1024|2048|4096|8192', name)} <= {degree}
+    assert len(loaded) == {512: 4, 1024: 9, 2048: 15, 4096: 9, 8192: 8}[degree]
+
+
 @pytest.fixture(scope='module')
 def sm75_kernel_report(tgsw_ptx):
     nvjitlink = pytest.importorskip('cuda.bindings.nvjitlink')
@@ -234,11 +256,7 @@ def large_ntt_gpu():
     attrs = device.attributes
     if attrs.get('MaxThreadsPerBlock', 0) < 512:
         pytest.skip('Device supports fewer than 512 threads per block')
-    src = (
-        tgsw.GOLDILOCKS_PRELUDE + tgsw.NTT2048_CORE_SOURCE + tgsw.NTT1024_CORE_SOURCE
-        + tgsw.NTT_LARGE_CORE_SOURCE + tgsw._EXTERNAL_PRODUCT_SOURCE
-        + tgsw._MONOLITHIC_BLIND_ROTATE_SOURCE + tgsw._FUSED_LARGE_NTT_SOURCE + _GPU_TEST_SOURCE
-    )
+    src = tgsw._tgsw_module_source(include_crt28=False) + _GPU_TEST_SOURCE
     module, load = compile_module(device.id, f'compute_{device.compute_capability}', src, 'test_ntt_large_core.cu')
     fns = {
         '4096_prep': load('prepare_fused_4096_key'), '4096_rt_conv': load('test_fused_4096_roundtrip_and_conv'),

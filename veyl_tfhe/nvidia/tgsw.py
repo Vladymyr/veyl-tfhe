@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import lru_cache, wraps
@@ -46,6 +47,7 @@ from .ntt_large_core import (
     fused_ntt8192_host_tables,
     )
 from .ntt import NegacyclicNTT, _device_tables as _ntt_device_tables
+from .primitives import _compile_kernels as _compile_primitives
 from .profiling import stage as _profile_stage
 from .runtime import ensure_cuda_path
 from .streams import (
@@ -941,6 +943,7 @@ __device__ inline void shared_inverse_store_add_torus32_4096(
     __syncthreads();
 }
 
+#if VEYL_HAS_DEGREE(1024)
 extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_1024_2x2(
         const int *__restrict__ source_accum,
         int *dest_accum,
@@ -1088,7 +1091,9 @@ extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_1024_2x2(
         }
     }
 }
+#endif
 
+#if VEYL_HAS_DEGREE(2048)
 extern "C" __global__ void blind_rotate_chunk_2048_2x2(
         const int *__restrict__ source_accum,
         int *dest_accum,
@@ -1201,7 +1206,9 @@ extern "C" __global__ void blind_rotate_chunk_2048_2x2(
         dest_accum[batch_base + i] = shared_accum[i];
     }
 }
+#endif
 
+#if VEYL_HAS_DEGREE(2048)
 extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_2048_2x2_grouped(
         const int *__restrict__ source_accum, int *dest_accum,
         const unsigned long long *__restrict__ key, const int *__restrict__ powers,
@@ -1278,10 +1285,12 @@ extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_2048_2x2_gr
     }
     for (unsigned int i = tid; i < 4096; i += 512) dest_accum[base + i] = accum[i];
 }
+#endif
 
 __device__ inline void pair_barrier_256(unsigned int *counter, unsigned int target);
 
 // Both blocks of each sample must be resident together throughout the rotation.
+#if VEYL_HAS_DEGREE(2048)
 extern "C" __global__ void __launch_bounds__(256) blind_rotate_2048_2x2_coop2(
         const int *__restrict__ source_accum, int *dest_accum,
         const unsigned long long *__restrict__ key, const int *__restrict__ powers,
@@ -1355,7 +1364,9 @@ extern "C" __global__ void __launch_bounds__(256) blind_rotate_2048_2x2_coop2(
     }
     for (unsigned int i = tid; i < 2048; i += 256) dest_accum[base + i] = accum[i];
 }
+#endif
 
+#if VEYL_HAS_DEGREE(2048)
 extern "C" __global__ void blind_rotate_chunk_2048_2x2_48k(
         const int *__restrict__ source_accum,
         int *dest_accum,
@@ -1460,7 +1471,9 @@ extern "C" __global__ void blind_rotate_chunk_2048_2x2_48k(
         }
     }
 }
+#endif
 
+#if VEYL_HAS_DEGREE(4096)
 extern "C" __global__ void blind_rotate_chunk_4096_2x2(
         const int *__restrict__ source_accum,
         int *dest_accum,
@@ -1567,6 +1580,7 @@ extern "C" __global__ void blind_rotate_chunk_4096_2x2(
         }
     }
 }
+#endif
 
 __device__ inline void pair_barrier_256(
         unsigned int *counter, unsigned int target)
@@ -1597,6 +1611,7 @@ __device__ inline void pair_barrier_256(
 // barrier of step s+1, which requires the partner to have consumed step s.
 // Both blocks must be co-resident, hence cuLaunchCooperativeKernel and the
 // occupancy check at backend init.
+#if VEYL_HAS_DEGREE(1024)
 extern "C" __global__ void __launch_bounds__(256) blind_rotate_1024_2x2_coop2(
         const int *__restrict__ source_accum,
         int *dest_accum,
@@ -1731,6 +1746,7 @@ extern "C" __global__ void __launch_bounds__(256) blind_rotate_1024_2x2_coop2(
         dest_accum[batch_base + (mask_own << 10) + i] = accum_own[i];
     }
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // Fused-twist degree-2048 blind-rotation kernels and one-time key preparation.
@@ -1743,6 +1759,7 @@ extern "C" __global__ void __launch_bounds__(256) blind_rotate_1024_2x2_coop2(
 //   dst[poly, 256*k + b] = N^-1 * src[poly, 256*bitrev3(k) + bitrev8(b)]
 // where N^-1 = 2^181 mod p. Uses i ^ ((i >> 4) & 15) for conflict-free shared
 // transpose.
+#if VEYL_HAS_DEGREE(2048)
 extern "C" __global__ void __launch_bounds__(256) prepare_fused_2048_key(
         const unsigned long long *__restrict__ src,
         unsigned long long *__restrict__ dst,
@@ -1774,6 +1791,7 @@ extern "C" __global__ void __launch_bounds__(256) prepare_fused_2048_key(
         out[tid + 256U * k] = ntt2048_mul_pow2_fixed<181>(v);
     }
 }
+#endif
 
 // Rolled decomposition into each thread's own disjoint swizzled scratch slots.
 // Thread tid owns S(tid) = {ntt2048_fused_swizzle(256*k + tid) : k=0..7}, so
@@ -1849,6 +1867,7 @@ __device__ __forceinline__ void pack_digits_regs_twist_p1_2048(
     r[7] = ntt2048_digit_twist_p1<7>(load_digit(tid + 1792U));
 }
 
+#if VEYL_HAS_DEGREE(2048)
 extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_2048_2x2_grouped_fused(
         const int *__restrict__ source_accum, int *dest_accum,
         const unsigned long long *__restrict__ key, const int *__restrict__ powers,
@@ -1924,6 +1943,7 @@ extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_2048_2x2_gr
     }
     for (unsigned int i = tid; i < 4096U; i += 512U) dest_accum[base + i] = accum[i];
 }
+#endif
 
 template<bool UnrollP2, bool DirectPack>
 __device__ __forceinline__ void blind_rotate_2048_2x2_coop2_fused_body(
@@ -2009,6 +2029,7 @@ __device__ __forceinline__ void blind_rotate_2048_2x2_coop2_fused_body(
     for (unsigned int i = tid; i < 2048U; i += 256U) dest_accum[base + i] = accum[i];
 }
 
+#if VEYL_HAS_DEGREE(2048)
 extern "C" __global__ void __launch_bounds__(256, 1) blind_rotate_2048_2x2_coop2_fused(
         const int *__restrict__ source_accum, int *dest_accum,
         const unsigned long long *__restrict__ key, const int *__restrict__ powers,
@@ -2023,6 +2044,7 @@ extern "C" __global__ void __launch_bounds__(256, 1) blind_rotate_2048_2x2_coop2
         fwd_twiddles, inv_twiddles, power_count, key_row_stride, log2_base,
         mask, half_base, offset);
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // Fused-twist degree-1024 blind-rotation kernels and one-time key preparation.
@@ -2034,6 +2056,7 @@ extern "C" __global__ void __launch_bounds__(256, 1) blind_rotate_2048_2x2_coop2
 //   dst[poly, 256*k + b] = N^-1 * src[poly, 256*bitrev2(k) + bitrev8(b)]
 // where N^-1 = 2^182 mod p. Uses i ^ ((i >> 4) & 15) for conflict-free shared
 // transpose.
+#if VEYL_HAS_DEGREE(1024)
 extern "C" __global__ void __launch_bounds__(256) prepare_fused_1024_key(
         const unsigned long long *__restrict__ src,
         unsigned long long *__restrict__ dst,
@@ -2065,6 +2088,7 @@ extern "C" __global__ void __launch_bounds__(256) prepare_fused_1024_key(
         out[tid + 256U * k] = ntt2048_mul_pow2_fixed<182>(v);
     }
 }
+#endif
 
 __device__ __forceinline__ void pack_digits_regs_twist_p1_1024(
         unsigned long long *r,
@@ -2099,6 +2123,7 @@ __device__ __forceinline__ void pack_digits_regs_twist_p1_1024(
     r[7] = ntt2048_digit_twist_p1<7>(load_digit(tid + 896U));
 }
 
+#if VEYL_HAS_DEGREE(1024)
 extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_1024_2x2_fused(
         const int *__restrict__ source_accum,
         int *dest_accum,
@@ -2199,7 +2224,9 @@ extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_1024_2x2_fu
     for (unsigned int i = tid; i < 2048U; i += 512U)
         dest_accum[batch_base + i] = shared_accum[i];
 }
+#endif
 
+#if VEYL_HAS_DEGREE(1024)
 extern "C" __global__ void __launch_bounds__(256) blind_rotate_1024_2x2_coop2_fused(
         const int *__restrict__ source_accum,
         int *dest_accum,
@@ -2333,6 +2360,7 @@ extern "C" __global__ void __launch_bounds__(256) blind_rotate_1024_2x2_coop2_fu
     for (unsigned int i = tid; i < 1024U; i += 256U)
         dest_accum[batch_base + (mask_own << 10) + i] = accum_own[i];
 }
+#endif
 """
 
 _CRT28_BLIND_ROTATE_SOURCE = r"""
@@ -2780,6 +2808,7 @@ __device__ __forceinline__ unsigned long long large_digit_twist_p1(
 //   dst[poly, 512*k + b] = N^-1 * src[poly, 512*bitrev3(k) + bitrev9(b)]
 // where N^-1 = 2^180 mod p. Uses i ^ ((i >> 5) & 15) for 1-way conflict-free
 // shared transpose.
+#if VEYL_HAS_DEGREE(4096)
 extern "C" __global__ void __launch_bounds__(512, 2) prepare_fused_4096_key(
         const unsigned long long *__restrict__ src,
         unsigned long long *__restrict__ dst,
@@ -2811,6 +2840,7 @@ extern "C" __global__ void __launch_bounds__(512, 2) prepare_fused_4096_key(
         out[tid + 512U * k] = ntt2048_mul_pow2_fixed<180>(v);
     }
 }
+#endif
 
 // One-time conversion of a natural-order, unscaled degree-8192 NTT bootstrap
 // key to the coalesced bit-reversed + N^-1-scaled layout expected by the
@@ -2818,6 +2848,7 @@ extern "C" __global__ void __launch_bounds__(512, 2) prepare_fused_4096_key(
 //   dst[poly, 2048*k + b] = N^-1 * src[poly, 2048*bitrev2(k) + bitrev11(b)]
 // where N^-1 = 2^179 mod p. Uses 64 KiB dynamic shared memory and
 // i ^ ((i >> 7) & 15) for 1-way conflict-free transpose.
+#if VEYL_HAS_DEGREE(8192)
 extern "C" __global__ void __launch_bounds__(512, 1) prepare_fused_8192_key(
         const unsigned long long *__restrict__ src,
         unsigned long long *__restrict__ dst,
@@ -2854,10 +2885,12 @@ extern "C" __global__ void __launch_bounds__(512, 1) prepare_fused_8192_key(
         }
     }
 }
+#endif
 
 // Fused shifted TLWE decomposition + negacyclic forward NTT for degree 4096.
 // Grid: batch_len * output_polynomials * decomp_length blocks of 512 threads.
 // Writes coalesced bit-reversed frequencies in [0, 2^64) to tr_sample.
+#if VEYL_HAS_DEGREE(4096)
 extern "C" __global__ void __launch_bounds__(512, 2) fused_decompose_forward_ntt_4096(
         const int *__restrict__ source_accum,
         unsigned long long *__restrict__ tr_sample,
@@ -2912,10 +2945,12 @@ extern "C" __global__ void __launch_bounds__(512, 2) fused_decompose_forward_ntt
         out[tid + 512U * k] = r[k];
     }
 }
+#endif
 
 // Fused external-product MAC + negacyclic inverse NTT + torus32 add for degree 4096.
 // Grid: batch_len * output_polynomials blocks of 512 threads.
 // Uses Narrow=true so 64 registers/thread keeps 2 blocks/SM (100% occupancy) on sm_75.
+#if VEYL_HAS_DEGREE(4096)
 extern "C" __global__ void __launch_bounds__(512, 2) fused_mac_inverse_ntt_add_4096(
         const unsigned long long *__restrict__ tr_sample,
         const unsigned long long *__restrict__ key,
@@ -2973,10 +3008,12 @@ extern "C" __global__ void __launch_bounds__(512, 2) fused_mac_inverse_ntt_add_4
         dst[off] = (int)(k < 3U ? (base + delta) : (base - delta));
     }
 }
+#endif
 
 // Fused shifted TLWE decomposition + negacyclic forward NTT for degree 8192.
 // Grid: batch_len * output_polynomials * decomp_length blocks of 512 threads,
 // 64 KiB dynamic shared memory.
+#if VEYL_HAS_DEGREE(8192)
 extern "C" __global__ void __launch_bounds__(512, 1) fused_decompose_forward_ntt_8192(
         const int *__restrict__ source_accum,
         unsigned long long *__restrict__ tr_sample,
@@ -3032,9 +3069,11 @@ extern "C" __global__ void __launch_bounds__(512, 1) fused_decompose_forward_ntt
     unsigned long long *out = tr_sample + (size_t)poly_global * 8192ULL;
     ntt8192_fused_forward_passes2345_store<false, false>(scratch, out, fwd_twiddles, tid);
 }
+#endif
 
 // Fused external-product MAC + negacyclic inverse NTT + torus32 add for degree 8192.
 // Grid: batch_len * output_polynomials blocks of 512 threads, 64 KiB dynamic shared memory.
+#if VEYL_HAS_DEGREE(8192)
 extern "C" __global__ void __launch_bounds__(512, 1) fused_mac_inverse_ntt_add_8192(
         const unsigned long long *__restrict__ tr_sample,
         const unsigned long long *__restrict__ key,
@@ -3100,6 +3139,7 @@ extern "C" __global__ void __launch_bounds__(512, 1) fused_mac_inverse_ntt_add_8
         }
     }
 }
+#endif
 
 // Monotonic group barrier across co-resident blocks of one sample. Callers
 // issue __stcg + __threadfence() on all writing threads before calling; only
@@ -3126,6 +3166,7 @@ __device__ __forceinline__ void coop_group_barrier(
 // Reuses stage1 (tr_sample) for forward Pass 1 and aliases level 0 for inverse
 // Pass 3 -> Pass 4, and uses mac_ex0/mac_ex1 (transformed_result/inverse_work)
 // as a parity-double-buffered cross-polynomial MAC exchange.
+#if VEYL_HAS_DEGREE(4096)
 extern "C" __global__ void __launch_bounds__(192, 4) blind_rotate_4096_3x2_coop16_fused(
         const int *__restrict__ source_accum,
         int *__restrict__ dest_accum,
@@ -3410,10 +3451,12 @@ extern "C" __global__ void __launch_bounds__(192, 4) blind_rotate_4096_3x2_coop1
         }
     }
 }
+#endif
 
 // Small-batch cooperative fused blind rotation for degree 8192 (P=2, L=3).
 // 16 blocks per sample: role = 2*b2 + poly (b2 in 0..7 slice, poly in 0..1).
 // 384 threads per block (3 groups of 128 for levels 0..2), 24 KiB static smem.
+#if VEYL_HAS_DEGREE(8192)
 extern "C" __global__ void __launch_bounds__(384, 2) blind_rotate_8192_3x2_coop16_fused(
         const int *__restrict__ source_accum,
         int *__restrict__ dest_accum,
@@ -3791,6 +3834,7 @@ extern "C" __global__ void __launch_bounds__(384, 2) blind_rotate_8192_3x2_coop1
         }
     }
 }
+#endif
 """
 
 
@@ -4127,9 +4171,12 @@ def _shared_ntt_8192_fused_device_tables(device_id: int):
         ))
 
 
-def _tgsw_module_source(include_crt28: bool = True) -> str:
+def _tgsw_module_source(degree: int | None = None, *, include_crt28: bool = True) -> str:
+    """Source of the kernels for one ring degree, or for all degrees with ``None``."""
+    include_crt28 = include_crt28 and degree in (None, 2048)
     return (
-        GOLDILOCKS_PRELUDE
+        f'#define VEYL_HAS_DEGREE(n) ({degree or 0} == 0 || {degree or 0} == (n))\n'
+        + GOLDILOCKS_PRELUDE
         + NTT2048_CORE_SOURCE
         + (NTT2048_CRT28_CORE_SOURCE if include_crt28 else '')
         + NTT1024_CORE_SOURCE
@@ -4142,18 +4189,25 @@ def _tgsw_module_source(include_crt28: bool = True) -> str:
 
 
 @cached_kernel_compiler
-def _compile_tgsw_kernels(device_id: int, arch: str):
+def _compile_tgsw_kernels(device_id: int, arch: str, degree: int | None = None):
+    def build(include_crt28):
+        return _compile_module(
+            device_id, arch, _tgsw_module_source(degree, include_crt28=include_crt28),
+            'veyl_tgsw_external_product.cu')
+
     # CRT28 kernels are optional: without them, keys fall back to Goldilocks.
-    include_crt28 = True
+    include_crt28 = degree in (None, 2048)
     try:
-        module, load = _compile_module(
-            device_id, arch, _tgsw_module_source(), 'veyl_tgsw_external_product.cu')
+        module, load = build(include_crt28)
     except Exception as error:
+        if not include_crt28:
+            raise
         _log_nvidia(logging.WARNING, 'CRT28 kernels unavailable: %s', error)
         include_crt28 = False
-        module, load = _compile_module(
-            device_id, arch, _tgsw_module_source(include_crt28=False),
-            'veyl_tgsw_external_product.cu')
+        module, load = build(False)
+
+    def load_for(kernel_degree, name):
+        return load(name) if degree in (None, kernel_degree) else None
 
     def optional(name):
         if not include_crt28:
@@ -4170,17 +4224,17 @@ def _compile_tgsw_kernels(device_id: int, arch: str):
         external_product_accumulate_2x2x2=load('external_product_accumulate_2x2x2'),
         decompose_tlwe=load('decompose_tlwe'),
         decompose_tlwe_shifted=load('decompose_tlwe_shifted'),
-        blind_rotate_chunk_1024_2x2=load('blind_rotate_chunk_1024_2x2'),
-        blind_rotate_chunk_2048_2x2=load('blind_rotate_chunk_2048_2x2'),
-        blind_rotate_chunk_2048_2x2_grouped=load('blind_rotate_chunk_2048_2x2_grouped'),
-        blind_rotate_2048_2x2_coop2=load('blind_rotate_2048_2x2_coop2'),
-        blind_rotate_chunk_2048_2x2_48k=load('blind_rotate_chunk_2048_2x2_48k'),
-        blind_rotate_chunk_4096_2x2=load('blind_rotate_chunk_4096_2x2'),
-        blind_rotate_1024_2x2_coop2=load('blind_rotate_1024_2x2_coop2'),
-        prepare_fused_2048_key=load('prepare_fused_2048_key'),
-        blind_rotate_chunk_2048_2x2_grouped_fused=load(
-            'blind_rotate_chunk_2048_2x2_grouped_fused'),
-        blind_rotate_2048_2x2_coop2_fused=load('blind_rotate_2048_2x2_coop2_fused'),
+        blind_rotate_chunk_1024_2x2=load_for(1024, 'blind_rotate_chunk_1024_2x2'),
+        blind_rotate_chunk_2048_2x2=load_for(2048, 'blind_rotate_chunk_2048_2x2'),
+        blind_rotate_chunk_2048_2x2_grouped=load_for(2048, 'blind_rotate_chunk_2048_2x2_grouped'),
+        blind_rotate_2048_2x2_coop2=load_for(2048, 'blind_rotate_2048_2x2_coop2'),
+        blind_rotate_chunk_2048_2x2_48k=load_for(2048, 'blind_rotate_chunk_2048_2x2_48k'),
+        blind_rotate_chunk_4096_2x2=load_for(4096, 'blind_rotate_chunk_4096_2x2'),
+        blind_rotate_1024_2x2_coop2=load_for(1024, 'blind_rotate_1024_2x2_coop2'),
+        prepare_fused_2048_key=load_for(2048, 'prepare_fused_2048_key'),
+        blind_rotate_chunk_2048_2x2_grouped_fused=load_for(
+            2048, 'blind_rotate_chunk_2048_2x2_grouped_fused'),
+        blind_rotate_2048_2x2_coop2_fused=load_for(2048, 'blind_rotate_2048_2x2_coop2_fused'),
         transform_tgsw_2048_crt28=optional('transform_tgsw_2048_crt28'),
         blind_rotate_chunk_2048_2x2_grouped_fused_crt28=optional(
             'blind_rotate_chunk_2048_2x2_grouped_fused_crt28'),
@@ -4188,17 +4242,17 @@ def _compile_tgsw_kernels(device_id: int, arch: str):
             'blind_rotate_chunk_2048_2x2_grouped256_fused_crt28'),
         blind_rotate_2048_2x2_coop2_fused_crt28=optional(
             'blind_rotate_2048_2x2_coop2_fused_crt28'),
-        prepare_fused_1024_key=load('prepare_fused_1024_key'),
-        blind_rotate_chunk_1024_2x2_fused=load('blind_rotate_chunk_1024_2x2_fused'),
-        blind_rotate_1024_2x2_coop2_fused=load('blind_rotate_1024_2x2_coop2_fused'),
-        prepare_fused_4096_key=load('prepare_fused_4096_key'),
-        prepare_fused_8192_key=load('prepare_fused_8192_key'),
-        fused_decompose_forward_ntt_4096=load('fused_decompose_forward_ntt_4096'),
-        fused_mac_inverse_ntt_add_4096=load('fused_mac_inverse_ntt_add_4096'),
-        fused_decompose_forward_ntt_8192=load('fused_decompose_forward_ntt_8192'),
-        fused_mac_inverse_ntt_add_8192=load('fused_mac_inverse_ntt_add_8192'),
-        blind_rotate_4096_3x2_coop16_fused=load('blind_rotate_4096_3x2_coop16_fused'),
-        blind_rotate_8192_3x2_coop16_fused=load('blind_rotate_8192_3x2_coop16_fused'),
+        prepare_fused_1024_key=load_for(1024, 'prepare_fused_1024_key'),
+        blind_rotate_chunk_1024_2x2_fused=load_for(1024, 'blind_rotate_chunk_1024_2x2_fused'),
+        blind_rotate_1024_2x2_coop2_fused=load_for(1024, 'blind_rotate_1024_2x2_coop2_fused'),
+        prepare_fused_4096_key=load_for(4096, 'prepare_fused_4096_key'),
+        prepare_fused_8192_key=load_for(8192, 'prepare_fused_8192_key'),
+        fused_decompose_forward_ntt_4096=load_for(4096, 'fused_decompose_forward_ntt_4096'),
+        fused_mac_inverse_ntt_add_4096=load_for(4096, 'fused_mac_inverse_ntt_add_4096'),
+        fused_decompose_forward_ntt_8192=load_for(8192, 'fused_decompose_forward_ntt_8192'),
+        fused_mac_inverse_ntt_add_8192=load_for(8192, 'fused_mac_inverse_ntt_add_8192'),
+        blind_rotate_4096_3x2_coop16_fused=load_for(4096, 'blind_rotate_4096_3x2_coop16_fused'),
+        blind_rotate_8192_3x2_coop16_fused=load_for(8192, 'blind_rotate_8192_3x2_coop16_fused'),
         )
 
 
@@ -4254,7 +4308,8 @@ def decompose_tlwe_samples(params: 'TGswParams', accum, *, out=None):
                 batch_len, output_polynomials, decomp_length, polynomial_degree)
         kernels = _compile_tgsw_kernels(
             cupy.cuda.runtime.getDevice(),
-            f'compute_{cupy.cuda.Device().compute_capability[0]}{cupy.cuda.Device().compute_capability[1]}')
+            f'compute_{cupy.cuda.Device().compute_capability[0]}{cupy.cuda.Device().compute_capability[1]}',
+            polynomial_degree)
         stream_ptr = int(cupy.cuda.get_current_stream().ptr)
 
         _launch_1d(
@@ -4575,9 +4630,12 @@ class NvidiaTGswNTT:
         self._device_id = self.ntt.device_id
         self._closed = False
         self._close_lock = Lock()
-        self._external_product_kernel = _compile_tgsw_kernels(
-            self.ntt.device_id,
-            self.ntt._arch)
+        # The first gate needs the primitives too. Compile both modules at the same time.
+        # A failure there is not cached: the first use compiles again and raises it.
+        with ThreadPoolExecutor(1) as executor:
+            executor.submit(_compile_primitives, self.ntt.device_id, self.ntt._arch)
+            self._external_product_kernel = _compile_tgsw_kernels(
+                self.ntt.device_id, self.ntt._arch, self.ring.degree)
         self._use_specialized_accumulate = (
             self.params.tlwe_params.mask_size + 1 == 2 and self.params.decomp_length == 2)
         device_attrs = cupy.cuda.Device(self.ntt.device_id).attributes
@@ -4754,7 +4812,7 @@ class NvidiaTGswNTT:
         self._table_use_quarantined = False
         # Both workspace families share one retention budget.
         # Evict both slots together: captured graphs reference their buffers.
-        self._workspace_group_cap = env_int('VEYL_WORKSPACE_CACHE_GROUPS', 8, minimum=1)
+        self._workspace_group_cap = env_int('VEYL_WORKSPACE_CACHE_GROUPS', 64, minimum=1)
         self._workspace_byte_budget = workspace_cache_budget_bytes(self._device_id)
         self._workspace_group_order = []
         from ..tgsw import _BACKEND_CLEANUP

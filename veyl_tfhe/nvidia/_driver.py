@@ -70,17 +70,17 @@ def check_nvrtc(err, prog, call: str):
 
 
 def cached_kernel_compiler(build):
-    """Allow one compiler per device/architecture while other keys proceed."""
-    cached = lru_cache(maxsize=8)(build)
+    """Allow one compiler per argument tuple while other keys proceed."""
+    cached = lru_cache(maxsize=32)(build)
     locks = defaultdict(Lock)
     guard = Lock()
 
     @wraps(build)
-    def compile_cached(device_id, arch):
+    def compile_cached(*key):
         with guard:
-            lock = locks[device_id, arch]
+            lock = locks[key]
         with lock:
-            return cached(device_id, arch)
+            return cached(*key)
 
     compile_cached.cache_info = cached.cache_info
     compile_cached.cache_clear = cached.cache_clear

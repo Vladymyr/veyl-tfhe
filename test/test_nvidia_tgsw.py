@@ -239,9 +239,9 @@ def test_grouped_2048_exact_accumulator(monkeypatch, profile, batch, steps, chun
 def _coop_2048_stress_source():
     from veyl_tfhe.nvidia import tgsw as module
 
-    source = module._MONOLITHIC_BLIND_ROTATE_SOURCE
+    source = module._tgsw_module_source(2048, include_crt28=False)
     start = source.index('extern "C" __global__ void __launch_bounds__(256) blind_rotate_2048_2x2_coop2(')
-    end = source.index('extern "C" __global__ void blind_rotate_chunk_2048_2x2_48k(', start)
+    end = source.index('#endif', start)
     body = source[start:end].replace('blind_rotate_2048_2x2_coop2', 'test_coop_2048_stress')
     signature = 'int mask, int half_base, int offset)'
     body = body.replace(signature, 'int mask, int half_base, int offset, unsigned int delay)')
@@ -252,8 +252,7 @@ def _coop_2048_stress_source():
             while (clock64() - start < delay) { }
         }
     ''')
-    return (module.GOLDILOCKS_PRELUDE + module.NTT2048_CORE_SOURCE
-            + module.NTT1024_CORE_SOURCE + module._EXTERNAL_PRODUCT_SOURCE + source + body)
+    return source + body
 
 
 @pytest.fixture(scope='module')

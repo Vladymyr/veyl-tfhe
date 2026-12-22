@@ -241,13 +241,9 @@ extern "C" __global__ void test_ntt2048_fused_conv(
 
 
 def _cuda_source(swizzled_input=False):
-    from veyl_tfhe.nvidia.field_arithmetic import GOLDILOCKS_PRELUDE
-    from veyl_tfhe.nvidia.ntt1024_core import NTT1024_CORE_SOURCE
-    from veyl_tfhe.nvidia.ntt2048_core import NTT2048_CORE_SOURCE
-    from veyl_tfhe.nvidia.tgsw import _EXTERNAL_PRODUCT_SOURCE, _MONOLITHIC_BLIND_ROTATE_SOURCE
+    from veyl_tfhe.nvidia.tgsw import _tgsw_module_source
 
-    return (GOLDILOCKS_PRELUDE + NTT2048_CORE_SOURCE + NTT1024_CORE_SOURCE
-            + _EXTERNAL_PRODUCT_SOURCE + _MONOLITHIC_BLIND_ROTATE_SOURCE
+    return (_tgsw_module_source(2048, include_crt28=False)
             + f'\nconstexpr bool TEST_SWIZZLED_INPUT = {str(swizzled_input).lower()};\n'
             + _MICRO_KERNEL_SOURCE)
 

@@ -177,7 +177,7 @@ When the NVIDIA backend loads, `veyl_tfhe/cuda_env.py` reads `CUDA_PATH`, then `
 | `VEYL_MONOLITHIC_CHUNK_SIZE` | `4` at degree 1024, `16` at 2048, else `1`; positive integer override | Import |
 | `VEYL_WORKSPACE_CACHE_MB` | Retention budget defaults to total VRAM / 64, clamped to 64-512 MiB. A nonnegative integer sets the budget in MiB | Backend creation and lane planning |
 | `VEYL_MAX_GATE_LANES` | A positive integer replaces [automatic lane sizing](architecture.md#batch-chunking) for rotation, key switching, and linear LWE within signed 32-bit kernel and grid bounds | Per call |
-| `VEYL_WORKSPACE_CACHE_GROUPS` | `8` workspace groups; secondary cap | Backend creation |
+| `VEYL_WORKSPACE_CACHE_GROUPS` | `64` workspace groups; secondary cap | Backend creation |
 | `VEYL_POOL_MAX_STREAMS` | `8` idle streams retained by `GPUMemoryPool` before LRU reclamation | Pool creation |
 | `VEYL_BATCH_SIZE` | `32` for transform batch helpers | Helper call |
 | `VEYL_BENCH_WARMUP` | Off; truthy value warms up transform-selection benchmarks | Benchmark call |
