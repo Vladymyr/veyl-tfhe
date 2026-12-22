@@ -8,7 +8,7 @@ import pytest
 from veyl_tfhe import *
 from veyl_tfhe.api_high_level import VirtualMachine
 from veyl_tfhe.api_low_level import bool_to_t32, t32_to_bool
-from utils import saved
+from utils import HostThread, saved
 
 
 @pytest.mark.parametrize('bits', [
@@ -44,10 +44,6 @@ def test_boolean_phase_decision(phases):
 
 @pytest.fixture
 def host_vm():
-    class HostThread:
-        array = staticmethod(numpy.empty)
-        to_device = staticmethod(numpy.asarray)
-
     return VirtualMachine(HostThread(), VeylCloudKey(VeylParameters(), None, None))
 
 

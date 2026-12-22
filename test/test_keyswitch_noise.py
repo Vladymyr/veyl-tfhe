@@ -7,11 +7,7 @@ from veyl_tfhe.lwe import LweKey, LweKeyswitchKey, LweParams
 from veyl_tfhe.random_numbers import DeterministicRNG, _rand_gaussian_torus32
 from veyl_tfhe.tgsw import TGswKey, TGswParams
 from veyl_tfhe.tlwe import TLweKey, TLweParams
-
-
-class HostThread:
-    array = staticmethod(numpy.empty)
-    to_device = staticmethod(numpy.asarray)
+from utils import HostThread
 
 
 def test_keyswitch_encryption_preserves_sampled_noise(monkeypatch):

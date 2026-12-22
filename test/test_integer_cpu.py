@@ -45,6 +45,7 @@ from veyl_tfhe.integer import (
     to_encoding,
     )
 from veyl_tfhe.numeric_functions import Torus32
+from utils import HostThread
 
 
 _Q = 1 << 32
@@ -672,28 +673,22 @@ def test_public_operand_errors():
 
 def _host_ciphertext(shape):
     params = VeylParameters(security_profile='integer-128').in_out_params
-    arrays = [numpy.zeros(shape + tail, dtype).view(_GettableArray) for tail, dtype in (
+    arrays = [numpy.zeros(shape + tail, dtype) for tail, dtype in (
         ((params.size,), numpy.int32), ((), numpy.int32), ((), numpy.float32))]
     return veyl_tfhe.LweSampleArray(params, *arrays)
-
-
-class _GettableArray(numpy.ndarray):
-    def get(self):
-        return numpy.asarray(self)
 
 
 @pytest.mark.parametrize('encoding, norm, width', [
     (Encoding.SIGNED, 1, 4), (Encoding.BOOLEAN, 2, 4), (Encoding.SIGNED, 0, None)])
 def test_bit_array_round_trip(encoding, norm, width):
-    thread = SimpleNamespace(to_device=lambda array: array.view(_GettableArray))
     data = BitArray(_host_ciphertext((3, 4)), encoding, l1_norm=norm, bit_width=width)
-    loaded = BitArray.loads(data.dumps(), thread)
+    loaded = BitArray.loads(data.dumps(), HostThread())
     assert (loaded.encoding, loaded.l1_norm, loaded.bit_width) == (encoding, norm, width)
     assert loaded.data == data.data
 
 
 def test_bit_array_rejects_other_data():
-    thread = SimpleNamespace(to_device=numpy.asarray)
+    thread = HostThread()
     ciphertext = _host_ciphertext((3,))
     with pytest.raises(ValueError, match='BitArray.dump'):
         BitArray.loads(ciphertext.dumps(), thread)

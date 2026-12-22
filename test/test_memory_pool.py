@@ -13,6 +13,7 @@ from veyl_tfhe.memory_management import GPUMemoryPool
 from veyl_tfhe.numeric_functions import Torus32
 from veyl_tfhe.polynomials import TorusPolynomialArray
 from veyl_tfhe.tlwe import TLweParams, TLweSampleArray
+from utils import PointerArray
 
 
 def _mock_buffer(ptr=None):
@@ -24,15 +25,9 @@ def _mock_buffer(ptr=None):
     return buf
 
 
-class _Pointed(np.ndarray):
-    @property
-    def data(self):
-        return type('Data', (), {'ptr': self.ctypes.data})()
-
-
-class _HostThread:
+class _PointerThread:
     def array(self, shape, dtype):
-        return np.empty(shape, dtype=dtype).view(_Pointed)
+        return np.empty(shape, dtype=dtype).view(PointerArray)
 
 
 class TestGPUMemoryPool:
@@ -102,7 +97,7 @@ class TestGPUMemoryPool:
 
 
 def test_pooled_view_and_zero_byte_buffer_isolation():
-    thr = _HostThread()
+    thr = _PointerThread()
     pool = GPUMemoryPool(thr, enable_prealloc=False)
     params = LweParams(16, 2**-20, 2**-10)
     with patch.object(lwe_module, 'cupy', np):
@@ -115,7 +110,7 @@ def test_pooled_view_and_zero_byte_buffer_isolation():
         other.b[...] = 0
         assert not np.shares_memory(view.b, other.b) and int(view.b[0]) == 7
 
-    pool2 = GPUMemoryPool(_HostThread(), enable_prealloc=False)
+    pool2 = GPUMemoryPool(_PointerThread(), enable_prealloc=False)
     empty = pool2.get_buffer(0)
     live = pool2.get_buffer(64)
     live[...] = 1
@@ -185,7 +180,7 @@ def test_keygen_scratch_releases_temporary_blocks_and_falls_back_on_oom(monkeypa
 
 @pytest.mark.parametrize('size', [1024, 128 * 1024])
 def test_active_stream_trims_only_completed_buffers(size):
-    pool = GPUMemoryPool(_HostThread(), pool_size_mb=1, enable_prealloc=False)
+    pool = GPUMemoryPool(_PointerThread(), pool_size_mb=1, enable_prealloc=False)
     stream = MagicMock()
     pool._current_stream = lambda: (stream, 0)
     event = stream.record.return_value

@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from veyl_tfhe.nvidia import _driver
+from utils import mock_cuda_graphs
 
 
 @pytest.fixture
@@ -89,11 +90,7 @@ def make_rotation_backend(monkeypatch):
         monkeypatch.setattr(tgsw, 'cupy', SimpleNamespace(cuda=SimpleNamespace(
             get_current_stream=lambda: SimpleNamespace(ptr=17),
             Stream=lambda **kwargs: SimpleNamespace(ptr=19))))
-        monkeypatch.setattr(tgsw.driver, 'cuStreamBeginCapture', Mock(return_value=(0,)))
-        monkeypatch.setattr(tgsw.driver, 'cuStreamEndCapture', Mock(return_value=(0, 20)))
-        monkeypatch.setattr(tgsw.driver, 'cuGraphInstantiate', Mock(return_value=(0, 21)))
-        monkeypatch.setattr(tgsw.driver, 'cuGraphDestroy', Mock(return_value=(0,)))
-        monkeypatch.setattr(tgsw.driver, 'cuGraphLaunch', Mock(return_value=(0,)))
+        mock_cuda_graphs(monkeypatch, tgsw.driver)
         monkeypatch.setenv('VEYL_NVIDIA_PROFILE', '0')
         set_enabled(False)
         return tgsw, backend, workspaces, key

@@ -23,6 +23,7 @@ from veyl_tfhe.nvidia.planner import estimate_cuda_fullstack_memory
 from veyl_tfhe.parameter_tuning import BALANCED_128, recommended_decomposition_parameters
 from veyl_tfhe.tgsw import TGswKey, TGswParams
 from veyl_tfhe.tlwe import TLweKey, TLweParams
+from utils import HostThread
 
 
 def _wrap_t32(values):
@@ -53,14 +54,6 @@ def test_removed_keyswitch_knobs_and_invalid_decomp_rejected():
 
 
 def test_naf_keyswitch_keygen_and_serialization_cpu(monkeypatch):
-    class HostArray(numpy.ndarray):
-        def get(self):
-            return numpy.asarray(self)
-
-    class HostThread:
-        array = staticmethod(lambda shape, dtype: numpy.empty(shape, dtype=dtype).view(HostArray))
-        to_device = staticmethod(lambda arr: numpy.asarray(arr).view(HostArray))
-
     def make_host_rng(seed):
         gen = numpy.random.default_rng(seed)
         return SimpleNamespace(

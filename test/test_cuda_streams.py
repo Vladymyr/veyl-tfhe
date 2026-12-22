@@ -4,7 +4,7 @@ from collections import OrderedDict
 from contextlib import nullcontext
 import gc
 from queue import Queue
-from threading import Event, Lock, RLock, Thread, get_native_id
+from threading import Event, Thread, get_native_id
 from types import SimpleNamespace
 from unittest.mock import Mock
 import _thread
@@ -21,6 +21,7 @@ from veyl_tfhe import gates, tgsw as tgsw_api
 from veyl_tfhe.memory_management import GPUMemoryPool
 from veyl_tfhe.nvidia import streams, tgsw
 from veyl_tfhe.tgsw import _nvidia_tgsw_backend
+from utils import PointerArray, mock_tgsw_backend
 
 
 class _MockEvent:
@@ -40,22 +41,12 @@ class _MockEvent:
         self.done = True
 
 
-class _MockBuffer(numpy.ndarray):
-    @property
-    def data(self):
-        return SimpleNamespace(ptr=self.ctypes.data)
-
-    @property
-    def device(self):
-        return nullcontext()
-
-
 def _mock_cupy(device_fn=None):
     return SimpleNamespace(
-        ndarray=_MockBuffer,
-        empty=lambda shape, dtype: numpy.empty(shape, dtype).view(_MockBuffer),
-        zeros=lambda shape, dtype: numpy.zeros(shape, dtype).view(_MockBuffer),
-        arange=lambda n, dtype: numpy.arange(n, dtype=dtype).view(_MockBuffer),
+        ndarray=PointerArray,
+        empty=lambda shape, dtype: numpy.empty(shape, dtype).view(PointerArray),
+        zeros=lambda shape, dtype: numpy.zeros(shape, dtype).view(PointerArray),
+        arange=lambda n, dtype: numpy.arange(n, dtype=dtype).view(PointerArray),
         uint64=numpy.uint64, uint32=numpy.uint32, int32=numpy.int32, int64=numpy.int64,
         cuda=SimpleNamespace(
             Device=device_fn or (lambda _: nullcontext()),
@@ -63,22 +54,10 @@ def _mock_cupy(device_fn=None):
 
 
 def _new_mock_backend(group_cap=2, byte_budget=2**30):
-    backend = object.__new__(tgsw.NvidiaTGswNTT)
-    backend.params = veyl_tfhe.VeylParameters(security_profile=None).tgsw_params
-    backend._workspace_lock = RLock()
-    backend._close_lock = Lock()
-    backend._workspace_cache = {}
-    backend._blind_rotate_workspace_cache = {}
-    backend._workspace_group_order = []
-    backend._workspace_group_events = {}
-    backend._retired_workspaces = []
-    backend._workspace_group_cap = group_cap
-    backend._workspace_byte_budget = byte_budget
-    backend._monolithic_blind_rotate_variant = '1024'
-    backend._coop_1024_tile_batch = 4
-    backend._device_id = 0
-    backend._closed = False
-    return backend
+    return mock_tgsw_backend(
+        group_cap=group_cap, byte_budget=byte_budget,
+        params=veyl_tfhe.VeylParameters(security_profile=None).tgsw_params,
+        _monolithic_blind_rotate_variant='1024', _coop_1024_tile_batch=4, _device_id=0)
 
 
 def test_stream_key_device_and_ptds_native_thread_identity(monkeypatch):
@@ -260,7 +239,7 @@ def test_explicit_device_selection_scopes_transform_and_gate(monkeypatch):
 
     # Dead idle streams are reclaimed by GPUMemoryPool._reap_and_reclaim.
     pool = GPUMemoryPool(
-        SimpleNamespace(array=lambda size, dtype: numpy.empty(size, dtype).view(_MockBuffer)),
+        SimpleNamespace(array=lambda size, dtype: numpy.empty(size, dtype).view(PointerArray)),
         enable_prealloc=False, max_cached_streams=8)
     dead_owner = (object(), None)
     monkeypatch.setattr(pool, '_current_stream', lambda: dead_owner)
@@ -293,7 +272,7 @@ def test_goldilocks_layout_fences_only_on_transition(monkeypatch):
         def synchronize(self):
             pytest.fail('A fourth, unrelated stream is waiting for host submission')
 
-    class KeyStorage(_MockBuffer):
+    class KeyStorage(PointerArray):
         device = Device()
 
     a, b, c = Stream(), Stream(), Stream()
@@ -340,7 +319,7 @@ def test_goldilocks_layout_fences_only_on_transition(monkeypatch):
 
 
 def test_pool_reclaims_idle_streams_and_bounds_storage(monkeypatch):
-    alloc = lambda size, dtype: numpy.empty(size, dtype).view(_MockBuffer)
+    alloc = lambda size, dtype: numpy.empty(size, dtype).view(PointerArray)
     pool = GPUMemoryPool(SimpleNamespace(array=alloc), enable_prealloc=False, max_cached_streams=8)
     owner = None
     monkeypatch.setattr(pool, '_current_stream', lambda: owner)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ctypes
-from threading import RLock, Thread
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,6 +11,7 @@ import numpy
 import pytest
 
 from veyl_tfhe._env import env_flag_enabled, env_flag_strict_on, env_int, env_mode_with_fallback
+from utils import mock_cuda_graphs, mock_tgsw_backend
 
 
 def test_env_helpers_respect_monkeypatch(monkeypatch):
@@ -108,34 +109,16 @@ def test_fast_device_scope_skips_redundant_set_device(monkeypatch):
 def _make_crt28_backend(monkeypatch):
     from veyl_tfhe.nvidia import tgsw
 
-    backend = tgsw.NvidiaTGswNTT.__new__(tgsw.NvidiaTGswNTT)
-    backend._device_id = None
-    backend._closed = False
-    backend._workspace_lock = RLock()
-    backend._workspace_cache = {}
-    backend._blind_rotate_workspace_cache = {}
-    backend._workspace_group_order = []
-    backend._workspace_group_events = {}
-    backend._retired_workspaces = []
-    backend._quarantined_groups = set()
-    backend._quarantined_workspaces = []
-    backend._workspace_group_cap = 8
-    backend._workspace_byte_budget = 2**30
-    backend._monolithic_blind_rotate_variant = '2048'
-    backend._use_monolithic_blind_rotate = True
-    backend._monolithic_chunk_size = 2
-    backend._grouped_2048_available = True
-    backend._grouped_2048_fused_available = True
-    backend._grouped_2048_crt28_available = True
-    backend._grouped256_2048_crt28_available = True
-    backend._coop_2048_crt28_tile_batch = 8
-    backend._sm_count = 16
-    backend.params = SimpleNamespace(
-        decomp_length=2, bs_log2_base=10, offset=0,
-        tlwe_params=SimpleNamespace(mask_size=1, polynomial_degree=2048),
-    )
-    backend._current_stream_key = lambda: ('null', 0)
-    backend._destroy_graph_state = Mock()
+    backend = mock_tgsw_backend(
+        group_cap=8, _device_id=None, _quarantined_groups=set(), _quarantined_workspaces=[],
+        _monolithic_blind_rotate_variant='2048', _use_monolithic_blind_rotate=True,
+        _monolithic_chunk_size=2, _grouped_2048_available=True, _grouped_2048_fused_available=True,
+        _grouped_2048_crt28_available=True, _grouped256_2048_crt28_available=True,
+        _coop_2048_crt28_tile_batch=8, _sm_count=16,
+        params=SimpleNamespace(
+            decomp_length=2, bs_log2_base=10, offset=0,
+            tlwe_params=SimpleNamespace(mask_size=1, polynomial_degree=2048)),
+        _current_stream_key=lambda: ('null', 0), _destroy_graph_state=Mock())
     monkeypatch.setattr(tgsw, 'validate_crt28_ntt2048_bounds', lambda _p: None)
     monkeypatch.setattr(tgsw, 'cupy', SimpleNamespace(
         ndarray=numpy.ndarray, int32=numpy.int32, uint64=numpy.uint64,
@@ -145,9 +128,7 @@ def _make_crt28_backend(monkeypatch):
             Stream=lambda **kwargs: SimpleNamespace(ptr=19),
         ),
     ))
-    for fn, ret in (('cuStreamBeginCapture', (0,)), ('cuStreamEndCapture', (0, 20)),
-                    ('cuGraphInstantiate', (0, 21)), ('cuGraphDestroy', (0,)), ('cuGraphLaunch', (0,))):
-        monkeypatch.setattr(tgsw.driver, fn, Mock(return_value=ret))
+    mock_cuda_graphs(monkeypatch, tgsw.driver)
     return tgsw, backend
 
 

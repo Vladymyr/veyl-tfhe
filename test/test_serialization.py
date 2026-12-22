@@ -11,8 +11,7 @@ from veyl_tfhe import VeylCloudKey, VeylParameters, VeylSecretKey
 from veyl_tfhe._serialization import load_array, load_object
 from veyl_tfhe.api_low_level import _check_cloud_key
 from veyl_tfhe.lwe import LweParams, LweSampleArray
-
-_HOST = SimpleNamespace(to_device=numpy.asarray, nvidia_backend=True)
+from utils import HostThread
 
 
 class _Call:
@@ -37,7 +36,7 @@ def test_file_cannot_call_functions(loader, position, tmp_path):
     header = params.in_out_params if loader is LweSampleArray else params
     objects = [header] * position + [_Call(open, str(target), 'w')]
     with pytest.raises(pickle.UnpicklingError, match='Unexpected type'):
-        loader.load(_stream(*objects), _HOST)
+        loader.load(_stream(*objects), HostThread())
     assert not target.exists()
 
 
@@ -55,7 +54,7 @@ def test_cached_pickle_extension_is_rejected():
 def test_numpy_noise_values():
     params = VeylParameters(security_profile=None, lwe_noise_stddev=numpy.float32(1e-5))
     key = numpy.zeros(params.in_out_params.size, numpy.int32)
-    assert VeylSecretKey.load(_stream(params, params.in_out_params, key), _HOST).params == params
+    assert VeylSecretKey.load(_stream(params, params.in_out_params, key), HostThread()).params == params
 
 
 @pytest.mark.parametrize('protocol', range(3, pickle.HIGHEST_PROTOCOL + 1))
@@ -101,7 +100,7 @@ def test_reject_changed_parameters(change):
     params = VeylParameters(security_profile=None)
     change(params)
     with pytest.raises(ValueError):
-        VeylSecretKey.load(_stream(params), _HOST)
+        VeylSecretKey.load(_stream(params), HostThread())
 
 
 @pytest.mark.parametrize('params', [
@@ -109,7 +108,7 @@ def test_reject_changed_parameters(change):
 def test_reject_ciphertext_parameters(params):
     arrays = [numpy.zeros((2, 4), numpy.int32), numpy.zeros(2, numpy.int32), numpy.zeros(2, numpy.float32)]
     with pytest.raises(ValueError, match='LweParams'):
-        LweSampleArray.load(_stream(params, *arrays), _HOST)
+        LweSampleArray.load(_stream(params, *arrays), HostThread())
 
 
 def test_stored_derived_values_are_ignored():
@@ -117,7 +116,7 @@ def test_stored_derived_values_are_ignored():
     expected = params.tgsw_params.base_powers.copy()
     params.tgsw_params.base_powers[:] = 0
     key = numpy.zeros(params.in_out_params.size, numpy.int32)
-    loaded = VeylSecretKey.load(_stream(params, params.in_out_params, key), _HOST)
+    loaded = VeylSecretKey.load(_stream(params, params.in_out_params, key), HostThread())
     numpy.testing.assert_array_equal(loaded.params.tgsw_params.base_powers, expected)
 
 

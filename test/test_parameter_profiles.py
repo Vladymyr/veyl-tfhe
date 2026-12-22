@@ -10,6 +10,7 @@ import pytest
 from veyl_tfhe import api_low_level
 from veyl_tfhe import Context, VeylCloudKey, VeylParameters, VeylSecretKey, make_key_pair
 from veyl_tfhe.parameter_tuning import BALANCED_128, CONSERVATIVE_128, SECURITY_PROFILES, TFHE_RS_165
+from utils import saved
 
 
 def test_published_profile_and_cache_identity():
@@ -141,11 +142,6 @@ def test_eligibility_example_prepares_profile_parameters(monkeypatch, tmp_path):
         assert calls[0].tgsw_params.tlwe_params.polynomial_degree == degree
 
 
-class _HostArray(numpy.ndarray):
-    def get(self):
-        return numpy.asarray(self)
-
-
 @pytest.mark.parametrize('profile,to_file', [
     (None, False),
     ('balanced-128', True),
@@ -196,7 +192,7 @@ def test_key_and_ciphertext_loaders_preserve_stored_parameters(monkeypatch, prof
 
     expected = VeylParameters(security_profile=profile)
     stored = pickle.loads(pickle.dumps(expected))
-    zeros = lambda shape, dtype=numpy.int32: numpy.zeros(shape, dtype).view(_HostArray)
+    zeros = lambda shape, dtype=numpy.int32: numpy.zeros(shape, dtype)
 
     params, tlwe = stored.in_out_params, stored.tgsw_params.tlwe_params
     secret = VeylSecretKey(stored, LweKey(params, zeros((params.size,))))
@@ -214,10 +210,10 @@ def test_key_and_ciphertext_loaders_preserve_stored_parameters(monkeypatch, prof
 
     def upload(array):
         assert current_device == 1
-        return array.view(_HostArray)
+        return array
 
     cloud_thread = SimpleNamespace(nvidia_backend=True, device_id=1, to_device=upload)
-    host_thread = SimpleNamespace(nvidia_backend=True, to_device=lambda array: array.view(_HostArray))
+    host_thread = SimpleNamespace(nvidia_backend=True, to_device=numpy.asarray)
 
     init = VeylParameters.__init__
 
@@ -232,13 +228,8 @@ def test_key_and_ciphertext_loaders_preserve_stored_parameters(monkeypatch, prof
     monkeypatch.setattr(api_low_level, '_check_cloud_key', lambda *args: None)
     for obj in (secret, cloud, ciphertext):
         thread = cloud_thread if obj is cloud else host_thread
-        if to_file:
-            stream = io.BytesIO()
-            obj.dump(stream)
-            stream.seek(0)
-            loaded = type(obj).load(stream, thread)
-        else:
-            loaded = type(obj).loads(obj.dumps(), thread)
+        load = type(obj).load if to_file else type(obj).loads
+        loaded = load(saved(obj, to_file), thread)
         assert current_device == 0
         expected_params = expected.in_out_params if obj is ciphertext else expected
         assert loaded.params == expected_params and hash(loaded.params) == hash(expected_params)

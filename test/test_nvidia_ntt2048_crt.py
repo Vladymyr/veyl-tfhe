@@ -45,6 +45,7 @@ from veyl_tfhe.nvidia.ntt2048_crt import (
 from veyl_tfhe.nvidia.config import RingConfig
 from veyl_tfhe.parameter_tuning import TFHE_RS_165
 from veyl_tfhe.tgsw_cpu import tgsw_polynomial_decomp_trf_reference
+from utils import mock_cuda_graphs
 
 
 def _exact_negacyclic_mul_z(a: numpy.ndarray, b: numpy.ndarray) -> numpy.ndarray:
@@ -306,9 +307,7 @@ def crt_dispatch_backend(monkeypatch):
         ndarray=type('_FakeCuPyArray', (), {}),
         cuda=SimpleNamespace(get_current_stream=lambda: SimpleNamespace(ptr=17),
                              Stream=lambda **kwargs: SimpleNamespace(ptr=19))))
-    for fn, ret in (('cuStreamBeginCapture', (0,)), ('cuStreamEndCapture', (0, 20)),
-                    ('cuGraphInstantiate', (0, 21)), ('cuGraphDestroy', (0,)), ('cuGraphLaunch', (0,))):
-        monkeypatch.setattr(tgsw.driver, fn, Mock(return_value=ret))
+    mock_cuda_graphs(monkeypatch, tgsw.driver)
     monkeypatch.setenv('VEYL_NVIDIA_PROFILE', '0')
     set_enabled(False)
     return tgsw, backend, workspaces, key

@@ -20,21 +20,12 @@ from veyl_tfhe._deferred_cleanup import DeferredCleanup
 from veyl_tfhe.experimental import multibit
 from veyl_tfhe.memory_management import GPUMemoryPool, record_pooled_sample_use
 from veyl_tfhe.nvidia import key_layout, ntt, primitives, streams, tgsw
+from utils import PointerArray as Buffer, mock_tgsw_backend
 
 
 # ---------------------------------------------------------------------------
 # Shared lightweight CUDA / stream / device / pool / backend mocks
 # ---------------------------------------------------------------------------
-
-class Buffer(numpy.ndarray):
-    @property
-    def data(self):
-        return SimpleNamespace(ptr=self.ctypes.data)
-
-    @property
-    def device(self):
-        return nullcontext()
-
 
 def array(shape, dtype=numpy.int32):
     return numpy.empty(shape, dtype).view(Buffer)
@@ -144,18 +135,8 @@ class PoolSchedule:
 
 
 def new_backend(cap=1, budget=2**30, *, device_id=None, with_tables=False):
-    backend = object.__new__(tgsw.NvidiaTGswNTT)
+    backend = mock_tgsw_backend(group_cap=cap, byte_budget=budget)
     backend._self_ref = weakref.ref(backend)
-    backend._closed = False
-    backend._close_lock = Lock()
-    backend._workspace_cache = {}
-    backend._blind_rotate_workspace_cache = {}
-    backend._workspace_group_order = []
-    backend._workspace_group_cap = cap
-    backend._workspace_byte_budget = budget
-    backend._workspace_lock = RLock()
-    backend._workspace_group_events = {}
-    backend._retired_workspaces = []
     if device_id is not None:
         backend._device_id = int(device_id)
     if with_tables:
