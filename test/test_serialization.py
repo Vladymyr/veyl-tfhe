@@ -41,15 +41,17 @@ def test_file_cannot_call_functions(loader, position, tmp_path):
     assert not target.exists()
 
 
-def test_cached_pickle_extension_is_rejected():
-    copyreg.add_extension(os.getcwd.__module__, 'getcwd', 240)
+@pytest.mark.parametrize('code', [240, 256, 65536])
+def test_cached_pickle_extension_is_rejected(code):
+    copyreg.add_extension(os.getcwd.__module__, 'getcwd', code)
     try:
         data = pickle.dumps(os.getcwd)
         assert pickle.loads(data) is os.getcwd  # fills the cache
         with pytest.raises(pickle.UnpicklingError, match='Unexpected type'):
             load_object(io.BytesIO(data))
+        assert copyreg._extension_cache[code] is os.getcwd
     finally:
-        copyreg.remove_extension(os.getcwd.__module__, 'getcwd', 240)
+        copyreg.remove_extension(os.getcwd.__module__, 'getcwd', code)
 
 
 def test_numpy_noise_values():
@@ -157,6 +159,30 @@ def test_reject_missing_fields(owner, field):
     params = VeylParameters(security_profile=None)
     delattr(operator.attrgetter(owner)(params) if owner else params, field)
     with pytest.raises(ValueError, match=f'Invalid .*: {field}'):
+        load_object(_stream(params))
+
+
+@pytest.mark.parametrize('name', ['unexpected', '__setstate__', '_effective_values'])
+def test_reject_extra_parameter_fields(name):
+    params = VeylParameters()
+    setattr(params, name, 1)
+    with pytest.raises(ValueError, match='VeylParameters'):
+        load_object(_stream(params))
+
+
+@pytest.mark.parametrize('value', [None, False, '2', (2,), 0, -1])
+def test_check_decomposition_before_arithmetic(value):
+    params = VeylParameters().tgsw_params
+    params.decomp_length = value
+    with pytest.raises(ValueError, match='Invalid TGswParams'):
+        load_object(_stream(params))
+
+
+@pytest.mark.parametrize('powers', [numpy.zeros(2, numpy.float64), numpy.zeros((2, 1), numpy.int32)])
+def test_reject_invalid_base_powers(powers):
+    params = VeylParameters().tgsw_params
+    params.base_powers = powers
+    with pytest.raises(ValueError, match='Invalid TGswParams'):
         load_object(_stream(params))
 
 

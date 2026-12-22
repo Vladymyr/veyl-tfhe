@@ -5,12 +5,12 @@ The unpickler creates only records of what the file describes. Arrays and
 parameter objects are built from these records afterwards, from checked values.
 """
 
-import copyreg
 import io
 import math
 import os
 import pickle
 import re
+import struct
 
 import numpy
 
@@ -46,7 +46,8 @@ def _build_dtype(record):
 
 
 def _build_array(data, dtype, shape, fortran):
-    if not isinstance(data, (bytes, bytearray)) or not all(type(n) is int and n >= 0 for n in shape):
+    if (type(shape) is not tuple or not isinstance(data, (bytes, bytearray))
+            or not all(type(n) is int and n >= 0 for n in shape)):
         raise ValueError("Invalid array in a key or ciphertext file")
     if len(data) != math.prod(shape) * dtype.itemsize:
         raise ValueError("The array data in the file does not match its shape")
@@ -97,19 +98,23 @@ class _Parameters(_Record):
     """Base class for records of parameter objects. ``fields`` has a check or a type for each field."""
 
     __slots__ = ()
+    derived = frozenset()
 
     def build(self, plain):
         cls = self.parameter_type()
-        values = {name: plain(value) for name, value in self.state.items()}
+        if type(self.state) is not dict or self.state.keys() - self.fields.keys() - self.derived:
+            raise ValueError(f"Invalid fields for {cls.__name__} in a key or ciphertext file")
+        values = {}
         for name, check in self.fields.items():
-            value = values.get(name)
+            value = plain(self.state.get(name))
             if not (type(value).__name__ == check if isinstance(check, str) else check(value)):
                 raise ValueError(f"Invalid {cls.__name__} in a key or ciphertext file: {name}")
+            values[name] = value
+        return self.construct(cls, values)
+
+    def construct(self, cls, values):
         params = object.__new__(cls)
-        if hasattr(params, '__setstate__'):
-            params.__setstate__(values)
-        else:
-            params.__dict__.update(values)
+        params.__dict__.update(values)
         return params
 
 
@@ -137,6 +142,7 @@ class _TLweParams(_Parameters):
 
 class _TGswParams(_Parameters):
     __slots__ = ()
+    derived = {'offset'}
     fields = {
         'tlwe_params': 'TLweParams', 'decomp_length': _is_size, 'bs_log2_base': _is_size,
         'base_powers': 'ndarray'}
@@ -146,11 +152,16 @@ class _TGswParams(_Parameters):
         from .tgsw import TGswParams
         return TGswParams
 
-    def build(self, plain):
+    def construct(self, cls, values):
         # TGswParams computes powers of these values.
-        if self.state['decomp_length'] * self.state['bs_log2_base'] > 32:
+        powers = values['base_powers']
+        if (values['decomp_length'] * values['bs_log2_base'] > 32
+                or powers.dtype != numpy.int32 or powers.shape != (values['decomp_length'],)):
             raise ValueError("Invalid TGswParams in a key or ciphertext file")
-        return super().build(plain)
+        # Keep the stored powers for the cloud key consistency check.
+        params = super().construct(cls, values)
+        params._set_offset()
+        return params
 
 
 class _VeylParameters(_Parameters):
@@ -178,7 +189,11 @@ for _core in ('numpy.core', 'numpy._core'):  # NumPy 1 and NumPy 2
     _RECORDS[_core + '.numeric', '_frombuffer'] = _BufferArray
 
 
-class _Unpickler(pickle.Unpickler):
+class _Unpickler(pickle._Unpickler):
+    # Only the Python implementation lets us reject EXT opcodes before they
+    # consult the process-wide cache, which other threads can populate.
+    def get_extension(self, code):
+        raise pickle.UnpicklingError("Unexpected type extension in a key or ciphertext file")
 
     def find_class(self, module, name):
         try:
@@ -221,12 +236,10 @@ def open_source(source):
 
 def load_object(file_obj):
     """Read the next object. Only parameters, arrays and plain Python values are allowed."""
-    # Cached extension codes would bypass find_class.
-    copyreg.clear_extension_cache()
     unpickler = _Unpickler(file_obj)
     try:
         return _build(unpickler.load())
-    except (AttributeError, LookupError, OverflowError, TypeError) as error:
+    except (AttributeError, LookupError, OverflowError, TypeError, struct.error) as error:
         raise ValueError("Invalid key or ciphertext file") from error
 
 
