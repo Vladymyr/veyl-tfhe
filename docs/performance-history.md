@@ -3,7 +3,8 @@
 ## Run conditions
 
 The benchmarks ran on 2026-12-03 with the library and benchmark code released
-as 0.1.0.
+as 0.1.0. The second table of integer operations ran on 2026-12-22 with the
+code of 0.6.0 under the same conditions, except for the idle temperature.
 
 - Hardware included an NVIDIA GeForce GTX 1650 Ti laptop GPU (4 GiB VRAM,
   16 SMs, 50 W power limit) and an Intel Core i5-10300H (4 cores / 8 threads).
@@ -66,20 +67,33 @@ Each row uses an independent key set, so rows are unpaired absolute baselines.
 
 Unsigned integer operations use signed-bit encoding on both operands and outputs
 under `integer-128`. Batch 1 dispatches to `2048_coop2_fused_crt28` and batch 32
-to `2048_grouped256_fused_crt28`. For `lt`, automatic circuit selection picks
-the lower-depth prefix tree at batch 1 and ripple comparison at batch 32.
+to `2048_grouped256_fused_crt28`.
 Per-lane time is `median_ms / batch`. [Raw data](evidence/integer-128-timing.json)
 
 | Operation | Batch 1 (ms) | B1 PBS/lane | B1 waves | Batch 32 (ms) | B32 ms/lane | B32 PBS/lane | B32 waves |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 8-bit `add` | 78.30 | 15 | 8 | 528.15 | 16.50 | 15 | 8 |
 | 8-bit `sub` | 78.41 | 15 | 8 | 528.75 | 16.52 | 15 | 8 |
-| 8-bit `lt` | 55.09 | 26 | 4 | 287.56 | 8.99 | 8 | 8 |
 | 8-bit `eq` | 34.49 | 12 | 3 | 417.20 | 13.04 | 12 | 3 |
 | 8-bit `mul-low` | 164.68 | 85 | 8 | 2921.73 | 91.30 | 85 | 8 |
 | 8-bit `mul-full` | 310.31 | 176 | 15 | 6026.84 | 188.34 | 176 | 15 |
 | 16-bit `add` | 156.41 | 31 | 16 | 1089.04 | 34.03 | 31 | 16 |
-| 16-bit `lt` | 95.06 | 57 | 5 | 569.43 | 17.79 | 16 | 16 |
+
+Comparisons, one public value for the whole batch (100), and squares. Automatic
+circuit selection for `lt` picks the prefix tree up to batch 4 and ripple
+comparison above it. In 0.5.0, `lt` at batch 1 took 55 ms (8-bit) and 95 ms
+(16-bit), and the other operations used the circuits for two encrypted operands.
+[Raw data](evidence/integer-128-public-timing.json)
+
+| Operation | Batch 1 (ms) | B1 PBS/lane | B1 waves | Batch 32 (ms) | B32 ms/lane | B32 PBS/lane | B32 waves |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8-bit `lt` | 42.49 | 12 | 4 | 283.75 | 8.87 | 8 | 8 |
+| 16-bit `lt` | 65.44 | 27 | 5 | 576.99 | 18.03 | 16 | 16 |
+| 8-bit `lt`, public | 29.82 | 5 | 3 | 175.23 | 5.48 | 5 | 3 |
+| 8-bit `eq`, public | 20.42 | 4 | 2 | 140.67 | 4.40 | 4 | 2 |
+| 8-bit `min`, public | 42.13 | 13 | 4 | 448.67 | 14.02 | 13 | 4 |
+| 8-bit `mul-low`, public | 31.34 | 8 | 3 | 278.81 | 8.71 | 8 | 3 |
+| 8-bit `mul-low`, square | 89.37 | 33 | 7 | 1139.59 | 35.61 | 33 | 7 |
 
 ## Device memory
 

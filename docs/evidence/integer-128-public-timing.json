@@ -1,0 +1,854 @@
+{
+  "schema_version": 1,
+  "status": "complete",
+  "started_at_utc": "2026-12-22T16:42:30.216826+00:00",
+  "source_commit": {
+    "command": [
+      "git",
+      "rev-parse",
+      "HEAD"
+    ],
+    "returncode": 0,
+    "stdout": "e6f54a87fe49cfb9ac52b566ff67e0e2b4d0ffab",
+    "stderr": ""
+  },
+  "source_status": {
+    "command": [
+      "git",
+      "status",
+      "--porcelain"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "source_files_sha256": {
+    "pyproject.toml": "eca05054ae2028916f3dc0855b26e8d47376111ee4ddf3ef135727793b6977e9",
+    "benchmarks/benchmark_integer.py": "2e10f4c9b58fa92e7c4a022fa165cb94ec47cef56d789e4b231ba60d257b8263",
+    "veyl_tfhe/__init__.py": "01351d96db0f876793cf98480ba6f14450cd1c81468acc8edbf9037d5f83c040",
+    "veyl_tfhe/_deferred_cleanup.py": "4db9f55bc1908f38474686c376807f1ad689d6dace3248ad32bdf306ef1a12d9",
+    "veyl_tfhe/_env.py": "c63eb6877bb47b85713044765282a4708b31c8ae6b81b9e166dc6a02db2c5d05",
+    "veyl_tfhe/_keygen.py": "bb08b5722cdc6ddec2f2db5ea81be19b67612d8978a3f9f90c7ed615182855ec",
+    "veyl_tfhe/_serialization.py": "81883ea95440af5cce1a68fa575c1a2ad62a29c1c194aba8305b4d00851e8b50",
+    "veyl_tfhe/api_high_level.py": "94cef60e2682e22286b95b8521b5b7a99881dc82fdee50ced22c2cb8d7664d3a",
+    "veyl_tfhe/api_low_level.py": "f77ba29ce84135362163e49df2da26aed6d1670f7b59c1b14d8cd84e811fdb4f",
+    "veyl_tfhe/bootstrap.py": "72517031ed0e75c561e3bd50e578cda877436a8511500bf5fba2d63fd67019cf",
+    "veyl_tfhe/cpu_client.py": "d1323e9776191012e2703f584bae21cfdd0fbc63551bac352f51e84c72f0157f",
+    "veyl_tfhe/cuda_env.py": "c06ada4509f6581ead84c9f04bcea1bfb929d8266a16f388266ba8c9d25b1a25",
+    "veyl_tfhe/experimental/__init__.py": "376bd93c30bc215cc3143668c797c3f665715feef7cc7222aa19f4d75c79f5e2",
+    "veyl_tfhe/experimental/multibit.py": "62dc3d2a7fe239adaefd3a5fd8e6289ec40a29674890cf2ecb0a846a1826a053",
+    "veyl_tfhe/gates.py": "4cf3d0bc49d87efae080836651fabe3f3733e431b2570490c6dd600a65c76f7b",
+    "veyl_tfhe/integer.py": "15f4eb1614c1cb3e75df2a117c306ba9b816d52e982187bbb22e6e6651921aa0",
+    "veyl_tfhe/lwe.py": "b5191efefad233eee1a25f112ee44cc49a2ac5d89ef5bb2b0f79bf67ffc83caf",
+    "veyl_tfhe/lwe_cpu.py": "430c81b0a20b2029e098184cbbaa1c67b05bb8b402a6ff014f75bc162198baef",
+    "veyl_tfhe/memory_management.py": "7ee5d17269bbc6e986ce5443cbf6b687450df66c1b095eb8c826946ba07094a0",
+    "veyl_tfhe/numeric_functions.py": "689a5f211806d5473b4f950689259e7f8f61c6d33a9f4c1ef749f5a91bdb684d",
+    "veyl_tfhe/numeric_functions_cpu.py": "221f72b7e0b3ab64735e4edea91b37849352ebe45465f4e584ac80f6a721352c",
+    "veyl_tfhe/nvidia/__init__.py": "4ea758974a5d3a7f17e3a98963df0e0d6860c66b7d6bfcf5007ddb265a23740c",
+    "veyl_tfhe/nvidia/_driver.py": "2bcf3530acdceb5dd31a060fa4adcae2d2c4b5de7a7670b4169e419c80be10f7",
+    "veyl_tfhe/nvidia/_workspace.py": "4ebd4d3409eb431594b48f10df46e091fad60dd19dccd1647841bceafc4e739b",
+    "veyl_tfhe/nvidia/config.py": "c72962218df0eb46198f431f9a5310949beb9869fba16b4b0672681aa2a12795",
+    "veyl_tfhe/nvidia/fft.py": "f0dc1dd8a6167ae271533d1c300375465b2117bbfa4604c85aa5368a2828ba60",
+    "veyl_tfhe/nvidia/field_arithmetic.py": "6dd7179241445935740ce2fe2fa9baf88d0210efc63666a5f71496165fb3086d",
+    "veyl_tfhe/nvidia/key_layout.py": "8c5841a8dc16d21e6839b60805d4bb78e67751f1f52dba759caeef7fc45eb951",
+    "veyl_tfhe/nvidia/naf.py": "f1337620b79372f82d13ac80791cc0e0d790b9bee637aacc11cf6ae26f4c4cec",
+    "veyl_tfhe/nvidia/ntt.py": "a18d34aae1f1dadb0403b7f84364c160783f5dd042012ca33edb410b3f541fe0",
+    "veyl_tfhe/nvidia/ntt1024_core.py": "d57a36d0c85a5071dca4f6494c498ace967fd86fc5f357496182b9456eb60ad8",
+    "veyl_tfhe/nvidia/ntt2048_core.py": "7eda587f559780bdad2633af43ac30ab4fa962501a734bff3b1be9507c8c1d08",
+    "veyl_tfhe/nvidia/ntt2048_crt.py": "6ba995b9be2a6c5fbd5080f5d7351e067cc810953079bc0ee269718ab3874950",
+    "veyl_tfhe/nvidia/ntt_large_core.py": "27235e7305b8006db7e08337d887525911d13f4ea7b8f6aee86983491c394ce7",
+    "veyl_tfhe/nvidia/planner.py": "ba6ea73048d5544e763f670ba7269e150274eb0245718b0e96d2d75531f9cfd4",
+    "veyl_tfhe/nvidia/primitives.py": "10d2a8c7b7518d2d5cd12d37109d6734394b07a1c5ab2a3563f2c3b293813ab4",
+    "veyl_tfhe/nvidia/profiling.py": "3caf2228e8c488243c66764d21967bc61ebeaa010c310df667852324f8d2275b",
+    "veyl_tfhe/nvidia/runtime.py": "2853546e157a7a221cd7c17f5fb0d9acff36ec83ab3d70dd1f94099a8bd9dce3",
+    "veyl_tfhe/nvidia/seeded_keyswitch.py": "257afe9fa9b204b62b65c4b7683232943f04ebed232b73de06163d3babb5b306",
+    "veyl_tfhe/nvidia/streams.py": "14abc96a2c290f39e95d371ded33650a6c99ec26f8e390a2d9d26ebbe76fd473",
+    "veyl_tfhe/nvidia/tgsw.py": "48a1a3c4329ceacb8cf248c67d31885c35c483b70e0eb1e4bc225ce9e9735821",
+    "veyl_tfhe/nvidia/thread.py": "66d08280120254b49821d7be08f2c5864ef0c349bb5992e98233e54f8593caec",
+    "veyl_tfhe/operators_integer.py": "25a30022f65d59a683ef018b0ac9b14bd0c504cba4129b8d194cd9512593f05c",
+    "veyl_tfhe/parameter_tuning.py": "8f9ead75c84a93c4dac6ee9dd94fb0b4518e5817da006f9211c564bd9316ff3a",
+    "veyl_tfhe/performance.py": "c3dad1ff16f9066c391228c6baa7ccd00a30e2843b0861220c667720c56c080b",
+    "veyl_tfhe/polynomial_transform.py": "14e6a0eaf6daeb46f8ca552e0d6147130b7de72e4dbce90c205c0edbce550980",
+    "veyl_tfhe/polynomial_transform_fft.py": "dd170518e362f02aedc92bb8c61a1639e62d1cccb1c7bc649225622292476b0b",
+    "veyl_tfhe/polynomial_transform_ntt.py": "5adf39f1c78446b883c23057b0e677b16e6064c8681c5656d5b47671b860fd43",
+    "veyl_tfhe/polynomials.py": "dfedb58f9f22aad6e9391b0a7ace59e74d454dd050e567832743fb2d53ac6bf8",
+    "veyl_tfhe/polynomials_cpu.py": "732dc424356d7c4bb96f4813c8ce6f8df3d9dc0862b4fc1dc011714a7a858846",
+    "veyl_tfhe/random_numbers.py": "6f1ed73faad32a5e695b03248078c31d27561d242af7b1a71de3b709e37de54d",
+    "veyl_tfhe/tgsw.py": "49c1dbffa9db382a085976b5d0d7351b9d68f2ac32e360bbf1168b1955b89806",
+    "veyl_tfhe/tgsw_cpu.py": "5d078a35c12a8a04e5b06c2eb33a2ce11e20fcfba1d26daffab308f8c9b26a03",
+    "veyl_tfhe/tlwe.py": "7b5802e034fcb15af496b4075a92934d96edf47362d9dcf8b0bd612997c59513",
+    "veyl_tfhe/tlwe_cpu.py": "8a56aa341df0667a7a8375786766337eb2c3658a8cd0934e986f9cd5a2fcd217",
+    "veyl_tfhe/transform/__init__.py": "d33c47d2586cc42e07b2018da577bdcb63e40d1b28a6215992f6fc259052a5fa",
+    "veyl_tfhe/transform/batch.py": "c7f198a81942b9c4507f4f38a9df3ef0fc5cbc7496bfe24430f3ec77038dd3fc",
+    "veyl_tfhe/transform/fft.py": "fb9839ccc68307b138cfc05b6f014cb92ec039a04ab7c7ce6de6d7e8b73f9374",
+    "veyl_tfhe/transform/ntt.py": "56b472cdf9ee50d79fee8b144eee014ea80c567ba0097d5c91f4cc53f4ea2ab8",
+    "veyl_tfhe/transform/ntt_cpu.py": "5a0add9b5a825b4ddb6ed0b839a4325da92d87b5f549f28a75e89e832356ce35",
+    "veyl_tfhe/transform_bench.py": "bce4ac2e06c86d7329bc48acc210f6d3b74512b5f25ce4c71a575656f689c8bf",
+    "veyl_tfhe/utils.py": "256cd86b03dc8d5ea24ac07ec7c0e45d91f142ddbb6addc67d20a6ddec94a81d",
+    "benchmarks/benchmark_cuda_gates.py": "c1d6a4b39767e4e56d4e03b7afebfd035966b36b2b2955d36c50b0c41bff2161",
+    "benchmarks/check_noise.py": "18e6fb60255408314f47a2cb224c8a4dec5724c9bfb3ba66f444f9c279b52037",
+    "benchmarks/profile_gate_stages.py": "7796b289542586b7c188d157a6d0b10f18ff1ede2e994cbdeb2b92b2576be4d8"
+  },
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "platform": "Linux-7.0.0-42-generic-x86_64-with-glibc2.39",
+  "packages": {
+    "numpy": "2.5.0",
+    "cupy-cuda12x": "14.1.1",
+    "cuda-bindings": "13.2.0",
+    "nvidia-cuda-nvrtc-cu12": "12.9.86"
+  },
+  "executable": ".venv/bin/python",
+  "arguments": {
+    "security_profile": "integer-128",
+    "batches": [
+      1,
+      32
+    ],
+    "operations": [
+      "lt",
+      "lt-public",
+      "eq-public",
+      "min-public",
+      "mul-public",
+      "square"
+    ],
+    "warmups": 2,
+    "warmup_seconds": 5.0,
+    "iterations": 5,
+    "memory_fraction": 0.9,
+    "reserved_memory_mb": 512,
+    "seed": 3411,
+    "output": "artifacts/release-0.6.0/integer-timing.json"
+  },
+  "environment": {
+    "VEYL_NVIDIA_PROFILE": null,
+    "VEYL_NVIDIA_LOG": null,
+    "VEYL_NVIDIA_FUSED_GATE_PHASES": null,
+    "VEYL_NVIDIA_DIRECT_ACCUMULATOR": null,
+    "VEYL_NVIDIA_COOP_BLIND_ROTATE": null,
+    "VEYL_MONOLITHIC_CHUNK_SIZE": null,
+    "VEYL_NVIDIA_FUSED_LARGE_NTT": null,
+    "VEYL_NVIDIA_COOP_LARGE": null,
+    "VEYL_WORKSPACE_CACHE_MB": null,
+    "VEYL_WORKSPACE_CACHE_GROUPS": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "VEYL_NVIDIA_GROUPED_2048": null,
+    "VEYL_NVIDIA_COOP_2048": null,
+    "VEYL_NVIDIA_NTT2048_FIELD": null
+  },
+  "security_profile": "integer-128",
+  "parameters": {
+    "degree": 2048,
+    "lwe_dimension": 1088,
+    "tlwe_dimension": 2048,
+    "modulus": 4294967296,
+    "secret_distribution": "binary",
+    "lwe_noise_stddev_torus": 2.6973983046972182e-06,
+    "tlwe_noise_stddev_torus": 9.313225746198247e-10,
+    "bootstrap_decomp_length": 2,
+    "bootstrap_log2_base": 10,
+    "keyswitch_decomp_length": 16
+  },
+  "encoding": "signed",
+  "rng": "SecureRNG keys; seeded numpy plaintexts",
+  "method": {
+    "keygen": "SecureRNG; plaintext seed does not seed keys; key generation and encryption outside timing",
+    "timing": "host wall clock around operation call and synchronization; decryption is outside timing",
+    "verification": "every warmup and timed output decrypted",
+    "limits": "One device; no rare-failure estimate."
+  },
+  "rows": [
+    {
+      "operation": "lt",
+      "width": 8,
+      "batch": 1,
+      "host_ms": {
+        "min": 41.68715599735151,
+        "median": 42.48928300148691,
+        "p90": 42.90025199952652,
+        "samples": [
+          41.68715599735151,
+          42.2042309983226,
+          42.48928300148691,
+          42.76566000044113,
+          42.90025199952652
+        ]
+      },
+      "ms_per_lane": 42.48928300148691,
+      "lanes_per_second": 23.535346547622492,
+      "pbs_per_lane": 12,
+      "waves": 4,
+      "circuit_stats": {
+        "pbs_calls": 4,
+        "pbs_per_lane": 12,
+        "waves": [
+          7,
+          3,
+          1,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 115,
+        "wall_seconds": 5.033615581996855
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative"
+      }
+    },
+    {
+      "operation": "lt-public",
+      "width": 8,
+      "batch": 1,
+      "host_ms": {
+        "min": 29.744324998318916,
+        "median": 29.822874999808846,
+        "p90": 30.089403000602033,
+        "samples": [
+          29.744324998318916,
+          29.822874999808846,
+          29.761041998426663,
+          30.089403000602033,
+          29.906419000326423
+        ]
+      },
+      "ms_per_lane": 29.822874999808846,
+      "lanes_per_second": 33.531307763131814,
+      "pbs_per_lane": 5,
+      "waves": 3,
+      "circuit_stats": {
+        "pbs_calls": 3,
+        "pbs_per_lane": 5,
+        "waves": [
+          3,
+          1,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 166,
+        "wall_seconds": 5.018767642999592
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative"
+      }
+    },
+    {
+      "operation": "eq-public",
+      "width": 8,
+      "batch": 1,
+      "host_ms": {
+        "min": 20.352240000647726,
+        "median": 20.419451997440774,
+        "p90": 20.55166799982544,
+        "samples": [
+          20.443482000700897,
+          20.416762999957427,
+          20.352240000647726,
+          20.55166799982544,
+          20.419451997440774
+        ]
+      },
+      "ms_per_lane": 20.419451997440774,
+      "lanes_per_second": 48.97291073851212,
+      "pbs_per_lane": 4,
+      "waves": 2,
+      "circuit_stats": {
+        "pbs_calls": 2,
+        "pbs_per_lane": 4,
+        "waves": [
+          3,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 241,
+        "wall_seconds": 5.016027132001909
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative"
+      }
+    },
+    {
+      "operation": "min-public",
+      "width": 8,
+      "batch": 1,
+      "host_ms": {
+        "min": 41.676934000861365,
+        "median": 42.1261580013379,
+        "p90": 42.94072199991206,
+        "samples": [
+          41.676934000861365,
+          42.048890001751715,
+          42.1261580013379,
+          42.660197999794036,
+          42.94072199991206
+        ]
+      },
+      "ms_per_lane": 42.1261580013379,
+      "lanes_per_second": 23.738219848300446,
+      "pbs_per_lane": 13,
+      "waves": 4,
+      "circuit_stats": {
+        "pbs_calls": 4,
+        "pbs_per_lane": 13,
+        "waves": [
+          3,
+          1,
+          1,
+          8
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 118,
+        "wall_seconds": 5.040939193997474
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative"
+      }
+    },
+    {
+      "operation": "mul-public",
+      "width": 8,
+      "batch": 1,
+      "host_ms": {
+        "min": 31.229710002662614,
+        "median": 31.338692002464086,
+        "p90": 31.368874002509983,
+        "samples": [
+          31.368874002509983,
+          31.347946998721454,
+          31.287180998333497,
+          31.338692002464086,
+          31.229710002662614
+        ]
+      },
+      "ms_per_lane": 31.338692002464086,
+      "lanes_per_second": 31.90943642195955,
+      "pbs_per_lane": 8,
+      "waves": 3,
+      "circuit_stats": {
+        "pbs_calls": 3,
+        "pbs_per_lane": 8,
+        "waves": [
+          5,
+          2,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 158,
+        "wall_seconds": 5.02558872499867
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative"
+      }
+    },
+    {
+      "operation": "square",
+      "width": 8,
+      "batch": 1,
+      "host_ms": {
+        "min": 88.72559999872465,
+        "median": 89.37307400265126,
+        "p90": 90.14483600185486,
+        "samples": [
+          89.27510400098981,
+          89.37307400265126,
+          89.73123900068458,
+          88.72559999872465,
+          90.14483600185486
+        ]
+      },
+      "ms_per_lane": 89.37307400265126,
+      "lanes_per_second": 11.189052308644266,
+      "pbs_per_lane": 33,
+      "waves": 7,
+      "circuit_stats": {
+        "pbs_calls": 7,
+        "pbs_per_lane": 33,
+        "waves": [
+          12,
+          9,
+          5,
+          2,
+          2,
+          2,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 56,
+        "wall_seconds": 5.044950068000617
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative"
+      }
+    },
+    {
+      "operation": "lt",
+      "width": 16,
+      "batch": 1,
+      "host_ms": {
+        "min": 64.99762699968414,
+        "median": 65.43771300130174,
+        "p90": 66.37693000084255,
+        "samples": [
+          65.96942599935574,
+          66.37693000084255,
+          65.43771300130174,
+          64.99762699968414,
+          65.3958570001123
+        ]
+      },
+      "ms_per_lane": 65.43771300130174,
+      "lanes_per_second": 15.281707659619876,
+      "pbs_per_lane": 27,
+      "waves": 5,
+      "circuit_stats": {
+        "pbs_calls": 5,
+        "pbs_per_lane": 27,
+        "waves": [
+          15,
+          7,
+          3,
+          1,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 76,
+        "wall_seconds": 5.000755474000471
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_coop2_fused_crt28",
+        "last_blind_rotate_mode": "cooperative"
+      }
+    },
+    {
+      "operation": "lt",
+      "width": 8,
+      "batch": 32,
+      "host_ms": {
+        "min": 283.5088749998249,
+        "median": 283.75144800156704,
+        "p90": 284.1272500008927,
+        "samples": [
+          283.582469997782,
+          283.75144800156704,
+          283.7858899983985,
+          284.1272500008927,
+          283.5088749998249
+        ]
+      },
+      "ms_per_lane": 8.86723275004897,
+      "lanes_per_second": 112.77475489683943,
+      "pbs_per_lane": 8,
+      "waves": 8,
+      "circuit_stats": {
+        "pbs_calls": 8,
+        "pbs_per_lane": 8,
+        "waves": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 18,
+        "wall_seconds": 5.115356471000268
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph"
+      }
+    },
+    {
+      "operation": "lt-public",
+      "width": 8,
+      "batch": 32,
+      "host_ms": {
+        "min": 174.772660000599,
+        "median": 175.22819499936304,
+        "p90": 175.3276579984231,
+        "samples": [
+          175.26694700063672,
+          175.22819499936304,
+          174.772660000599,
+          175.3276579984231,
+          175.13719600174227
+        ]
+      },
+      "ms_per_lane": 5.475881093730095,
+      "lanes_per_second": 182.6190128826946,
+      "pbs_per_lane": 5,
+      "waves": 3,
+      "circuit_stats": {
+        "pbs_calls": 3,
+        "pbs_per_lane": 5,
+        "waves": [
+          3,
+          1,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 29,
+        "wall_seconds": 5.1065463020022435
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph"
+      }
+    },
+    {
+      "operation": "eq-public",
+      "width": 8,
+      "batch": 32,
+      "host_ms": {
+        "min": 140.31806400089408,
+        "median": 140.66541799911647,
+        "p90": 141.20076700055506,
+        "samples": [
+          141.20076700055506,
+          140.31806400089408,
+          140.66541799911647,
+          140.5251850010245,
+          141.16642600129126
+        ]
+      },
+      "ms_per_lane": 4.39579431247239,
+      "lanes_per_second": 227.4901710397718,
+      "pbs_per_lane": 4,
+      "waves": 2,
+      "circuit_stats": {
+        "pbs_calls": 2,
+        "pbs_per_lane": 4,
+        "waves": [
+          3,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 36,
+        "wall_seconds": 5.073127968000335
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph"
+      }
+    },
+    {
+      "operation": "min-public",
+      "width": 8,
+      "batch": 32,
+      "host_ms": {
+        "min": 447.9523549998703,
+        "median": 448.6724349990254,
+        "p90": 448.94374499926926,
+        "samples": [
+          447.9523549998703,
+          448.86437199966167,
+          448.15091000054963,
+          448.6724349990254,
+          448.94374499926926
+        ]
+      },
+      "ms_per_lane": 14.021013593719545,
+      "lanes_per_second": 71.32151989695892,
+      "pbs_per_lane": 13,
+      "waves": 4,
+      "circuit_stats": {
+        "pbs_calls": 4,
+        "pbs_per_lane": 13,
+        "waves": [
+          3,
+          1,
+          1,
+          8
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 12,
+        "wall_seconds": 5.382807841997419
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph"
+      }
+    },
+    {
+      "operation": "mul-public",
+      "width": 8,
+      "batch": 32,
+      "host_ms": {
+        "min": 278.5188929992728,
+        "median": 278.8084070016339,
+        "p90": 279.27093799735303,
+        "samples": [
+          278.8084070016339,
+          279.19308099808404,
+          279.27093799735303,
+          278.5188929992728,
+          278.72670400029165
+        ]
+      },
+      "ms_per_lane": 8.71276271880106,
+      "lanes_per_second": 114.7741574371266,
+      "pbs_per_lane": 8,
+      "waves": 3,
+      "circuit_stats": {
+        "pbs_calls": 3,
+        "pbs_per_lane": 8,
+        "waves": [
+          5,
+          2,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 18,
+        "wall_seconds": 5.017718982999213
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph"
+      }
+    },
+    {
+      "operation": "square",
+      "width": 8,
+      "batch": 32,
+      "host_ms": {
+        "min": 1138.685899997654,
+        "median": 1139.5887450016744,
+        "p90": 1140.028165998956,
+        "samples": [
+          1138.7830610001402,
+          1139.6349320020818,
+          1139.5887450016744,
+          1138.685899997654,
+          1140.028165998956
+        ]
+      },
+      "ms_per_lane": 35.612148281302325,
+      "lanes_per_second": 28.080305408731448,
+      "pbs_per_lane": 33,
+      "waves": 7,
+      "circuit_stats": {
+        "pbs_calls": 7,
+        "pbs_per_lane": 33,
+        "waves": [
+          12,
+          9,
+          5,
+          2,
+          2,
+          2,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 5,
+        "wall_seconds": 5.700154286001634
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph"
+      }
+    },
+    {
+      "operation": "lt",
+      "width": 16,
+      "batch": 32,
+      "host_ms": {
+        "min": 575.6512589978229,
+        "median": 576.9915500022762,
+        "p90": 577.1656240031007,
+        "samples": [
+          575.9741049987497,
+          576.9915500022762,
+          575.6512589978229,
+          577.0996199971705,
+          577.1656240031007
+        ]
+      },
+      "ms_per_lane": 18.03098593757113,
+      "lanes_per_second": 55.46008429390996,
+      "pbs_per_lane": 16,
+      "waves": 16,
+      "circuit_stats": {
+        "pbs_calls": 16,
+        "pbs_per_lane": 16,
+        "waves": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "max_gain_seen": 9,
+        "max_effective_ratio_seen": 1298.5349627196188
+      },
+      "warmup": {
+        "iterations": 9,
+        "wall_seconds": 5.181283980000444
+      },
+      "verified_samples": 5,
+      "dispatch": {
+        "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+        "last_blind_rotate_mode": "graph"
+      }
+    }
+  ],
+  "planner": {
+    "device": {
+      "device_id": 0,
+      "name": "NVIDIA GeForce GTX 1650 Ti",
+      "major": 7,
+      "minor": 5,
+      "multiprocessors": 16,
+      "total_global_mem": 3896180736,
+      "max_threads_per_block": 1024,
+      "warp_size": 32
+    },
+    "memory": {
+      "device_id": 0,
+      "free_bytes": 3828088832,
+      "total_bytes": 3896180736
+    },
+    "estimate": {
+      "tlwe_polynomial_degree": 2048,
+      "lwe_dimension": 1088,
+      "tlwe_mask_size": 1,
+      "bootstrap_decomp_length": 2,
+      "keyswitch_decomp_length": 16,
+      "bootstrap_key_bytes": 142606336,
+      "keyswitch_key_bytes": 142868480,
+      "keyswitch_temp_bytes": 17113600,
+      "bootstrap_temp_bytes": 209732608,
+      "cloud_key_resident_bytes": 285474816,
+      "keygen_peak_bytes": 303789440,
+      "gate_workspace_fixed_bytes": 8704,
+      "gate_workspace_per_sample_bytes": 115332,
+      "ntt_table_bytes": 139904,
+      "expected_graph_runtime_overhead_bytes": 8388608,
+      "workspace_cache_budget_bytes": 67108864,
+      "coop_2048_per_sample_bytes": 65664
+    },
+    "batch_size": 32,
+    "memory_fraction": 0.9,
+    "reserved_bytes": 536870912,
+    "usable_bytes": 2908409036,
+    "recommended_max_batch_size": 51286,
+    "can_build_keys": true,
+    "fits_requested_batch": true
+  },
+  "keygen_ms": 860.3584520024015,
+  "backend": {
+    "device_id": 0,
+    "ring_degree": 2048,
+    "decomp_length": 2,
+    "bs_log2_base": 10,
+    "use_specialized_accumulate": true,
+    "monolithic_blind_rotate_variant": "2048",
+    "grouped_2048_available": true,
+    "grouped_2048_fused_available": true,
+    "grouped_2048_crt28_available": true,
+    "grouped256_2048_crt28_available": true,
+    "grouped_2048_failures": 0,
+    "coop_2048_tile_batch": 8,
+    "coop_2048_fused_tile_batch": 8,
+    "coop_2048_crt28_tile_batch": 8,
+    "coop_2048_sample_capacity": 8,
+    "coop_2048_failures": 0,
+    "last_blind_rotate_variant": "2048_grouped256_fused_crt28",
+    "last_blind_rotate_mode": "graph",
+    "last_blind_rotate_fallback": false,
+    "use_monolithic_blind_rotate": true,
+    "monolithic_chunk_size": 16,
+    "coop_large_tile_batch": 0,
+    "coop_large_sample_capacity": 0,
+    "coop_large_failures": 0,
+    "coop_1024_tile_batch": 0,
+    "coop_1024_fused_tile_batch": 0,
+    "chunk_1024_fused_available": false,
+    "fused_large_ntt_available": false,
+    "fused_large_ntt_failures": 0,
+    "workspace_cache_groups": 8,
+    "workspace_cache_bytes": 63760004,
+    "graph_count": 7,
+    "graph_capture_failures": 0,
+    "workspace_cache_group_cap": 8,
+    "workspace_cache_byte_budget": 67108864,
+    "closed": false,
+    "device_attributes": {
+      "MaxThreadsPerBlock": 1024,
+      "MaxSharedMemoryPerBlock": 49152,
+      "MaxSharedMemoryPerBlockOptin": 65536,
+      "CooperativeLaunch": 1,
+      "MultiProcessorCount": 16
+    }
+  }
+}

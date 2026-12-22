@@ -1,5 +1,47 @@
 # Release notes
 
+## 0.6.0
+
+Corrections:
+
+- Encrypting text, bytes, `None`, a dictionary or an encrypted integer raises
+  `TypeError`. Before, it silently encrypted a wrong bit. Numbers are still
+  converted to booleans.
+- `concatenate` with an `out` that overlaps an input, and assignments such as
+  `x[:-1] = x[1:]` on a GPU, no longer return wrong ciphertexts.
+- Two threads that use the same new key in one context no longer keep its GPU
+  memory after the context closes.
+- Experimental multibit integers: 64-bit values from `2**63` decode correctly,
+  the full product of one-block integers no longer fails, and copies keep their
+  noise count. Values outside the bit width raise `ValueError` instead of
+  wrapping.
+
+Faster integers:
+
+- Operations with one public value for the whole batch use smaller circuits.
+  This applies to comparisons, `select`, `min_uint`, `max_uint`, `mul_uint` and
+  the bitwise functions. Bitwise functions with a public value need no
+  bootstrap.
+- `mul_uint(evaluator, x, x)` uses a smaller circuit for squares.
+- `lt_uint`, `le_uint`, `min_uint` and `max_uint` need about half the
+  bootstraps in tree mode. The automatic mode now uses the tree up to four
+  integers instead of one.
+- [Timings](docs/performance-history.md#integer-128-operations)
+
+Easier to use:
+
+- `Context.encrypt_integer` and `Context.decrypt_integer`. `Context.decrypt`
+  accepts comparison results.
+- `select` accepts a ciphertext from `Context.encrypt` or a gate as condition.
+- `BitArray` supports indexing over its batch axes.
+- The `gate_*` methods of `VirtualMachine` have signatures and documentation, so
+  editors can complete them.
+- Swapped keys, wrong files, file paths instead of open files, ciphertexts from
+  other profiles and plain values in gates raise errors that name the mistake.
+  Some of them were `AttributeError` or `ValueError` and are now `TypeError`.
+- `Context(api=...)` ignores letter case.
+- [Example with encrypted integers](examples/encrypted_integers.py)
+
 ## 0.5.0
 
 - `Context(api='CPU')` creates keys, encrypts and decrypts without a GPU. It

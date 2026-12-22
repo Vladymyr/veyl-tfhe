@@ -1,16 +1,21 @@
 # Examples
 
-After [installing the checkout](../README.md#install), run either command from
+After [installing the checkout](../README.md#install), run these commands from
 the repository root:
 
 ```bash
 python examples/quick_start.py
+python examples/encrypted_integers.py
 python examples/encrypted_eligibility.py
 ```
 
 [quick_start.py](quick_start.py) uses `gate_nand` as a minimal single-gate
 example: it encrypts four pairs of bits, evaluates NAND, and verifies the
 result. It prints `[False  True  True  True]`.
+
+[encrypted_integers.py](encrypted_integers.py) adds encrypted prices and
+shipping costs, compares the totals with a public limit, and caps them. The
+client uses the CPU and the server uses an NVIDIA GPU. They exchange bytes.
 
 [encrypted_eligibility.py](encrypted_eligibility.py) evaluates
 `(member AND paid) OR exempt` in separate local processes. The client runs on

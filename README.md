@@ -101,41 +101,46 @@ from veyl_tfhe import integer
 with veyl_tfhe.Context() as ctx:
     secret_key, cloud_key = ctx.make_key_pair(security_profile="integer-128")
     evaluator = ctx.make_integer_evaluator(cloud_key)
-    lhs = integer.encrypt_signed_uint(
-        ctx.thread, ctx.rng, secret_key, [250], bit_width=8
-    )
-    rhs = integer.encrypt_signed_uint(
-        ctx.thread, ctx.rng, secret_key, [10], bit_width=8
-    )
+    lhs = ctx.encrypt_integer(secret_key, [250], bit_width=8)
+    rhs = ctx.encrypt_integer(secret_key, [10], bit_width=8)
 
     total = integer.add_uint(evaluator, lhs, rhs)
-    print(integer.decrypt_signed_uint(ctx.thread, secret_key, total))  # [4]
+    print(ctx.decrypt_integer(secret_key, total))  # [4]
 ```
 
-The functions encode each bit with a signed amplitude. The integer itself is
-unsigned, so eight-bit addition wraps modulo 256.
+The integers are unsigned, so eight-bit addition wraps modulo 256.
 
 | Operation | Function |
 | --- | --- |
 | Add, subtract, multiply | `add_uint`, `sub_uint`, `mul_uint` |
 | Compare | `lt_uint`, `le_uint`, `eq_uint` |
 | Minimum, maximum | `min_uint`, `max_uint` |
+| Bitwise | `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not` |
 | Choose by an encrypted bit | `select(evaluator, cond, if_true, if_false)` |
 
 Operands follow NumPy broadcasting rules. One operand can be a public integer
 or array, which the evaluator can read. A public value must fit the bit width.
 For example, `256` or `-1` with eight-bit operands raises `ValueError`. If both
 branches of `select` are public, wrap one with
-`constant_uint(evaluator, value, bit_width)`. This continues the example above:
+`constant_uint(evaluator, value, bit_width)`.
+
+One public value for the whole batch is much faster than an encrypted one.
+Multiplying an 8-bit integer by 100 takes 31 ms instead of 165 ms on a GTX 1650 Ti.
+[Timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance-history.md#integer-128-operations)
+
+`Context.decrypt` decrypts comparison results. This continues the example above:
 
 ```python
     over_limit = integer.lt_uint(evaluator, 100, lhs)
     capped = integer.select(evaluator, over_limit, 100, lhs)  # same as min_uint
-    print(integer.decrypt_signed_uint(ctx.thread, secret_key, capped))  # [100]
+    print(ctx.decrypt(secret_key, over_limit))  # [ True]
+    print(ctx.decrypt_integer(secret_key, capped))  # [100]
 ```
 
 Use `dumps()` and `ctx.load_integer()` to send encrypted integers between
 processes. They keep the bit width and encoding with the ciphertext.
+Run `python examples/encrypted_integers.py` for a client without a GPU and a
+server that caps encrypted prices.
 
 ## Use a client without a GPU
 
@@ -148,22 +153,21 @@ import veyl_tfhe
 # On the client
 client = veyl_tfhe.Context(api="CPU")
 secret_key, cloud_key = client.make_key_pair()
-cloud_key_file = cloud_key.dumps()
-input_file = client.encrypt(secret_key, [True, False, True, False]).dumps()
+cloud_key_bytes = cloud_key.dumps()
+input_bytes = client.encrypt(secret_key, [True, False, True, False]).dumps()
 
 # On the evaluator, with an NVIDIA GPU
 with veyl_tfhe.Context() as ctx:
-    vm = ctx.make_virtual_machine(ctx.load_cloud_key(cloud_key_file))
-    bits = ctx.load_ciphertext(input_file)
-    result_file = vm.gate_nand(bits, bits).dumps()
+    vm = ctx.make_virtual_machine(ctx.load_cloud_key(cloud_key_bytes))
+    bits = ctx.load_ciphertext(input_bytes)
+    result_bytes = vm.gate_nand(bits, bits).dumps()
 
 # On the client
-result = client.load_ciphertext(result_file)
+result = client.load_ciphertext(result_bytes)
 print(client.decrypt(secret_key, result))  # [False  True False  True]
 ```
 
-The integer functions work the same way with `client.thread` and `client.rng`.
-Both contexts use the same parameters and the same random number generator. For
+`encrypt_integer` and `decrypt_integer` also work without a GPU. Both contexts use the same parameters and the same random number generator. For
 the same random numbers they create identical keys and ciphertexts.
 
 The CPU is somewhat slower. Median of five runs on a Core i5-10300H and a GTX

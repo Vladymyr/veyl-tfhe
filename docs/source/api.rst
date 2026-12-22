@@ -127,6 +127,15 @@ Signed-bit integers
 .. autoclass:: veyl_tfhe.integer.PlaintextSignedEvaluator
     :members:
 
+Use :py:meth:`~veyl_tfhe.Context.encrypt_integer`,
+:py:meth:`~veyl_tfhe.Context.decrypt_integer` and
+:py:meth:`~veyl_tfhe.Context.decrypt` with a context. The functions below take a
+thread and select the encoding.
+
+.. autofunction:: veyl_tfhe.integer.encrypt_signed_bits
+
+.. autofunction:: veyl_tfhe.integer.decrypt_signed_bits
+
 .. autofunction:: veyl_tfhe.integer.encrypt_signed_uint
 
 .. autofunction:: veyl_tfhe.integer.decrypt_signed_uint
@@ -152,5 +161,7 @@ Signed-bit integers
 .. autofunction:: veyl_tfhe.integer.constant_uint
 
 .. autofunction:: veyl_tfhe.integer.bitwise_gate
+
+.. autofunction:: veyl_tfhe.integer.bitwise_not
 
 .. autofunction:: veyl_tfhe.integer.to_encoding
