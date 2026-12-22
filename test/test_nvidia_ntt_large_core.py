@@ -23,20 +23,37 @@ def test_large_ntt_tables_and_roots():
         check_twiddle_tables(tables, degree)
 
 
-@pytest.fixture(scope='module')
-def sm75_kernel_report():
-    """Compile the backend and test kernels for a fixed target, without a device."""
-    nvjitlink = pytest.importorskip('cuda.bindings.nvjitlink')
-    from veyl_tfhe.nvidia import tgsw
-
+def _compile_to_ptx(source):
     # A new name in the source keeps the compiler from reusing an earlier result.
     nonce = f'extern "C" __global__ void cache_nonce_{uuid.uuid4().hex}() {{}}\n'
-    _, ptx = compile_offline(
-        tgsw._tgsw_module_source() + _GPU_TEST_SOURCE + nonce, 'veyl_tgsw_external_product.cu',
-        '--gpu-architecture=compute_75', '--std=c++17', '--device-int128')
+    return compile_offline(
+        source + _GPU_TEST_SOURCE + nonce, 'veyl_tgsw_external_product.cu',
+        '--gpu-architecture=compute_75', '--std=c++17', '--device-int128')[1]
+
+
+@pytest.fixture(scope='module')
+def tgsw_ptx():
+    """The backend and test kernels, compiled without a device."""
+    from veyl_tfhe.nvidia import tgsw
+
+    return _compile_to_ptx(tgsw._tgsw_module_source())
+
+
+def test_offline_compile(tgsw_ptx):
+    from veyl_tfhe.nvidia import tgsw
+
+    assert b'.entry transform_tgsw_2048_crt28(' in tgsw_ptx
+    # The backend falls back to this source when the CRT28 kernels do not compile.
+    fallback = _compile_to_ptx(tgsw._tgsw_module_source(include_crt28=False))
+    assert b'.entry transform_tgsw_2048_crt28(' not in fallback
+
+
+@pytest.fixture(scope='module')
+def sm75_kernel_report(tgsw_ptx):
+    nvjitlink = pytest.importorskip('cuda.bindings.nvjitlink')
     handle = nvjitlink.create(2, ['-arch=sm_75', '-Xptxas=-v'])
     try:
-        nvjitlink.add_data(handle, nvjitlink.InputType.PTX, ptx, len(ptx), 'tgsw.ptx')
+        nvjitlink.add_data(handle, nvjitlink.InputType.PTX, tgsw_ptx, len(tgsw_ptx), 'tgsw.ptx')
         nvjitlink.complete(handle)
         log = bytearray(nvjitlink.get_info_log_size(handle))
         nvjitlink.get_info_log(handle, log)

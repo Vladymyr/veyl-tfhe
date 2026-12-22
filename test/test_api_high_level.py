@@ -34,7 +34,7 @@ def test_context(make_pair):
 
 def test_default_settings():
     with veyl_tfhe.Context(api='NVIDIA') as ctx:
-        check_nand(ctx, *ctx.make_key_pair(), [False, False, True, True], [False, True, False, True])
+        check_nand(ctx, *ctx.make_key_pair(), *numpy.array([[0, 0, 1, 1], [0, 1, 0, 1]], bool))
 
 
 @pytest.mark.parametrize('to_file', [True, False], ids=['to_file', 'to_string'])
@@ -150,8 +150,11 @@ def test_broadcast_operands(context_and_key_pair, gate, reference):
     bits2 = numpy.array([[True, True, False, False], [False, True, False, True]])
     ctx, secret_key, cloud_key = context_and_key_pair
     vm = ctx.make_virtual_machine(cloud_key)
-    result = getattr(vm, f'gate_{gate}')(ctx.encrypt(secret_key, bits1), ctx.encrypt(secret_key, bits2))
+    operands = ctx.encrypt(secret_key, bits1), ctx.encrypt(secret_key, bits2)
+    copies = [operand.copy() for operand in operands]
+    result = getattr(vm, f'gate_{gate}')(*operands)
     numpy.testing.assert_array_equal(ctx.decrypt(secret_key, result), reference(bits1, bits2))
+    assert list(operands) == copies
 
 
 @pytest.mark.parametrize('shape', [(3,), (2, 3), (0,)])

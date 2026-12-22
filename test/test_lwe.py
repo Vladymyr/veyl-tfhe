@@ -76,12 +76,14 @@ def test_lwe_concatenate(thread, axis, out_none):
 def test_lwe_assign(thread, shape, src_slice, dst_slice):
     source, dest = (mock_ciphertext(thread, lwe_params(), shape) for _ in range(2))
     expected = host_fields(dest)
-    for field, source_field in zip(expected, host_fields(source)):
+    source_fields = host_fields(source)
+    for field, source_field in zip(expected, source_fields):
         field[dst_slice] = source_field[src_slice]
 
     dest[dst_slice] = source[src_slice]
 
     check_fields(dest, expected)
+    check_fields(source, source_fields)
 
 
 def test_concatenate_requires_axis(thread):
