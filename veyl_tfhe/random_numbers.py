@@ -1,6 +1,6 @@
 """Random number generators for key generation and encryption.
 
-Samples are generated on the CPU and transferred to the GPU.
+Samples are generated on the CPU and transferred to the GPU if the thread uses one.
 """
 
 import math

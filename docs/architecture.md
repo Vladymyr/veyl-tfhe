@@ -12,6 +12,10 @@ bootstrapping. The CUDA backend uses CuPy arrays and compiled kernels.
 | TGSW | Bootstrap-key samples and transformed external-product representation | [`tgsw.py`](../veyl_tfhe/tgsw.py) |
 
 `Context` selects a device and provides key creation, encryption, and decryption.
+With `api='CPU'` it uses a `CpuThread` and keeps all arrays in NumPy. Both backends
+run the same key generation and encryption code. The only separate part is the
+product with the ring key. A cloud key made on the CPU stores `int32` torus
+coefficients, and `VeylCloudKey.load` transforms them on the GPU.
 It creates a `VirtualMachine` from a cloud key.
 The VM dispatches `gate_*` calls to [`gates.py`](../veyl_tfhe/gates.py).
 That module checks output shapes and broadcasting. Gates can reuse a `dest` buffer.
@@ -64,6 +68,7 @@ All paths below are relative to the repository root.
 | --- | --- |
 | Public exports | `veyl_tfhe/__init__.py` |
 | Context, VM, device selection, lifetime | `veyl_tfhe/api_high_level.py`: `Context`, `VirtualMachine`, `NvidiaDeviceID` |
+| Client without a GPU | `veyl_tfhe/cpu_client.py`: `CpuThread`, `binary_key_multiplier` |
 | Scheme parameters, keys, serialization | `veyl_tfhe/api_low_level.py`: `VeylParameters`, `VeylSecretKey`, `VeylCloudKey`, `make_key_pair` |
 | Reading keys and ciphertexts from files | `veyl_tfhe/_serialization.py`: `load_object`, `load_array` |
 | Gates and bootstrap orchestration | `veyl_tfhe/gates.py`: `_bootstrap_linear_gate`, `gate_mux`; `veyl_tfhe/bootstrap.py`: `BootstrapKey`, `bootstrap`, `bootstrap_lut`, `blind_rotate_and_extract` |

@@ -11,6 +11,8 @@ High-level API
 .. autoclass:: Context
     :members:
 
+.. autoclass:: CpuThread
+
 .. autofunction:: find_devices
 
 .. autoclass:: veyl_tfhe.api_high_level.NvidiaDeviceID

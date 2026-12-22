@@ -154,6 +154,13 @@ The loaders do not limit memory use. An evaluator that accepts files from
 unknown clients must limit the file size and run in a process with a memory
 limit. Loading does not prove who made a file or that a ciphertext is valid.
 
+`Context(api='CPU')` uses the same parameters, `SecureRNG` and noise as the GPU.
+Only the polynomial product differs: a floating-point FFT on 16-bit halves of the
+coefficients, rounded to the exact integer result. For a fixed random stream, the
+tests compare its keys and ciphertexts with the GPU bit by bit. The secret key
+is never written to the cloud key file. Neither implementation was reviewed for
+timing or other side channels.
+
 Across processes, keep the secret key on the client and send
 only the cloud key and ciphertexts to the evaluator. Stored objects embed their
 parameters; regenerate unsupported cloud key formats from a compatible secret

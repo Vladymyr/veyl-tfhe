@@ -5,13 +5,22 @@ A client encrypts its inputs and gives the evaluator a cloud key. The evaluator
 runs Boolean gates or unsigned integer arithmetic on the ciphertexts without
 the secret key. The client uses its secret key to decrypt the result.
 
+Only the evaluator needs a GPU. A client can create its keys, encrypt and decrypt
+on a computer without one.
+
 ## Install
 
-Use Python 3.10 or later and an NVIDIA GPU with a driver compatible with the
-CUDA 12 libraries in the `nvidia` extra:
+Use Python 3.10 or later. The evaluator needs an NVIDIA GPU with a driver
+compatible with the CUDA 12 libraries in the `nvidia` extra:
 
 ```bash
 python -m pip install 'veyl-tfhe[nvidia]'
+```
+
+A client without a GPU needs only NumPy:
+
+```bash
+python -m pip install veyl-tfhe
 ```
 
 For a source checkout, run `python -m pip install '.[nvidia]'` from the
@@ -127,6 +136,47 @@ branches of `select` are public, wrap one with
 
 Use `dumps()` and `ctx.load_integer()` to send encrypted integers between
 processes. They keep the bit width and encoding with the ciphertext.
+
+## Use a client without a GPU
+
+`Context(api="CPU")` creates keys, encrypts and decrypts in main memory. Send the
+cloud key and the ciphertexts to the evaluator, and keep the secret key:
+
+```python
+import veyl_tfhe
+
+# On the client
+client = veyl_tfhe.Context(api="CPU")
+secret_key, cloud_key = client.make_key_pair()
+cloud_key_file = cloud_key.dumps()
+input_file = client.encrypt(secret_key, [True, False, True, False]).dumps()
+
+# On the evaluator, with an NVIDIA GPU
+with veyl_tfhe.Context() as ctx:
+    vm = ctx.make_virtual_machine(ctx.load_cloud_key(cloud_key_file))
+    bits = ctx.load_ciphertext(input_file)
+    result_file = vm.gate_nand(bits, bits).dumps()
+
+# On the client
+result = client.load_ciphertext(result_file)
+print(client.decrypt(secret_key, result))  # [False  True False  True]
+```
+
+The integer functions work the same way with `client.thread` and `client.rng`.
+Both contexts use the same parameters and the same random number generator. For
+the same random numbers they create identical keys and ciphertexts.
+
+The CPU is somewhat slower. Median of five runs on a Core i5-10300H and a GTX
+1650 Ti, with `balanced-128`:
+
+| Operation | CPU | GPU |
+| --- | ---: | ---: |
+| Create a key pair | 0.82 s | 0.53 s |
+| Encrypt 256 bits | 2.4 ms | 2.7 ms |
+| Encrypt 40,000 bits | 164 ms | 146 ms |
+| Decrypt 40,000 bits | 26 ms | 3.5 ms |
+
+Gates and integer arithmetic always need a GPU.
 
 ## Parameters and GPU memory
 

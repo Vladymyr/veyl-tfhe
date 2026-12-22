@@ -284,7 +284,7 @@ class BitArray:
         return cls(ciphertext, Encoding.BOOLEAN, l1_norm=l1_norm, bit_width=bit_width)
 
     def to_lwe(self) -> LweSampleArray:
-        """Return the underlying GPU ``LweSampleArray``."""
+        """Return the underlying ``LweSampleArray``."""
         if not isinstance(self.data, LweSampleArray):
             raise TypeError(f"Expected LweSampleArray backing data, got {type(self.data).__name__}")
         return self.data

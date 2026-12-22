@@ -14,6 +14,7 @@ Work from the repository root. Import the package as `veyl_tfhe`.
 
 - Target CUDA-capable NVIDIA GPUs, including devices with more memory and SMs
   than the GTX 1650 Ti used for local validation. Keep single-GPU use supported.
+- Keep key generation, encryption and decryption working with NumPy only.
 - Degrees `1024` and `2048` have specialized kernels. Plan larger workloads
   against the available device memory before generating keys.
 - Use `veyl_tfhe/nvidia/` for GPU execution. Keep CPU reference implementations

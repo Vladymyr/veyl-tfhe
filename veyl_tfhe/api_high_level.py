@@ -299,7 +299,8 @@ class Context:
 
     def make_cloud_key(self, secret_key: VeylSecretKey):
         """
-        Creates a cloud key matching the given secret key.
+        Creates a cloud key matching the given secret key. A key created with ``api='CPU'``
+        must be saved and then loaded by the evaluator with :py:meth:`load_cloud_key`.
 
         The low-level analogue: :py:meth:`VeylCloudKey.from_rng`.
 
@@ -354,6 +355,7 @@ class Context:
             self, cloud_key: VeylCloudKey):
         """
         Creates an FHE "virtual machine" which can execute logical gates using the given cloud key.
+        Requires an NVIDIA GPU.
 
         :returns: a :py:class:`~veyl_tfhe.api_high_level.VirtualMachine` object.
         """
@@ -368,6 +370,7 @@ class Context:
             allow_unaudited_params: bool = False):
         """
         Creates a signed-bit integer evaluator bound to this context and cloud key.
+        Requires an NVIDIA GPU.
         The cloud key must use ``security_profile='integer-128'`` unless
         ``allow_unaudited_params`` is set.
 
@@ -453,7 +456,8 @@ class Context:
         """
         Load a cloud key (a :py:class:`VeylCloudKey` object) serialized with
         :py:meth:`VeylCloudKey.dump` or :py:meth:`VeylCloudKey.dumps`
-        into the context memory space.
+        into the context memory space. A cloud key created on a GPU cannot be loaded
+        with ``api='CPU'``.
 
         The low-level analogues: :py:meth:`VeylCloudKey.load` and :py:meth:`VeylCloudKey.loads`.
 
