@@ -439,7 +439,8 @@ def _plaintext_bits(vals):
     bits = numpy.asarray(vals)
     if bits.dtype.kind not in 'biufc' and not (
             bits.dtype.kind == 'O'
-            and all(isinstance(x, (Number, numpy.bool_)) for x in bits.flat)):
+            and all(isinstance(x, (Number, numpy.bool_)) and not isinstance(x, numpy.timedelta64)
+                    for x in bits.flat)):
         raise TypeError(f"Expected plaintext booleans, got {type(vals).__name__} of {bits.dtype}")
     return bits.astype(numpy.bool_)
 

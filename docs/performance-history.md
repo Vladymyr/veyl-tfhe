@@ -79,10 +79,11 @@ Per-lane time is `median_ms / batch`. [Raw data](evidence/integer-128-timing.jso
 | 8-bit `mul-full` | 310.31 | 176 | 15 | 6026.84 | 188.34 | 176 | 15 |
 | 16-bit `add` | 156.41 | 31 | 16 | 1089.04 | 34.03 | 31 | 16 |
 
-Comparisons, one public value for the whole batch (100), and squares. Automatic
-circuit selection for `lt` picks the prefix tree up to batch 4 and ripple
-comparison above it. In 0.5.0, `lt` at batch 1 took 55 ms (8-bit) and 95 ms
-(16-bit), and the other operations used the circuits for two encrypted operands.
+Comparisons, one public value for the whole batch (100), and squares. For `lt`
+with two encrypted operands, automatic circuit selection picked the prefix tree
+at batch 1 and ripple comparison at batch 32. In the 0.1.0 run, `lt` at batch 1
+took 55.09 ms (8-bit) and 95.06 ms (16-bit). Up to 0.5.0, public values and
+squares used the circuits for two encrypted operands.
 [Raw data](evidence/integer-128-public-timing.json)
 
 | Operation | Batch 1 (ms) | B1 PBS/lane | B1 waves | Batch 32 (ms) | B32 ms/lane | B32 PBS/lane | B32 waves |

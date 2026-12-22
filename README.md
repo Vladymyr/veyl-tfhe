@@ -124,8 +124,9 @@ For example, `256` or `-1` with eight-bit operands raises `ValueError`. If both
 branches of `select` are public, wrap one with
 `constant_uint(evaluator, value, bit_width)`.
 
-One public value for the whole batch is much faster than an encrypted one.
-Multiplying an 8-bit integer by 100 takes 31 ms instead of 165 ms on a GTX 1650 Ti.
+One public value for the whole batch is much faster than an encrypted one. On a
+GTX 1650 Ti, one 8-bit integer times 100 takes 31 ms, and times an encrypted
+integer 165 ms.
 [Timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance-history.md#integer-128-operations)
 
 `Context.decrypt` decrypts comparison results. This continues the example above:

@@ -126,7 +126,8 @@ def test_overlapping_assignment_and_concatenation(context, device):
 
 
 @pytest.mark.parametrize('value', [
-    'False', b'0', ['0'], None, {True: 1}, {True}, (x for x in [True]), numpy.array([None, True])])
+    'False', b'0', ['0'], None, {True: 1}, {True}, (x for x in [True]), numpy.array([None, True]),
+    numpy.timedelta64(1, 'D'), numpy.array([numpy.timedelta64(1, 'D')], dtype=object)])
 def test_encryption_rejects_other_values(context, value):
     secret_key = context.make_secret_key(**_SMALL)
     with pytest.raises(TypeError, match='plaintext booleans'):

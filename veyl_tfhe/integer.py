@@ -1144,7 +1144,8 @@ def bitwise_gate(
         output_encoding: Encoding | str | None = None) -> BitArray:
     """Evaluate any of the 16 two-input bitwise Boolean gates with zero input conversion.
 
-    One public value for the whole batch needs no PBS.
+    One public value for the whole batch needs no PBS if ``output_encoding`` is the
+    encoding of the ciphertext and its ``l1_norm`` is at most 1.
     """
     name = gate.lower()
     if name not in ALL_TWO_INPUT_GATES:

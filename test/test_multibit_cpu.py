@@ -190,6 +190,23 @@ def test_split_combine_and_l1_guard():
                    veyl_tfhe.concatenate([ct[:1], ct[1:]])):
         with pytest.raises(ValueError, match='L1 noise budget exceeded'):
             stub.pbs_wave([(copied, 'msg')])
+
+    # The highest count wins, ciphertexts without a count have 1, and views follow their owner.
+    fresh = ct.copy()
+    del fresh._multibit_l1
+    zero = stub._set_l1(fresh.copy(), 0)
+    get, stack = stub._get_l1, veyl_tfhe.lwe.stack
+    assert get(fresh) == get(fresh.copy()) == get(stack([fresh, fresh], xp=numpy)) == 1
+    assert get(zero.copy()) == get(veyl_tfhe.concatenate([zero, zero])) == 0
+    assert get(veyl_tfhe.concatenate([zero, fresh])) == get(stack([zero, fresh], xp=numpy)) == 1
+    assert get(stack([zero, ct], xp=numpy)) == 4
+    partial, view = fresh.copy(), None
+    partial[:1] = zero[:1]
+    assert get(partial) == 1
+    view = partial[:]
+    view[...] = zero
+    partial[...] = ct
+    assert get(view) == get(view.copy()) == get(partial) == 4
     stub.stats['waves'].append(2)
     snap = stub.stats_snapshot()
     stub.stats['waves'].append(5)

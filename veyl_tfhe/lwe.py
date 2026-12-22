@@ -275,21 +275,37 @@ def _mask_index(index):
     return axes + (slice(None),)
 
 
-def _noise_count(sample):
-    """Return the count that the multibit evaluator attached to ``sample`` or its owner, or ``None``."""
-    while sample is not None:
-        if hasattr(sample, '_multibit_l1'):
-            return sample._multibit_l1
-        sample = getattr(sample, '_owner', None)
-    return None
+def _noise_count(*samples):
+    """Return the highest count that the multibit evaluator attached to samples or their owners.
+
+    Samples without a count have 1, as in the evaluator. Return ``None`` if no sample has one.
+    """
+    counts = []
+    for sample in samples:
+        attached = []
+        while sample is not None:
+            attached.append(getattr(sample, '_multibit_l1', None))
+            sample = getattr(sample, '_owner', None)
+        counts.append(max((count for count in attached if count is not None), default=None))
+    if all(count is None for count in counts):
+        return None
+    return max(1 if count is None else count for count in counts)
 
 
-def _raise_noise_count(result, *sources):
-    """Give ``result`` and its owners at least the highest noise count of ``sources``."""
-    counts = [count for count in map(_noise_count, sources) if count is not None]
-    while counts and result is not None:
-        result._multibit_l1 = max(*counts, _noise_count(result) or 0)
-        result = getattr(result, '_owner', None)
+def _keep_noise_count(result, *sources):
+    """Give a new ``result`` the count of its ``sources``."""
+    count = _noise_count(*sources)
+    if count is not None:
+        result._multibit_l1 = count
+    return result
+
+
+def _raise_noise_count(dest, *sources):
+    """Update the count of ``dest`` and its owners after a write that can be partial."""
+    count = _noise_count(dest, *sources)
+    while count is not None and dest is not None:
+        dest._multibit_l1 = max(count, getattr(dest, '_multibit_l1', 0))
+        dest = getattr(dest, '_owner', None)
 
 
 class LweSampleArray:
@@ -395,7 +411,7 @@ class LweSampleArray:
                 # A pooled owner returns its buffers on deletion; keep it alive while views exist.
                 view._owner = self
             else:
-                _raise_noise_count(view, self)
+                _keep_noise_count(view, self)
             return view
         except BaseException:
             failed = True
@@ -430,10 +446,8 @@ class LweSampleArray:
         Returns a copy of the ciphertext.
         """
         with track_pooled_use(self):
-            result = LweSampleArray(
-                self.params, self.a.copy(), self.b.copy(), self.current_variances.copy())
-        _raise_noise_count(result, self)
-        return result
+            return _keep_noise_count(LweSampleArray(
+                self.params, self.a.copy(), self.b.copy(), self.current_variances.copy()), self)
 
     def roll(self, shift, axis=-1):
         """
@@ -897,16 +911,17 @@ def concatenate(lwe_sample_arrays, axis=0, out=None):
     xp = array_module(lwes_a[0])
     with track_pooled_use(out, *lwe_sample_arrays):
         if out is None:
-            out = LweSampleArray(
+            out = _keep_noise_count(LweSampleArray(
                 params,
                 xp.concatenate(lwes_a, axis=a_axis),
                 xp.concatenate(lwes_b, axis=axis),
-                xp.concatenate(lwes_cv, axis=axis))
+                xp.concatenate(lwes_cv, axis=axis)), *lwe_sample_arrays)
         else:
             xp.concatenate(lwes_a, axis=a_axis, out=out.a)
             xp.concatenate(lwes_b, axis=axis, out=out.b)
             xp.concatenate(lwes_cv, axis=axis, out=out.current_variances)
-    _raise_noise_count(out, *lwe_sample_arrays)
+            _raise_noise_count(out, *lwe_sample_arrays)
+
     return out
 
 
@@ -923,9 +938,9 @@ def stack(lwe_sample_arrays, axis=0, *, xp=None):
     _check_lwe_params(params, *lwe_sample_arrays)
     a_axis = axis - 1 if axis < 0 else axis
     with track_pooled_use(*lwe_sample_arrays):
-        return LweSampleArray(
+        return _keep_noise_count(LweSampleArray(
             params,
             mod.stack([sample.a for sample in lwe_sample_arrays], axis=a_axis),
             mod.stack([sample.b for sample in lwe_sample_arrays], axis=axis),
             mod.stack([sample.current_variances for sample in lwe_sample_arrays], axis=axis),
-        )
+        ), *lwe_sample_arrays)
