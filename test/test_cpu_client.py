@@ -108,6 +108,20 @@ def test_ciphertext_views_and_assignment(context):
     assert decrypt(ciphertext) == [[True, True, False], [True, True, False]]
 
 
+@pytest.mark.parametrize('device', ['cpu', pytest.param('gpu', marks=pytest.mark.gpu)])
+def test_overlapping_assignment_and_concatenation(context, device):
+    ctx = context if device == 'cpu' else veyl_tfhe.Context()
+    secret_key = ctx.make_secret_key(**_SMALL)
+    bits = numpy.random.RandomState(2).randint(0, 2, 5000).astype(bool)
+    for update, expected in [
+            (lambda x: x.__setitem__(slice(1, None), x[:-1]), numpy.r_[bits[0], bits[:-1]]),
+            (lambda x: x.__setitem__(slice(None, -1), x[1:]), numpy.r_[bits[1:], bits[-1]]),
+            (lambda x: veyl_tfhe.concatenate([x[2000:], x[:2000]], out=x), numpy.roll(bits, -2000))]:
+        ciphertext = ctx.encrypt(secret_key, bits)
+        update(ciphertext)
+        numpy.testing.assert_array_equal(ctx.decrypt(secret_key, ciphertext), expected)
+
+
 def test_encrypted_integers(context):
     secret_key = context.make_secret_key(**_SMALL)
     values = numpy.array([[0, 255], [17, 128]])

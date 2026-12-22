@@ -385,6 +385,8 @@ class LweSampleArray:
         if not isinstance(value, LweSampleArray):
             raise ValueError("Only assignment of ciphertexts is supported")
         _check_lwe_params(self.params, value)
+        if _needs_snapshot(self, value, allow_inplace=False):
+            value = value.copy()
         with track_pooled_use(self, value):
             self.a[_mask_index(index)] = value.a
             self.b[index] = value.b
@@ -851,6 +853,9 @@ def concatenate(lwe_sample_arrays, axis=0, out=None):
     a_axis = axis - 1 if axis < 0 else axis
     if out is not None:
         _check_lwe_params(params, out)
+        lwe_sample_arrays = [
+            lwe.copy() if _needs_snapshot(out, lwe, allow_inplace=False) else lwe
+            for lwe in lwe_sample_arrays]
     lwes_a = [lwe.a for lwe in lwe_sample_arrays]
     lwes_b = [lwe.b for lwe in lwe_sample_arrays]
     lwes_cv = [lwe.current_variances for lwe in lwe_sample_arrays]
