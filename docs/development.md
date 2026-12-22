@@ -50,8 +50,7 @@ For changes across the public API and transform layers, also run:
 ```bash
 python -m pytest -q \
   test/test_nvidia_fft.py test/test_api_high_level.py \
-  test/test_broadcast_regression.py test/test_transform_batch.py \
-  test/test_transform_choice.py
+  test/test_transform_batch.py test/test_transform_choice.py
 ```
 
 `test_nvidia_context.py` includes large-ring cases. Select individual tests for

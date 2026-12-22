@@ -33,13 +33,9 @@ jobs:
           test/test_parameter_profiles.py
           test/test_lwe_metadata.py
           test/test_tgsw_rounding.py
-          test/test_gaussian_rounding.py
-          test/test_keyswitch_noise.py
           test/test_noise_budget.py
-          test/test_comparison.py
           test/test_security_parameters.py
-          test/test_cuda_report.py
-          test/test_transform/test_ntt_cpu.py
+          test/test_ntt_cpu.py
           test/test_transform_choice.py
           test/test_memory_pool.py::TestGPUMemoryPool
           test/test_nvidia_planner.py

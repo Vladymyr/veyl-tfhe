@@ -1,5 +1,6 @@
-"""Smoke tests for the benchmark and noise-check CLI helpers."""
+"""Checks of the benchmark, noise-check, comparison and report tools."""
 
+import copy
 from types import SimpleNamespace
 
 import numpy
@@ -9,6 +10,9 @@ from benchmarks import benchmark_cuda_gates as bench
 from benchmarks import benchmark_integer as bench_int
 from benchmarks import check_noise as noise
 from benchmarks import measure_memory as mem
+from benchmarks.collect_cuda_report import _report_status, _timing_metrics
+from benchmarks.compare_tfhe_rs import matched_parameters
+from veyl_tfhe import VeylParameters
 
 
 CANDIDATE = ['--lwe-dimension', '992', '--lwe-noise-stddev', '1.0124143130077958e-05']
@@ -184,3 +188,42 @@ def test_measure_memory_cli_and_helpers():
     ):
         with pytest.raises(SystemExit):
             mem._parse_args(argv)
+
+
+def test_comparison_rejects_a_parameter_mismatch():
+    params = VeylParameters(security_profile='conservative-128')
+    cpu = {
+        'lwe_dimension': 1152, 'glwe_dimension': 1, 'polynomial_size': 2048,
+        'pbs_base_log': 10, 'pbs_level': 2, 'ks_base_log': 3, 'ks_level': 5,
+        'encryption_key_choice': 'Small',
+        'lwe_noise_distribution': {'Gaussian': {'mean': 0.0, 'std': 3.374714376692653e-6}},
+        'glwe_noise_distribution': {'Gaussian': {'mean': 0.0, 'std': 9.313225746198247e-10}},
+    }
+    matched_parameters(cpu, params)
+    mismatch = copy.deepcopy(cpu)
+    mismatch['lwe_noise_distribution']['Gaussian']['std'] *= 2
+    with pytest.raises(ValueError, match='differ'):
+        matched_parameters(mismatch, params)
+
+
+def test_even_sample_median_and_throughput():
+    metrics = _timing_metrics([4.0, 1.0, 3.0, 2.0], batch_size=5)
+    assert metrics['median_ms'] == 2.5
+    assert metrics['samples_per_second'] == 2000
+    assert metrics['p90_ms'] == 4.0
+
+
+@pytest.mark.parametrize('code, errors, benchmarks, expected', [
+    (0, [], [{'correctness': 'passed'}], 'complete'),
+    (0, [], [{'skipped': 'memory'}], 'partial'),
+    (0, [{'kind': 'environment'}], [], 'failed'),
+    (1, [], [], 'failed'),
+])
+def test_report_status_distinguishes_failure_and_memory_skip(code, errors, benchmarks, expected):
+    report = {'stable': {'subprocess': {'returncode': code},
+                         'report': {'errors': errors, 'gate_benchmarks': benchmarks}}}
+    assert _report_status(report) == expected
+
+
+def test_invalid_child_json_is_a_failure():
+    assert _report_status({'stable': {'subprocess': {'returncode': 0}}}) == 'failed'
