@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "veyl-tfhe"
-version = "0.5.0"
+version = "0.6.0"
 description = "TFHE on NVIDIA GPUs: encrypted Boolean gates and integer arithmetic, with clients that need no GPU"
 readme = "README.md"
 requires-python = ">=3.10"
