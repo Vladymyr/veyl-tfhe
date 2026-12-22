@@ -33,6 +33,7 @@ from veyl_tfhe.experimental.multibit import (
     standard_luts,
     )
 from veyl_tfhe.numeric_functions import Torus32
+from veyl_tfhe.nvidia import estimate_cuda_fullstack_memory
 from veyl_tfhe.polynomials_cpu import ShiftTorusPolynomialReference
 from utils import compile_offline
 
@@ -295,7 +296,8 @@ def test_circuit_wave_structures_match_estimator():
     assert ev1.stats['waves'] == [1] * 8
 
 
-def test_research_parameter_sets_noise_model_dispatch_and_public_api():
+def test_research_parameter_sets_noise_model_dispatch_and_public_api(monkeypatch):
+    monkeypatch.delenv('VEYL_SEEDED_KEYSWITCH', raising=False)
     assert not hasattr(veyl_tfhe, 'multibit') and not hasattr(veyl_tfhe, 'bootstrap_lut')
     for name in (
             'w32_1_1_n2048_128', 'w32_1_1_n2048_64', 'w32_1_1_n4096_128',
@@ -311,14 +313,23 @@ def test_research_parameter_sets_noise_model_dispatch_and_public_api():
         if name == 'w32_1_1_n2048_128':
             assert dispatch['small_batch_variant'] == 'generic'
         elif name == 'w32_1_1_n2048_64':
-            assert '2048_coop2_fused' in dispatch['small_batch_variant']
+            assert '2048_coop2_fused_crt28' in dispatch['small_batch_variant']
         elif name == 'w32_1_1_n4096_128':
             assert 'generic_coop16_4096_fused' in dispatch['small_batch_variant']
         else:
             assert dispatch['small_batch_variant'] == 'generic_fused_4096'
 
+        tlwe = spec.params.tgsw_params.tlwe_params
+        estimate = estimate_cuda_fullstack_memory(
+            tlwe.polynomial_degree, lwe_dimension=spec.params.in_out_params.size,
+            tlwe_mask_size=tlwe.mask_size,
+            bootstrap_decomp_length=spec.params.tgsw_params.decomp_length,
+            keyswitch_decomp_length=spec.params.ks_decomp_length)
+        assert dispatch['est_total_key_vram_mib'] == round(estimate.cloud_key_resident_bytes / 2**20, 1)
+
 
 def test_offline_nvrtc_compile_primitives_kernel():
+    pytest.importorskip('cupy')
     from veyl_tfhe.nvidia import primitives
 
     _, ptx = compile_offline(

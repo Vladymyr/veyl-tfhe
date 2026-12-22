@@ -41,6 +41,7 @@ from ..lwe_cpu import (
     )
 from ..numeric_functions import Torus32
 from ..numeric_functions_cpu import modulus_switch_phases_reference
+from ..nvidia.ntt2048_crt import NTT2048_FIELD_CRT28, select_ntt2048_field
 from ..tlwe_cpu import TLweExtractLweSamplesReference
 
 
@@ -389,7 +390,7 @@ RESEARCH_PARAMETERS: dict[str, MultibitParameterSpec] = {
         r_bs=10,
         h_ks=14,
         description='w32 1_1 N=2048 2^-64 full (n=1024, bs 2x10, KS 14)',
-        notes='l_bs=2 engages fast 2048_coop2_fused (b<=8) and 2048_grouped_fused (b>8).',
+        notes='l_bs=2 engages the fast CRT28 2048 kernels: cooperative (b<=8) and grouped (b>8).',
     ),
     'w32_1_1_n4096_128': _make_spec(
         'w32_1_1_n4096_128',
@@ -455,8 +456,7 @@ RESEARCH_PARAMETERS: dict[str, MultibitParameterSpec] = {
         description='w32 2_2 N=4096 2^-128 full (n=1280, bs 9x3, KS 19)',
         notes=(
             'l_bs=9 disables coop16; uses generic_fused_4096. '
-            'BSK is 1440 MiB (+1440 MiB prepared copy in fused mode + 381 MiB KSK ~= 3.3 GiB); '
-            'set VEYL_NVIDIA_FUSED_LARGE_NTT=0 if tight on 4 GiB VRAM.'
+            'BSK is 1440 MiB + 381 MiB KSK ~= 1.8 GiB.'
         ),
     ),
 }
@@ -559,20 +559,20 @@ def expected_kernel_dispatch(params: VeylParameters) -> dict[str, object]:
     if specialized and N == 1024:
         small = '1024_coop2_fused'
         large = '1024_fused'
-        prepared_bsk_mib = bsk_mib
         reason = 'specialized k=1, l_bs=2 monolithic/coop2 fused 1024 kernels engage'
     elif specialized and N == 2048:
-        small = '2048_coop2_fused (b<=8)'
-        large = '2048_grouped_fused (b>8)'
-        prepared_bsk_mib = bsk_mib
+        if select_ntt2048_field(tgsw, use_env=False) == NTT2048_FIELD_CRT28:
+            small = '2048_coop2_fused_crt28 (b<=8)'
+            large = '2048_grouped_fused_crt28 (b>8), 2048_grouped256_fused_crt28 (b>8 and b>SM count)'
+        else:
+            small = '2048_coop2_fused (b<=8)'
+            large = '2048_grouped_fused (b>8)'
         reason = 'specialized k=1, l_bs=2 monolithic/coop2/grouped fused 2048 kernels engage'
     elif specialized and N == 4096:
         small = '4096'
         large = '4096'
-        prepared_bsk_mib = 0.0
         reason = 'specialized k=1, l_bs=2 monolithic 4096 kernel engages'
     elif N in (4096, 8192):
-        prepared_bsk_mib = bsk_mib
         if k + 1 == 2 and l_bs == 3:
             small = f'generic_coop16_{N}_fused (small batch)'
             large = f'generic_fused_{N}'
@@ -587,7 +587,6 @@ def expected_kernel_dispatch(params: VeylParameters) -> dict[str, object]:
     else:
         small = 'generic'
         large = 'generic'
-        prepared_bsk_mib = 0.0
         reason = (
             f'l_bs={l_bs} != 2 disables specialized {N} monolithic/coop2/grouped kernels '
             'and fused large-NTT only targets N in {4096, 8192}; falls back to 4-kernel generic CUDA graph'
@@ -605,9 +604,8 @@ def expected_kernel_dispatch(params: VeylParameters) -> dict[str, object]:
         'large_batch_variant': large,
         'reason': reason,
         'bsk_mib': round(bsk_mib, 1),
-        'prepared_bsk_mib': round(prepared_bsk_mib, 1),
         'ksk_mib': round(ksk_mib, 1),
-        'est_total_key_vram_mib': round(bsk_mib + prepared_bsk_mib + ksk_mib, 1),
+        'est_total_key_vram_mib': round(bsk_mib + ksk_mib, 1),
     }
 
 
