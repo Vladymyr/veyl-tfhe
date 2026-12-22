@@ -84,9 +84,29 @@ NAND: [False  True  True  True]
 MUX: [ True False  True False]
 ```
 
+The first run compiles GPU kernels. With a saved key on a GTX 1650 Ti, the
+first gate took about 6 seconds from process start and 0.9 seconds on later
+runs. In a container, set `CUDA_CACHE_PATH` and `CUPY_CACHE_DIR` to folders
+that persist. [First-run timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance.md#first-run)
+
 Run `python examples/encrypted_eligibility.py` to start the client and evaluator
 in separate local processes. See
 [more examples](https://github.com/Vladymyr/veyl-tfhe/blob/main/examples/README.md).
+
+### Batch independent gates
+
+Join independent inputs and evaluate them in one call. On the same GPU with
+0.6.0, 20 one-bit NAND gates took 173 ms one by one and 29 ms as a batch.
+To batch two AND gates, add these lines inside the `with` block above.
+
+```python
+    left = veyl_tfhe.concatenate([lhs, selector])
+    right = veyl_tfhe.concatenate([rhs, xor_bits])
+    joined = vm.gate_and(left, right)
+    first, second = joined[:4], joined[4:]
+    print(ctx.decrypt(secret_key, first))  # [ True False False False]
+    print(ctx.decrypt(secret_key, second))  # [False  True False False]
+```
 
 ## Work with unsigned integers
 
@@ -124,9 +144,11 @@ For example, `256` or `-1` with eight-bit operands raises `ValueError`. If both
 branches of `select` are public, wrap one with
 `constant_uint(evaluator, value, bit_width)`.
 
-A public number such as `100` is much faster than an encrypted one. On a
-GTX 1650 Ti, one 8-bit integer times 100 takes 31 ms, and times an encrypted
-integer 165 ms.
+A single public number such as `100` makes multiplication, comparisons,
+`min_uint`, `max_uint`, `select` and the bitwise functions faster. On a GTX 1650
+Ti with 0.6.0, one 8-bit integer times 100 took 31 ms and times an encrypted
+integer took 165 ms. These optimizations do not apply to `add_uint`,
+`sub_uint` or arrays of several public values.
 [Timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance-history.md#integer-128-operations)
 
 `Context.decrypt` decrypts comparison results. This continues the example above:
@@ -168,6 +190,10 @@ result = client.load_ciphertext(result_bytes)
 print(client.decrypt(secret_key, result))  # [False  True False  True]
 ```
 
+Keep the decrypted result on the client. Never send it or feedback based on
+it to the evaluator. Authenticate the source of files before loading them.
+See [file handling and evaluator trust](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md#serialized-data).
+
 `encrypt_integer` and `decrypt_integer` also work without a GPU. Both contexts use the same parameters and the same random number generator. For
 the same random numbers they create identical keys and ciphertexts.
 
@@ -187,7 +213,7 @@ Gates and integer arithmetic always need a GPU.
 
 The named profiles use a degree-2048 ring. Their names describe a modeled
 attack-cost target. The construction and implementation still need independent
-security review; see [parameter estimates and limits](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md).
+security review. See [parameter estimates and limits](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md).
 
 For larger batches or custom ring degrees, estimate key and workspace memory on
 the GPU that will run the circuit. The CUDA backend has specialized paths for
