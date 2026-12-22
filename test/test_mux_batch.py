@@ -52,7 +52,8 @@ def test_mux_materializes_one_bootstrap_batch(monkeypatch, shapes):
 def _host_primitives(monkeypatch):
     prims = primitives.NvidiaKernelPrimitives.__new__(primitives.NvidiaKernelPrimitives)
     prims.device_id = None
-    prims._kernels = SimpleNamespace(fused_gate_phases_init_accum='fused_init_fn')
+    prims._kernels = SimpleNamespace(
+        fused_gate_phases='fused_fn', fused_gate_phases_init_accum='fused_init_fn')
     monkeypatch.setattr(primitives, 'cupy', SimpleNamespace(
         ndarray=numpy.ndarray, asarray=numpy.asarray,
         cuda=SimpleNamespace(get_current_stream=lambda: SimpleNamespace(ptr=55)),
@@ -109,6 +110,30 @@ def test_fused_gate_phases_init_accum_mux_args_and_validation(monkeypatch):
         prims.fused_gate_phases_init_accum(
             accum, p0, p1, s0_a, s0_b, s1_a, s1_b,
             result_shape=(2,) + (1,) * 9, gate_constant=0, coefficients=(1, 1), mu=1, mux_else=(me_a, me_b))
+
+
+@pytest.mark.parametrize('init_accum', [False, True])
+def test_fused_gate_phases_reject_each_strided_array(monkeypatch, init_accum):
+    prims = _host_primitives(monkeypatch)
+    launches = []
+    monkeypatch.setattr(primitives, '_launch_blockwise', lambda *args, **kw: launches.append(args))
+    outputs = [(6, 2, 16), (6, 4), (6, 4)] if init_accum else [(2, 3, 4), (2, 3)]
+    arrays = [numpy.zeros(shape, dtype=numpy.int32) for shape in outputs + [(3, 4), (3,)] * 3]
+
+    def run(arrays):
+        options = dict(result_shape=(2, 3), gate_constant=0, coefficients=(1, 1), mux_else=arrays[-2:])
+        if init_accum:
+            prims.fused_gate_phases_init_accum(*arrays[:-2], mu=1, **options)
+        else:
+            prims.fused_gate_phases(*arrays[:-2], mspace_size=32, **options)
+
+    run(arrays)
+    assert len(launches) == 1
+    for index, array in enumerate(arrays):
+        with pytest.raises(ValueError, match='contiguous'):
+            run(arrays[:index] + [array[::-1]] + arrays[index + 1:])
+            pytest.fail(f'strided array {index} was accepted')
+    assert len(launches) == 1
 
 
 @pytest.fixture
