@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -137,6 +138,14 @@ def test_runtime_synchronizes_own_device_and_restores_caller(monkeypatch, error)
         target.synchronize()
     assert synced == [1]
     assert current == 0
+
+
+def test_runtime_is_imported_on_first_use(monkeypatch):
+    from cuda.bindings import runtime as bindings
+    from veyl_tfhe.nvidia import runtime
+
+    monkeypatch.delitem(sys.modules, 'cuda.bindings.runtime')
+    assert runtime._cuda_runtime() is bindings
 
 
 def test_bootstrap_key_load_scopes_device(monkeypatch, active_device):
