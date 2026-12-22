@@ -1,0 +1,199 @@
+import pickle
+
+import numpy
+import pytest
+
+import veyl_tfhe
+from veyl_tfhe import integer
+from veyl_tfhe.bootstrap import _BOOTSTRAP_KEY_FORMAT_MARKER, BootstrapKey
+from veyl_tfhe.cpu_client import binary_key_multiplier
+from veyl_tfhe.lwe import LweKey, LweKeyswitchKey
+from veyl_tfhe.tgsw import TGswKey
+
+
+# Small and without any security. Only for fast tests.
+_SMALL = dict(
+    security_profile=None, lwe_dimension=20, tlwe_polynomial_degree=64,
+    bootstrap_decomp_length=2, bootstrap_log2_base=8, keyswitch_decomp_length=6)
+
+
+def _exact_product(coeffs, key):
+    """Multiply modulo X^N + 1 with Python integers and reduce to int32."""
+    degree = len(key)
+    result = [0] * degree
+    for i, a in enumerate(coeffs.tolist()):
+        for j in numpy.flatnonzero(key).tolist():
+            result[(i + j) % degree] += a if i + j < degree else -a
+    return numpy.array([value % 2**32 for value in result], numpy.uint32).view(numpy.int32)
+
+
+def _torus_error(values):
+    """Signed distance to zero of integers modulo 2^32, in torus units."""
+    return numpy.asarray(values).astype(numpy.uint32).view(numpy.int32) / 2**32
+
+
+@pytest.fixture
+def context():
+    with veyl_tfhe.Context(rng=veyl_tfhe.DeterministicRNG(5), api='CPU') as ctx:
+        yield ctx
+
+
+@pytest.mark.parametrize('degree', [2, 64, 1024])
+def test_binary_key_multiplier_is_exact(degree):
+    rng = numpy.random.RandomState(degree)
+    coeffs = rng.randint(-2**31, 2**31, (6, 2, degree), dtype=numpy.int32)
+    for row, value in enumerate((-2**31, 2**31 - 1, 0x7fff8000, 0x8000)):
+        coeffs[row] = value
+    key = rng.randint(0, 2, (2, degree), dtype=numpy.int32)
+    key[1] = 1
+    products = binary_key_multiplier(key)(coeffs).astype(numpy.uint32).view(numpy.int32)
+    expected = [[_exact_product(poly, key[i]) for i, poly in enumerate(row)] for row in coeffs]
+    numpy.testing.assert_array_equal(products, expected)
+
+
+@pytest.mark.parametrize('mask_size', [1, 2])
+def test_cloud_key_encrypts_the_secret_key(mask_size):
+    params = veyl_tfhe.VeylParameters(tlwe_mask_size=mask_size, **_SMALL)
+    tgsw_params = params.tgsw_params
+    rng = veyl_tfhe.DeterministicRNG(11)
+    thread = veyl_tfhe.CpuThread()
+    lwe_key = LweKey.from_rng(thread, params.in_out_params, rng)
+    ring_key = TGswKey.from_rng(thread, tgsw_params, rng)
+    ring_bits = ring_key.tlwe_key.key.coeffs
+
+    # Body minus mask times ring key leaves the message and the noise.
+    samples = BootstrapKey.from_rng(thread, rng, lwe_key, ring_key).tgsw.storage
+    messages = numpy.zeros(samples.shape, numpy.int64)
+    for level, power in enumerate(tgsw_params.base_powers):
+        for i in range(mask_size + 1):
+            messages[:, i, level, i, 0] = lwe_key.key * int(power)
+    without_message = (samples - messages).astype(numpy.uint32).view(numpy.int32)
+    phases = without_message[..., mask_size, :].astype(numpy.int64)
+    for index in numpy.ndindex(phases.shape[:-1]):
+        for i in range(mask_size):
+            phases[index] -= _exact_product(without_message[index][i], ring_bits[i])
+    noise = _torus_error(phases)
+    assert numpy.std(noise) == pytest.approx(tgsw_params.tlwe_params.min_noise, rel=0.1)
+
+    switch = LweKeyswitchKey.from_tgsw_key(
+        thread, rng, params.ks_decomp_length, lwe_key, ring_key).lwe
+    levels = 2**(31 - numpy.arange(params.ks_decomp_length, dtype=numpy.int64))
+    phases = switch.b - switch.a.astype(numpy.int64) @ lwe_key.key.astype(numpy.int64)
+    noise = _torus_error(phases - ring_bits.ravel()[:, None] * levels)
+    assert numpy.std(noise) == pytest.approx(params.in_out_params.min_noise, rel=0.15)
+
+
+@pytest.mark.parametrize('shape', [(), (0,), (1,), (3, 5)])
+def test_encrypt_save_load_decrypt(context, shape):
+    message = numpy.random.RandomState(1).randint(0, 2, shape).astype(bool)
+    secret_key = context.load_secret_key(context.make_secret_key(**_SMALL).dumps())
+    ciphertext = context.load_ciphertext(context.encrypt(secret_key, message).dumps())
+    result = context.decrypt(secret_key, ciphertext)
+    assert result.shape == shape
+    numpy.testing.assert_array_equal(result, message)
+
+
+def test_ciphertext_views_and_assignment(context):
+    message = numpy.array([[True, False, True], [False, False, True]])
+    secret_key = context.make_secret_key(**_SMALL)
+    ciphertext = context.encrypt(secret_key, message)
+
+    def decrypt(sample):
+        return context.decrypt(secret_key, context.load_ciphertext(sample.dumps())).tolist()
+
+    assert decrypt(ciphertext[0, 2]) is True
+    assert decrypt(ciphertext[:, 2]) == [True, True]
+    assert decrypt(ciphertext[..., 0]) == [True, False]
+    assert decrypt(veyl_tfhe.concatenate([ciphertext, ciphertext[:1]])) == (
+        message.tolist() + message[:1].tolist())
+    ciphertext[1, 0][...] = ciphertext[0, 0]
+    ciphertext.roll(1)
+    assert decrypt(ciphertext) == [[True, True, False], [True, True, False]]
+
+
+def test_encrypted_integers(context):
+    secret_key = context.make_secret_key(**_SMALL)
+    values = numpy.array([[0, 255], [17, 128]])
+    encrypted = integer.encrypt_signed_uint(
+        context.thread, context.rng, secret_key, values, bit_width=8)
+    loaded = context.load_integer(encrypted.dumps())
+    numpy.testing.assert_array_equal(
+        integer.decrypt_signed_uint(context.thread, secret_key, loaded), values)
+
+
+def test_cloud_key_file(context):
+    _, cloud_key = context.make_key_pair(**_SMALL)
+    data = cloud_key.dumps()
+    assert context.load_cloud_key(data) == cloud_key
+
+    other = veyl_tfhe.VeylParameters(**{**_SMALL, 'lwe_dimension': 21})
+    params_size = len(pickle.dumps(cloud_key.params))
+    with pytest.raises(ValueError, match='does not match'):
+        context.load_cloud_key(pickle.dumps(other) + data[params_size:])
+
+    for name, value in (('base_powers', 0 * cloud_key.params.tgsw_params.base_powers),
+                        ('tlwe_params', None)):
+        damaged = context.load_cloud_key(data)
+        setattr(damaged.bootstrap_key.tgsw.params, name, value)
+        with pytest.raises(ValueError, match='bootstrap key'):
+            context.load_cloud_key(damaged.dumps())
+
+    noisy = context.load_cloud_key(data)
+    noisy.keyswitch_key.lwe.params.min_noise *= 2
+    with pytest.raises(ValueError, match='key-switch key does not match'):
+        context.load_cloud_key(noisy.dumps())
+
+    gpu_key = b''.join(pickle.dumps(item) for item in (
+        cloud_key.params, cloud_key.params.in_out_params, _BOOTSTRAP_KEY_FORMAT_MARKER + ('nvidia',)))
+    with pytest.raises(ValueError, match='made on a GPU'):
+        context.load_cloud_key(gpu_key)
+
+
+def test_evaluation_needs_a_gpu(context):
+    _, cloud_key = context.make_key_pair(**_SMALL)
+    with pytest.raises(ValueError, match='only be evaluated on an NVIDIA GPU'):
+        context.make_virtual_machine(cloud_key)
+    with pytest.raises(ValueError, match='only be evaluated on an NVIDIA GPU'):
+        context.make_integer_evaluator(cloud_key)
+
+
+def test_cpu_context_rejects_a_device():
+    with pytest.raises(ValueError, match='does not use a GPU'):
+        veyl_tfhe.Context(api='CPU', device_id=object())
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('params', [
+    dict(security_profile='balanced-128'),
+    dict(security_profile='integer-128'),
+    dict(security_profile=None, tlwe_mask_size=2),
+], ids=['balanced-128', 'integer-128', 'two-masks'])
+def test_same_keys_and_ciphertexts_as_the_gpu(params):
+    lhs, rhs = numpy.array([[0, 0, 1, 1], [0, 1, 0, 1]], bool)
+    files = {}
+    for api in ('CPU', 'NVIDIA'):
+        with veyl_tfhe.Context(rng=veyl_tfhe.DeterministicRNG(3), api=api) as ctx:
+            secret_key, cloud_key = ctx.make_key_pair(**params)
+            files[api] = [secret_key.dumps(), cloud_key.dumps()] + [
+                ctx.encrypt(secret_key, message).dumps() for message in (lhs, rhs)]
+    cpu, gpu = files['CPU'], files['NVIDIA']
+    assert cpu[0] == gpu[0] and cpu[2:] == gpu[2:]
+
+    with veyl_tfhe.Context() as ctx:
+        cloud_key = ctx.load_cloud_key(cpu[1])
+        assert cloud_key == ctx.load_cloud_key(gpu[1])
+        result = ctx.make_virtual_machine(cloud_key).gate_nand(
+            *(ctx.load_ciphertext(data) for data in cpu[2:])).dumps()
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        numpy.testing.assert_array_equal(
+            ctx.decrypt(ctx.load_secret_key(cpu[0]), ctx.load_ciphertext(result)), ~(lhs & rhs))
+
+
+@pytest.mark.gpu
+def test_cpu_objects_must_be_loaded_on_the_gpu(context):
+    secret_key, cloud_key = context.make_key_pair(**_SMALL)
+    with veyl_tfhe.Context() as gpu:
+        with pytest.raises(ValueError, match='must be loaded on the GPU'):
+            gpu.make_virtual_machine(cloud_key)
+        with pytest.raises(ValueError, match='same context'):
+            gpu.encrypt(secret_key, [True])

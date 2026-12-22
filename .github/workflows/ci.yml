@@ -27,6 +27,7 @@ jobs:
         run: >-
           python -m pytest -q
           test/test_context_rng.py
+          test/test_cpu_client.py
           test/test_serialization.py
           test/test_backend_selection.py
           test/test_parameter_profiles.py
