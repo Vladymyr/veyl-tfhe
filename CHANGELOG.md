@@ -1,13 +1,15 @@
 # Release notes
 
-## Unreleased
+## 0.5.0
 
 - `Context(api='CPU')` creates keys, encrypts and decrypts without a GPU. It
   needs only NumPy. Evaluating gates and integer operations still needs an
   NVIDIA GPU.
 - Cloud keys made on the CPU have a new file form that stores untransformed
-  coefficients. The evaluator needs this version or later to load them. All
-  files from earlier versions still load.
+  coefficients. The evaluator needs this version or later to load them. Files
+  from earlier versions still load on a GPU. `Context(api='CPU')` loads their
+  secret keys and ciphertexts, but not cloud keys made on a GPU.
+- Loading rejects cloud keys whose parts have inconsistent parameters.
 - The error for a missing GPU or missing CUDA packages names `api='CPU'`.
 
 ## 0.4.0
