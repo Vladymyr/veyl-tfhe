@@ -304,7 +304,7 @@ class BitArray:
 
     @classmethod
     def load(cls, file_obj, thr) -> 'BitArray':
-        """Deserialize from a binary file object into the memory of the NVIDIA thread ``thr``."""
+        """Deserialize from a binary file object into the memory of the thread ``thr``."""
         header = load_object(file_obj)
         if not isinstance(header, tuple) or header[:1] != _BIT_ARRAY_FORMAT[:1]:
             raise ValueError("Expected data written by BitArray.dump")
@@ -317,7 +317,7 @@ class BitArray:
 
     @classmethod
     def loads(cls, data: bytes, thr) -> 'BitArray':
-        """Deserialize from a bytestring into the memory of the NVIDIA thread ``thr``."""
+        """Deserialize from a bytestring into the memory of the thread ``thr``."""
         return cls.load(io.BytesIO(data), thr)
 
 

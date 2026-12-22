@@ -2,6 +2,7 @@ import sys
 from threading import Lock
 
 from .cuda_env import thread_device as _thread_device
+from .cpu_client import CpuThread
 from .lwe import LweSampleArray
 from .api_low_level import (
     VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
@@ -10,6 +11,7 @@ from . import gates
 from .random_numbers import SecureRNG
 from .memory_management import GPUMemoryPool
 from .gates import get_shape, result_shape
+from .bootstrap import _check_transformed
 from .tgsw import (
     _run_cleanup_jobs, _take_backend_cleanup, finalize_nvidia_tgsw_backend,
 )
@@ -46,6 +48,9 @@ class NvidiaDeviceID:
             api=self.api_name, platform=self.platform_name, device=self.device_name)
 
 
+_CPU_HINT = "Without a GPU, use Context(api='CPU') to create keys, encrypt and decrypt."
+
+
 def _get_nvidia_api():
     try:
         from .nvidia import NvidiaAPI, NvidiaRuntime
@@ -53,17 +58,18 @@ def _get_nvidia_api():
     except ImportError as error:
         raise ValueError(
             "The CUDA packages are missing or could not be loaded. Install them with "
-            f"python -m pip install 'veyl-tfhe[nvidia]'. Cause: {error}") from error
+            f"python -m pip install 'veyl-tfhe[nvidia]'. {_CPU_HINT} Cause: {error}") from error
     except Exception as error:
-        raise ValueError(f"No NVIDIA CUDA devices found: {error}") from error
+        raise ValueError(f"No NVIDIA CUDA devices found: {error}. {_CPU_HINT}") from error
     if device_count <= 0:
-        raise ValueError("No NVIDIA CUDA devices found")
+        raise ValueError(f"No NVIDIA CUDA devices found. {_CPU_HINT}")
     return NvidiaAPI()
 
 
 def _validate_api_name(api):
     if api not in (None, 'CUDA', 'NVIDIA'):
-        raise ValueError(f"Unknown GPU API {api!r}; expected None, 'NVIDIA', or 'CUDA'")
+        raise ValueError(
+            f"Unknown GPU API {api!r}; expected None, 'NVIDIA', or 'CUDA' ('CPU' only for Context)")
 
 
 def _get_api_object(api):
@@ -117,7 +123,8 @@ def find_devices(api=None,
 
 class Context:
     """
-    Manage keys, ciphertexts, and evaluation on one NVIDIA GPU.
+    Manage keys, ciphertexts, and evaluation on one NVIDIA GPU, or, with ``api='CPU'``,
+    keys and ciphertexts in main memory. Circuits can only be evaluated on a GPU.
     Use a context manager to release GPU resources when the computation ends.
     A supplied thread takes precedence over a device identifier. By default,
     the context selects the first device matching the filters.
@@ -125,12 +132,15 @@ class Context:
     :param rng: a random number generator which will be used wherever randomness is required.
         Can be an instance of one of the :ref:`random-number-generators`
         (:py:class:`SecureRNG` by default).
-    :param thread: an NVIDIA ``NvidiaThread`` object to use internally for the context.
+    :param thread: an ``NvidiaThread`` or :py:class:`CpuThread` object to use internally
+        for the context.
     :param device_id: a GPGPU device (and API) to use for the context.
     :param interactive: if ``True``, an interactive dialogue will be shown
         allowing one to choose the GPGPU device to use.
         If ``False``, the first device satisfying the filters (see below) will be chosen.
-    :param api:
+    :param api: ``'NVIDIA'``, ``'CUDA'`` or ``None`` for an NVIDIA GPU, or ``'CPU'`` to create
+        keys, encrypt and decrypt without a GPU. The device arguments and the memory pool
+        do not apply to ``'CPU'``.
     :param include_devices:
     :param exclude_devices:
     :param include_platforms:
@@ -151,14 +161,20 @@ class Context:
             memory_pool_size_mb=256,
             enable_memory_pool=True):
 
-        _validate_api_name(api)
+        if api == 'CPU':
+            if device_id is not None or (thread is not None and not isinstance(thread, CpuThread)):
+                raise ValueError("api='CPU' does not use a GPU; omit device_id and thread")
+        else:
+            _validate_api_name(api)
         owns_thread = thread is None
         if rng is None:
             rng = SecureRNG()
 
         if thread is not None:
-            if not getattr(thread, 'nvidia_backend', False):
-                raise ValueError("Only NVIDIA threads are supported; use api='NVIDIA'")
+            if not isinstance(thread, CpuThread) and not getattr(thread, 'nvidia_backend', False):
+                raise ValueError("Only NVIDIA threads and CpuThread are supported")
+        elif api == 'CPU':
+            thread = CpuThread()
         elif device_id is not None:
             if not isinstance(device_id, NvidiaDeviceID):
                 raise ValueError(
@@ -185,13 +201,21 @@ class Context:
 
         self.memory_pool = GPUMemoryPool(
             thread, pool_size_mb=memory_pool_size_mb,
-            alignment=256, enable_prealloc=False) if enable_memory_pool else None
+            alignment=256, enable_prealloc=False
+        ) if enable_memory_pool and not isinstance(thread, CpuThread) else None
 
     _closed = False
 
     def _check_open(self):
         if self._closed:
             raise RuntimeError("Context is closed")
+
+    def _check_evaluation(self):
+        self._check_open()
+        if isinstance(self.thread, CpuThread):
+            raise ValueError(
+                "Circuits can only be evaluated on an NVIDIA GPU; api='CPU' creates keys, "
+                "encrypts and decrypts")
 
     def close(self):
         """
@@ -333,7 +357,7 @@ class Context:
 
         :returns: a :py:class:`~veyl_tfhe.api_high_level.VirtualMachine` object.
         """
-        self._check_open()
+        self._check_evaluation()
         self._retain_nvidia_backend(cloud_key)
         vm = VirtualMachine(self.thread, cloud_key, memory_pool=self.memory_pool)
         vm._context = self
@@ -349,7 +373,7 @@ class Context:
 
         :returns: a :py:class:`~veyl_tfhe.integer.SignedIntegerEvaluator` object.
         """
-        self._check_open()
+        self._check_evaluation()
         from .integer import SignedIntegerEvaluator
 
         evaluator = SignedIntegerEvaluator(
@@ -367,6 +391,7 @@ class Context:
             retain_nvidia_tgsw_backend,
             )
         tgsw = cloud_key.bootstrap_key.tgsw
+        _check_transformed(tgsw)
         if not is_nvidia_transformed_sample_array(tgsw):
             return
         token = ((tgsw.params, self.thread.device_id), int(tgsw.storage.data.ptr))

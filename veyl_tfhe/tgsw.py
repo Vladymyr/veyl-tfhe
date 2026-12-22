@@ -6,21 +6,25 @@ from collections import OrderedDict, deque
 from contextlib import nullcontext
 from functools import partial
 from importlib.util import find_spec
+import pickle
 import sys
 from threading import Event, RLock
 
 import numpy
 
 from ._deferred_cleanup import DeferredCleanup
+from ._serialization import load_array, load_object
 from .cuda_env import ensure_cuda_path
 from .memory_management import _POOL_CLEANUP, track_pooled_use
-from .numeric_functions import Torus32
+from .numeric_functions import ErrorFloat, Torus32
+from .polynomials import TorusPolynomialArray
 from .tlwe import (
     TLweParams,
     TLweKey,
     TLweSampleArray,
     tlwe_encrypt_zero,
     )
+from .utils import array_module, arrays_equal, host_array
 
 NvidiaRuntime = None
 NvidiaTGswNTT = None
@@ -124,6 +128,31 @@ class TGswSampleArray:
         samples = TLweSampleArray.empty(
             thr, params.tlwe_params, shape + (mask_size + 1, decomp_length))
         return cls(params, samples)
+
+    @property
+    def storage(self):
+        return self.samples.a.coeffs
+
+    def dump(self, file_obj):
+        pickle.dump(self.params, file_obj)
+        pickle.dump(host_array(self.storage), file_obj)
+
+    @classmethod
+    def load(cls, file_obj):
+        """Read the coefficients into main memory."""
+        params = load_object(file_obj)
+        if not isinstance(params, TGswParams):
+            raise ValueError(f"Expected TGswParams for a bootstrap key, got {type(params).__name__}")
+        coeffs = load_array(file_obj, Torus32, ndim=5)
+        variances = numpy.full(coeffs.shape[:-2], params.tlwe_params.min_noise**2, ErrorFloat)
+        return cls(params, TLweSampleArray(
+            params.tlwe_params, TorusPolynomialArray(coeffs), variances))
+
+    def __eq__(self, other: 'TGswSampleArray'):
+        return (
+            self.__class__ == other.__class__
+            and self.params == other.params
+            and arrays_equal(self.storage, other.storage))
 
 
 def _host_array(array, dtype=None):
@@ -487,7 +516,7 @@ def clear_nvidia_caches(*, free_cupy_pool: bool = True):
 
 # result += message * H
 def tgsw_add_message(thr, result: TGswSampleArray, messages):
-    cupy = _import_cupy()
+    xp = array_module(result.storage)
 
     with track_pooled_use(result):
         mask_size = result.params.tlwe_params.mask_size
@@ -495,14 +524,14 @@ def tgsw_add_message(thr, result: TGswSampleArray, messages):
         decomp_length = result.params.decomp_length
         result_a = result.samples.a.coeffs.reshape(
             -1, mask_size + 1, decomp_length, mask_size + 1, polynomial_degree)
-        messages_view = cupy.asarray(messages, dtype=Torus32).reshape(-1)
+        messages_view = xp.asarray(messages, dtype=Torus32).reshape(-1)
         increments = (
-            messages_view[:, None].astype(cupy.int64)
-            * cupy.asarray(result.params.base_powers, dtype=cupy.int64)[None, :])
+            messages_view[:, None].astype(xp.int64)
+            * xp.asarray(result.params.base_powers, dtype=xp.int64)[None, :])
 
         for mask_idx in range(mask_size + 1):
-            updated = result_a[:, mask_idx, :, mask_idx, 0].astype(cupy.int64) + increments
-            result_a[:, mask_idx, :, mask_idx, 0] = updated.astype(cupy.uint32).view(cupy.int32)
+            updated = result_a[:, mask_idx, :, mask_idx, 0].astype(xp.int64) + increments
+            result_a[:, mask_idx, :, mask_idx, 0] = updated.astype(xp.uint32).view(xp.int32)
 
 
 # Result = tGsw(0)

@@ -18,7 +18,7 @@ from ._keygen import (
 from ._serialization import load_array, load_object
 from .lwe_cpu import _validate_keyswitch_decomp
 from .memory_management import record_pooled_sample_use, track_pooled_use
-from .utils import arrays_equal
+from .utils import array_module, arrays_equal, check_same_memory, host_array
 from .numeric_functions import (
     Torus32,
     ErrorFloat,
@@ -36,8 +36,9 @@ except Exception:  # pragma: no cover - optional dependency
 
 
 def _wrap_torus32(values):
-    wrapped = cupy.asarray(values, dtype=cupy.int64).astype(cupy.uint32, copy=False)
-    return wrapped.view(cupy.int32)
+    xp = array_module(values)
+    wrapped = xp.asarray(values, dtype=xp.int64).astype(xp.uint32, copy=False)
+    return wrapped.view(xp.int32)
 
 
 def _root_base(array):
@@ -190,7 +191,7 @@ class LweKey:
 
     def dump(self, file_obj):
         pickle.dump(self.params, file_obj)
-        pickle.dump(self.key.get(), file_obj)
+        pickle.dump(host_array(self.key), file_obj)
 
     @classmethod
     def load(cls, file_obj, thr):
@@ -252,6 +253,12 @@ def _check_lwe_params(params, *samples):
     for sample in samples:
         if sample.params is not params and sample.params != params:
             raise ValueError("Mismatched LWE parameters")
+
+
+def _array_index(index):
+    # Without an ellipsis, NumPy returns a scalar copy when no axes remain.
+    axes = index if isinstance(index, tuple) else (index,)
+    return axes if any(part is Ellipsis for part in axes) else axes + (Ellipsis,)
 
 
 def _mask_index(index):
@@ -345,6 +352,8 @@ class LweSampleArray:
         failed = False
         try:
             a_view = self.a[_mask_index(index)]
+            if isinstance(self.b, numpy.ndarray):
+                index = _array_index(index)
             b_view = self.b[index]
             cv_view = self.current_variances[index]
             a_shared = _shares_root_base(a_view, self.a)
@@ -407,23 +416,16 @@ class LweSampleArray:
         axis = axis % len(self.shape)
 
         with track_pooled_use(self):
-            if cupy is not None and isinstance(self.a, cupy.ndarray):
-                self.a[...] = cupy.roll(self.a, shift, axis=axis)
-                self.b[...] = cupy.roll(self.b, shift, axis=axis)
-                self.current_variances[...] = cupy.roll(self.current_variances, shift, axis=axis)
-            else:
-                self.a.roll(shift, axis=axis)
-                self.b.roll(shift, axis=axis)
-                self.current_variances.roll(shift, axis=axis)
+            for array in (self.a, self.b, self.current_variances):
+                array[...] = array_module(array).roll(array, shift, axis=axis)
 
     def dump(self, file_obj):
         """
         Serialize into the given ``file_obj``, a writeable file-like object.
         """
         pickle.dump(self.params, file_obj)
-        pickle.dump(self.a.get(), file_obj)
-        pickle.dump(self.b.get(), file_obj)
-        pickle.dump(self.current_variances.get(), file_obj)
+        for array in (self.a, self.b, self.current_variances):
+            pickle.dump(host_array(array), file_obj)
 
     def dumps(self):
         """
@@ -437,7 +439,7 @@ class LweSampleArray:
     def load(cls, file_obj, thr):
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
-        using the NVIDIA thread ``thr`` to store arrays.
+        using the thread ``thr`` to store arrays.
         """
         return cls._load_arrays(file_obj, thr, load_object(file_obj))
 
@@ -451,7 +453,7 @@ class LweSampleArray:
     def loads(cls, s, thr):
         """
         Deserialize from the given bytestring
-        using the NVIDIA thread ``thr`` to store arrays.
+        using the thread ``thr`` to store arrays.
         """
         file_obj = io.BytesIO(s)
         return cls.load(file_obj, thr)
@@ -509,7 +511,10 @@ class LweKeyswitchKey:
 
         if seeded is None:
             seeded = seeded_keyswitch_enabled()
+        xp = array_module(in_key.key)
         if seeded:
+            if xp is numpy:
+                raise ValueError("Seeded key-switch keys can only be generated on an NVIDIA GPU")
             from .nvidia.seeded_keyswitch import build_bodies
             # The public mask seed is independent of the private noise draw.
             seed = thr.to_device(rng.uniform_torus32((8,)).view(numpy.uint32))
@@ -519,18 +524,18 @@ class LweKeyswitchKey:
 
         lwe = LweSampleArray.empty(thr, out_key.params, (input_size, ks_decomp_length))
 
-        with keygen_scratch(cupy):
+        with keygen_scratch(xp):
             noises_b = rand_gaussian_torus32(
                 thr, rng, 0, noise, (input_size, ks_decomp_length))
             # Keep the full RNG draw on the host so its shape and order stay the same.
             noises_a = rng.uniform_torus32((input_size, ks_decomp_length, output_size))
 
-            js = cupy.arange(ks_decomp_length, dtype=cupy.int64)
+            js = xp.arange(ks_decomp_length, dtype=xp.int64)
             messages = (
-                cupy.asarray(in_key.key, dtype=cupy.int64)[:, None]
+                xp.asarray(in_key.key, dtype=xp.int64)[:, None]
                 * (2**(31 - js[None, :])))
 
-            out_key64 = cupy.asarray(out_key.key, dtype=cupy.int64)
+            out_key64 = xp.asarray(out_key.key, dtype=xp.int64)
             chunk_size = keygen_chunk_size(
                 input_size, keyswitch_chunk_row_bytes(ks_decomp_length, output_size),
                 KEYSWITCH_CHUNK_BYTES)
@@ -538,10 +543,10 @@ class LweKeyswitchKey:
                 rows = slice(start, start + chunk_size)
                 mask = thr.to_device(noises_a[rows])
                 lwe.a[rows] = mask
-                product = mask.astype(cupy.int64)
+                product = mask.astype(xp.int64)
                 del mask
                 product *= out_key64
-                dot = product.sum(axis=-1, dtype=cupy.int64)
+                dot = product.sum(axis=-1, dtype=xp.int64)
                 del product
                 dot += noises_b[rows]
                 dot += messages[rows]
@@ -729,6 +734,8 @@ def _crypt_tiles(shape, mask_size):
 
 def _mask_key_product(mask, key):
     # Unsigned arithmetic wraps modulo 2**32.
+    if isinstance(mask, numpy.ndarray):
+        return numpy.asarray(mask.view(numpy.uint32) @ key.view(numpy.uint32)).view(numpy.int32)
     product = mask.view(cupy.uint32) * key.view(cupy.uint32)
     return product.sum(axis=-1, dtype=cupy.uint32).view(cupy.int32)
 
@@ -737,11 +744,13 @@ def lwe_encrypt(thr, rng, result: LweSampleArray, messages, noise: float, key: L
     """
     Encrypt a message with the secret key, with stdev `noise`.
     """
+    check_same_memory(key.key, result.a)
+    xp = array_module(key.key)
     with track_pooled_use(result):
         bodies = rand_gaussian_torus32(thr, rng, 0, noise, messages.shape)
-        bodies += cupy.asarray(messages, dtype=cupy.int32)
+        bodies += xp.asarray(messages, dtype=xp.int32)
         for index in _crypt_tiles(messages.shape, key.params.size):
-            tile = bodies[index]
+            tile = bodies[(..., *index)]
             mask = rand_uniform_torus32(thr, rng, tile.shape + (key.params.size,))
             tile += _mask_key_product(mask, key.key)
             result.a[(..., *index, slice(None))] = mask
@@ -754,11 +763,12 @@ def lwe_decrypt(thr, sample: LweSampleArray, key: LweKey):
     Decrypt an LWE array with the secret key.
     """
     _check_lwe_params(key.params, sample)
+    check_same_memory(key.key, sample.a)
     with track_pooled_use(sample):
         phases = sample.b.copy()
         for index in _crypt_tiles(sample.shape, key.params.size):
             phases[index] -= _mask_key_product(sample.a[_mask_index(index)], key.key)
-        return cupy.asnumpy(phases)
+        return host_array(phases)
 
 
 def lwe_noiseless_trivial(thr, result: LweSampleArray, mus):
@@ -843,17 +853,18 @@ def concatenate(lwe_sample_arrays, axis=0, out=None):
     lwes_a = [lwe.a for lwe in lwe_sample_arrays]
     lwes_b = [lwe.b for lwe in lwe_sample_arrays]
     lwes_cv = [lwe.current_variances for lwe in lwe_sample_arrays]
+    xp = array_module(lwes_a[0])
     with track_pooled_use(out, *lwe_sample_arrays):
         if out is None:
             out = LweSampleArray(
                 params,
-                cupy.concatenate(lwes_a, axis=a_axis),
-                cupy.concatenate(lwes_b, axis=axis),
-                cupy.concatenate(lwes_cv, axis=axis))
+                xp.concatenate(lwes_a, axis=a_axis),
+                xp.concatenate(lwes_b, axis=axis),
+                xp.concatenate(lwes_cv, axis=axis))
         else:
-            cupy.concatenate(lwes_a, axis=a_axis, out=out.a)
-            cupy.concatenate(lwes_b, axis=axis, out=out.b)
-            cupy.concatenate(lwes_cv, axis=axis, out=out.current_variances)
+            xp.concatenate(lwes_a, axis=a_axis, out=out.a)
+            xp.concatenate(lwes_b, axis=axis, out=out.b)
+            xp.concatenate(lwes_cv, axis=axis, out=out.current_variances)
 
     return out
 

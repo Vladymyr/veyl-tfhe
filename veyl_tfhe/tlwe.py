@@ -7,11 +7,13 @@ from functools import lru_cache
 import numpy
 
 from ._keygen import BOOTSTRAP_CHUNK_BYTES, bootstrap_chunk_row_bytes, keygen_chunk_size
+from .cpu_client import CpuThread, binary_key_multiplier
 from .memory_management import track_pooled_use
 from .numeric_functions import ErrorFloat
 from .lwe import LweParams, LweSampleArray, _wrap_torus32
 from .polynomials import TorusPolynomialArray, IntPolynomialArray
 from .random_numbers import rand_gaussian_torus32, rand_uniform_bool, rand_uniform_torus32
+from .utils import array_module
 
 try:
     import cupy
@@ -189,6 +191,23 @@ def _extract_lwe_coefficients(result, coeffs, params, shape):
     result.b[...] = tlwe_a[..., mask_size, 0]
 
 
+def _key_multiplier(thr, key_coeffs):
+    """Return a function that multiplies polynomials of shape ``(rows, mask_size, N)`` by the key."""
+    if isinstance(thr, CpuThread):
+        return binary_key_multiplier(key_coeffs)
+    polynomial_degree = key_coeffs.shape[-1]
+    multiplier = _nvidia_polynomial_multiplier(polynomial_degree, thr.device_id)
+    key_coeffs = cupy.asarray(key_coeffs, dtype=cupy.int64)
+
+    def multiply(coeffs):
+        key_batch = cupy.broadcast_to(key_coeffs, coeffs.shape).reshape(-1, polynomial_degree)
+        return multiplier.multiply(
+            coeffs.reshape(-1, polynomial_degree), key_batch,
+            return_device=True).reshape(coeffs.shape)
+
+    return multiply
+
+
 # create an homogeneous tlwe sample
 def tlwe_encrypt_zero(
         thr, rng, result: TLweSampleArray, noise: float, key: TLweKey):
@@ -200,27 +219,21 @@ def tlwe_encrypt_zero(
         noises2 = rand_gaussian_torus32(thr, rng, 0, noise, result.shape + (polynomial_degree,))
 
         batch_len = int(numpy.prod(result.shape, dtype=numpy.int64)) if len(result.shape) > 0 else 1
-        noises1_view = cupy.asarray(noises1).reshape(batch_len, mask_size, polynomial_degree)
-        noises2_view = cupy.asarray(noises2).reshape(batch_len, polynomial_degree)
-        key_coeffs = cupy.asarray(key.key.coeffs, dtype=cupy.int64)
+        xp = array_module(key.key.coeffs)
+        noises1_view = noises1.reshape(batch_len, mask_size, polynomial_degree)
+        noises2_view = noises2.reshape(batch_len, polynomial_degree)
 
         result_a = result.a.coeffs.reshape(batch_len, mask_size + 1, polynomial_degree)
         result_a[:, :mask_size, :] = noises1_view
         if batch_len:
-            multiplier = _nvidia_polynomial_multiplier(polynomial_degree, thr.device_id)
+            multiply = _key_multiplier(thr, key.key.coeffs)
             chunk_size = keygen_chunk_size(
                 batch_len, bootstrap_chunk_row_bytes(polynomial_degree, mask_size),
                 BOOTSTRAP_CHUNK_BYTES)
             for start in range(0, batch_len, chunk_size):
                 rows = slice(start, min(start + chunk_size, batch_len))
-                count = rows.stop - rows.start
-                shape = (count, mask_size, polynomial_degree)
-                key_batch = cupy.broadcast_to(key_coeffs, shape).reshape(-1, polynomial_degree)
-                products = multiplier.multiply(
-                    noises1_view[rows].reshape(-1, polynomial_degree), key_batch,
-                    return_device=True).reshape(shape)
-                del key_batch
+                products = multiply(noises1_view[rows])
                 result_a[rows, mask_size, :] = _wrap_torus32(
-                    products.sum(axis=1, dtype=cupy.int64) + noises2_view[rows].astype(cupy.int64))
+                    products.sum(axis=1, dtype=xp.int64) + noises2_view[rows].astype(xp.int64))
                 del products
         result.current_variances.fill(noise**2)

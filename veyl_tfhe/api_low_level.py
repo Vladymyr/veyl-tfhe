@@ -5,17 +5,19 @@ import pickle
 import numpy
 
 from ._serialization import load_object
+from .cpu_client import CpuThread
 from .numeric_functions import phase_to_t32
 from .parameter_tuning import recommended_decomposition_parameters, SECURITY_PROFILES
 from .lwe import LweParams, LweKey, LweSampleArray, lwe_encrypt, lwe_decrypt, LweKeyswitchKey
 from .tgsw import TGswParams, TGswKey
 from .tlwe import TLweParams
 from .bootstrap import BootstrapKey
+from .utils import check_same_memory
 
 
 def _check_keygen_backend(thr, params):
-    if not getattr(thr, 'nvidia_backend', False):
-        raise ValueError("Only NVIDIA threads are supported; use api='NVIDIA'")
+    if not isinstance(thr, CpuThread) and not getattr(thr, 'nvidia_backend', False):
+        raise ValueError("Key generation needs an NvidiaThread or a CpuThread")
     if params.tgsw_params.tlwe_params.transform_type != 'NTT':
         raise ValueError(
             "Full FHE key generation requires transform_type='NTT'; "
@@ -219,7 +221,7 @@ class VeylSecretKey:
         """
         Generate a new secret key.
 
-        :param thr: an NVIDIA ``NvidiaThread`` object.
+        :param thr: an ``NvidiaThread`` or :py:class:`~veyl_tfhe.CpuThread` object.
         :param params: FHE scheme parameters.
         :param rng: an RNG object, one of :ref:`random-number-generators`.
         """
@@ -246,7 +248,7 @@ class VeylSecretKey:
     def load(cls, file_obj, thr):
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
-        using the NVIDIA thread ``thr`` to store arrays.
+        using the thread ``thr`` to store arrays.
         """
         params = _load_parameters(file_obj)
         lwe_key = LweKey.load(file_obj, thr)
@@ -258,7 +260,7 @@ class VeylSecretKey:
     def loads(cls, s: bytes, thr):
         """
         Deserialize from the given bytestring
-        using the NVIDIA thread ``thr`` to store arrays.
+        using the thread ``thr`` to store arrays.
         """
         file_obj = io.BytesIO(s)
         return cls.load(file_obj, thr)
@@ -293,7 +295,7 @@ class VeylCloudKey:
         """
         Generate a new cloud key based on the given secret key.
 
-        :param thr: an NVIDIA ``NvidiaThread`` object.
+        :param thr: an ``NvidiaThread`` or :py:class:`~veyl_tfhe.CpuThread` object.
         :param params: FHE scheme parameters.
         :param rng: an RNG object, one of :ref:`random-number-generators`.
         :param secret_key: the secret key object.
@@ -302,6 +304,7 @@ class VeylCloudKey:
         _check_keygen_backend(thr, params)
 
         tgsw_key = TGswKey.from_rng(thr, params.tgsw_params, rng)
+        check_same_memory(secret_key.lwe_key.key, tgsw_key.tlwe_key.key.coeffs)
         bk = BootstrapKey.from_rng(thr, rng, secret_key.lwe_key, tgsw_key)
         ks = LweKeyswitchKey.from_tgsw_key(
             thr, rng, params.ks_decomp_length,
@@ -328,7 +331,7 @@ class VeylCloudKey:
     def load(cls, file_obj, thr):
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
-        using the NVIDIA thread ``thr`` to store arrays.
+        using the thread ``thr`` to store arrays.
         """
         params = _load_parameters(file_obj)
         device_id = getattr(thr, 'device_id', None)
@@ -340,14 +343,15 @@ class VeylCloudKey:
         with device:  # allocate both halves on the thread's device, not the current one
             bootstrap_key = BootstrapKey.load(file_obj, thr)
             keyswitch_key = LweKeyswitchKey.load(file_obj, thr)
-        _check_cloud_key(params, bootstrap_key, keyswitch_key)
+            _check_cloud_key(params, bootstrap_key, keyswitch_key)
+            bootstrap_key = bootstrap_key.to_thread(thr)
         return cls(params, bootstrap_key, keyswitch_key)
 
     @classmethod
     def loads(cls, s: bytes, thr):
         """
         Deserialize from the given bytestring
-        using the NVIDIA thread ``thr`` to store arrays.
+        using the thread ``thr`` to store arrays.
         """
         file_obj = io.BytesIO(s)
         return cls.load(file_obj, thr)

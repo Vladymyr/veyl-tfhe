@@ -31,6 +31,7 @@ from .gates import (
     )
 
 
+from .cpu_client import CpuThread
 from .random_numbers import DeterministicRNG, SecureRNG
 
 from .tgsw import clear_nvidia_caches, nvidia_cache_diagnostics

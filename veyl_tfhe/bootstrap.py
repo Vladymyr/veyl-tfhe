@@ -6,6 +6,7 @@ import numpy
 from ._env import env_flag_enabled
 from ._keygen import keygen_scratch
 from ._serialization import load_object
+from .cpu_client import CpuThread
 from .cuda_env import thread_device as _thread_device
 from .memory_management import track_pooled_use
 from .numeric_functions import Torus32
@@ -68,13 +69,23 @@ def _pooled_phase_buffers(thr, memory_pool, b_shape, a_shape):
 
 
 _BOOTSTRAP_KEY_FORMAT_MARKER = ('veyl-tfhe-bootstrap-key', 2)
+# Torus coefficients of a key made without a GPU. The evaluator transforms them.
+_COEFFICIENTS_KIND = 'coefficients'
 
 
 _UNSUPPORTED_KEY_ERROR = (
     "Unsupported bootstrap key format; regenerate the cloud key with api='NVIDIA'")
 
 
+def _check_transformed(tgsw):
+    if isinstance(tgsw, TGswSampleArray):
+        raise ValueError(
+            "A cloud key made with api='CPU' must be loaded on the GPU before use: "
+            "ctx.load_cloud_key(cloud_key.dumps())")
+
+
 def _check_bootstrap_key_backend(thr, tgsw):
+    _check_transformed(tgsw)
     if not is_nvidia_transformed_sample_array(tgsw):
         raise ValueError(_UNSUPPORTED_KEY_ERROR)
     if thr is not None and not getattr(thr, 'nvidia_backend', False):
@@ -100,14 +111,20 @@ class BootstrapKey:
     def from_rng(
             cls, thr, rng, lwe_key: LweKey, tgsw_key: TGswKey):
 
-        if not getattr(thr, 'nvidia_backend', False):
-            raise ValueError("Only NVIDIA threads are supported; use api='NVIDIA'")
+        on_cpu = isinstance(thr, CpuThread)
+        if not on_cpu and not getattr(thr, 'nvidia_backend', False):
+            raise ValueError("Key generation needs an NvidiaThread or a CpuThread")
         if tgsw_key.params.tlwe_params.transform_type != 'NTT':
             raise ValueError("Full FHE key generation requires transform_type='NTT'")
 
         in_out_params = lwe_key.params
         bk_params = tgsw_key.params
         accum_params = bk_params.tlwe_params
+
+        if on_cpu:
+            bk = TGswSampleArray.empty(thr, bk_params, (in_out_params.size,))
+            tgsw_encrypt_int(thr, rng, bk, lwe_key.key, accum_params.min_noise, tgsw_key)
+            return cls(in_out_params, bk)
 
         import cupy
         from .tlwe import _nvidia_polynomial_multiplier
@@ -124,9 +141,13 @@ class BootstrapKey:
         return cls(in_out_params, bk_transformed)
 
     def dump(self, file_obj):
-        _check_bootstrap_key_backend(None, self.tgsw)
+        if isinstance(self.tgsw, TGswSampleArray):
+            kind = _COEFFICIENTS_KIND
+        else:
+            _check_bootstrap_key_backend(None, self.tgsw)
+            kind = 'nvidia'
         pickle.dump(self.in_out_params, file_obj)
-        pickle.dump(_BOOTSTRAP_KEY_FORMAT_MARKER + ('nvidia',), file_obj)
+        pickle.dump(_BOOTSTRAP_KEY_FORMAT_MARKER + (kind,), file_obj)
         self.tgsw.dump(file_obj)
 
     @classmethod
@@ -139,8 +160,12 @@ class BootstrapKey:
         if len(next_obj) != 3:
             raise ValueError(f"Invalid bootstrap key format marker {next_obj!r}")
         backend_kind = next_obj[2]
+        if backend_kind == _COEFFICIENTS_KIND:
+            return cls(in_out_params, TGswSampleArray.load(file_obj))
         if backend_kind != 'nvidia':
             raise ValueError(f"Unknown bootstrap key backend kind {backend_kind!r}")
+        if isinstance(thr, CpuThread):
+            raise ValueError("A cloud key made on a GPU cannot be loaded with api='CPU'")
         if thr is not None and not getattr(thr, 'nvidia_backend', False):
             raise ValueError("Only NVIDIA threads are supported; use api='NVIDIA'")
 
@@ -150,6 +175,13 @@ class BootstrapKey:
 
         _check_bootstrap_key_backend(thr, tgsw)
         return cls(in_out_params, tgsw)
+
+    def to_thread(self, thr):
+        """Return the key in the form that ``thr`` uses."""
+        if isinstance(thr, CpuThread) or not isinstance(self.tgsw, TGswSampleArray):
+            return self
+        return BootstrapKey(self.in_out_params, nvidia_transform_tgsw_samples(
+            self.tgsw, device_id=thr.device_id, return_device=True))
 
     def __eq__(self, other: 'BootstrapKey'):
         return (
