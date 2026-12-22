@@ -178,7 +178,7 @@ def test_cloud_key_file(context):
                         ('tlwe_params', None)):
         damaged = context.load_cloud_key(data)
         setattr(damaged.bootstrap_key.tgsw.params, name, value)
-        with pytest.raises(ValueError, match='bootstrap key'):
+        with pytest.raises(ValueError, match='bootstrap key|TGswParams'):
             context.load_cloud_key(damaged.dumps())
 
     noisy = context.load_cloud_key(data)

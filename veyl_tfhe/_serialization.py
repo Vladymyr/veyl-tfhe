@@ -1,59 +1,211 @@
 """Loading of keys and ciphertexts without executing code from the file.
 
 The files are consecutive pickles of parameter objects, tuples and NumPy arrays.
+The unpickler creates only records of what the file describes. Arrays and
+parameter objects are built from these records afterwards, from checked values.
 """
 
 import copyreg
 import io
+import math
 import os
 import pickle
+import re
 
 import numpy
 
 
-_PARAMETER_TYPES = {
-    ('veyl_tfhe.api_low_level', 'VeylParameters'),
-    ('veyl_tfhe.lwe', 'LweParams'),
-    ('veyl_tfhe.tgsw', 'TGswParams'),
-    ('veyl_tfhe.tlwe', 'TLweParams'),
+_MAX_VALUES = 500  # The parameters of a cloud key have about 60 values.
+
+
+class _Record:
+    """The arguments and the state that a file gives to a class or function."""
+
+    __slots__ = ('arguments', 'state')
+
+    def __new__(cls, *arguments):
+        record = super().__new__(cls)
+        record.arguments = arguments
+        record.state = None
+        return record
+
+    def __setstate__(self, state):
+        self.state = state
+
+
+def _build_dtype(record):
+    # NumPy trusts the flags in the state of a dtype. A wrong flag makes it use
+    # the array data as addresses, so only the name and the byte order are read.
+    if type(record) is not _Dtype:
+        raise ValueError("Expected an array type in the file")
+    name = record.arguments[0]
+    order = record.state[1] if record.state is not None else '='
+    if not isinstance(name, str) or not re.fullmatch('[biuf][1248]', name) or order not in ('<', '>', '=', '|'):
+        raise ValueError(f"Unexpected array type {name!r} in a key or ciphertext file")
+    return numpy.dtype(name).newbyteorder(order)
+
+
+def _build_array(data, dtype, shape, fortran):
+    if not isinstance(data, (bytes, bytearray)) or not all(type(n) is int and n >= 0 for n in shape):
+        raise ValueError("Invalid array in a key or ciphertext file")
+    if len(data) != math.prod(shape) * dtype.itemsize:
+        raise ValueError("The array data in the file does not match its shape")
+    if not data:
+        return numpy.empty(shape, dtype)
+    # Arrays from bytes are read-only.
+    array = numpy.frombuffer(data if isinstance(data, bytearray) else bytearray(data), dtype)
+    return array.reshape(shape, order='F' if fortran else 'C')
+
+
+class _Dtype(_Record):
+    __slots__ = ()
+
+
+class _Array(_Record):
+    __slots__ = ()
+
+    def build(self, plain):
+        _, shape, dtype, fortran, data = self.state
+        return _build_array(data, _build_dtype(dtype), shape, fortran)
+
+
+class _BufferArray(_Record):
+    __slots__ = ()
+
+    def build(self, plain):
+        data, dtype, shape, order = self.arguments
+        return _build_array(data, _build_dtype(dtype), shape, order == 'F')
+
+
+class _Scalar(_Record):
+    __slots__ = ()
+
+    def build(self, plain):
+        dtype, data = self.arguments
+        return _build_array(data, _build_dtype(dtype), (), False)[()]
+
+
+def _is_size(value):
+    return type(value) is int and 0 < value < 2**31
+
+
+def _is_noise(value):
+    return isinstance(value, (float, numpy.floating)) and 0 <= value <= 1
+
+
+class _Parameters(_Record):
+    """Base class for records of parameter objects. ``fields`` has a check or a type for each field."""
+
+    __slots__ = ()
+
+    def build(self, plain):
+        cls = self.parameter_type()
+        values = {name: plain(value) for name, value in self.state.items()}
+        for name, check in self.fields.items():
+            value = values.get(name)
+            if not (type(value).__name__ == check if isinstance(check, str) else check(value)):
+                raise ValueError(f"Invalid {cls.__name__} in a key or ciphertext file: {name}")
+        params = object.__new__(cls)
+        if hasattr(params, '__setstate__'):
+            params.__setstate__(values)
+        else:
+            params.__dict__.update(values)
+        return params
+
+
+class _LweParams(_Parameters):
+    __slots__ = ()
+    fields = {'size': _is_size, 'min_noise': _is_noise, 'max_noise': _is_noise}
+
+    @staticmethod
+    def parameter_type():
+        from .lwe import LweParams
+        return LweParams
+
+
+class _TLweParams(_Parameters):
+    __slots__ = ()
+    fields = {
+        'polynomial_degree': _is_size, 'mask_size': _is_size, 'min_noise': _is_noise,
+        'max_noise': _is_noise, 'extracted_lweparams': 'LweParams', 'transform_type': 'str'}
+
+    @staticmethod
+    def parameter_type():
+        from .tlwe import TLweParams
+        return TLweParams
+
+
+class _TGswParams(_Parameters):
+    __slots__ = ()
+    fields = {
+        'tlwe_params': 'TLweParams', 'decomp_length': _is_size, 'bs_log2_base': _is_size,
+        'base_powers': 'ndarray'}
+
+    @staticmethod
+    def parameter_type():
+        from .tgsw import TGswParams
+        return TGswParams
+
+    def build(self, plain):
+        # TGswParams computes powers of these values.
+        if self.state['decomp_length'] * self.state['bs_log2_base'] > 32:
+            raise ValueError("Invalid TGswParams in a key or ciphertext file")
+        return super().build(plain)
+
+
+class _VeylParameters(_Parameters):
+    __slots__ = ()
+    fields = {
+        'in_out_params': 'LweParams', 'tgsw_params': 'TGswParams', 'ks_decomp_length': _is_size}
+
+    @staticmethod
+    def parameter_type():
+        from .api_low_level import VeylParameters
+        return VeylParameters
+
+
+_RECORDS = {
+    ('veyl_tfhe.api_low_level', 'VeylParameters'): _VeylParameters,
+    ('veyl_tfhe.lwe', 'LweParams'): _LweParams,
+    ('veyl_tfhe.tgsw', 'TGswParams'): _TGswParams,
+    ('veyl_tfhe.tlwe', 'TLweParams'): _TLweParams,
+    ('numpy', 'dtype'): _Dtype,
+    ('numpy', 'ndarray'): 'numpy.ndarray',  # only an argument of _reconstruct
 }
-
-
-def _new_array(*_):
-    # NumPy allocates the requested shape without initializing it.
-    # The array state that follows in the file sets the real shape and data.
-    return numpy.empty(0, dtype=numpy.int8)
-
-
-def _array_from_buffer(buffer, dtype, shape, order):
-    return numpy.frombuffer(buffer, dtype=dtype).reshape(shape, order=order)
-
-
-def _scalar(dtype, data):
-    return numpy.frombuffer(data, dtype=dtype, count=1)[0]
-
-
-class _ArrayType:
-    """Stands for ``numpy.ndarray``, which could otherwise be called from the file."""
-
-
-_NUMPY_GLOBALS = {('numpy', 'dtype'): numpy.dtype, ('numpy', 'ndarray'): _ArrayType}
 for _core in ('numpy.core', 'numpy._core'):  # NumPy 1 and NumPy 2
-    _NUMPY_GLOBALS[_core + '.multiarray', '_reconstruct'] = _new_array
-    _NUMPY_GLOBALS[_core + '.multiarray', 'scalar'] = _scalar
-    _NUMPY_GLOBALS[_core + '.numeric', '_frombuffer'] = _array_from_buffer
+    _RECORDS[_core + '.multiarray', '_reconstruct'] = _Array
+    _RECORDS[_core + '.multiarray', 'scalar'] = _Scalar
+    _RECORDS[_core + '.numeric', '_frombuffer'] = _BufferArray
 
 
 class _Unpickler(pickle.Unpickler):
 
     def find_class(self, module, name):
-        if (module, name) in _PARAMETER_TYPES:
-            return super().find_class(module, name)
         try:
-            return _NUMPY_GLOBALS[module, name]
+            return _RECORDS[module, name]
         except KeyError:
             raise pickle.UnpicklingError(
                 f"Unexpected type {module}.{name} in a key or ciphertext file") from None
+
+
+def _build(loaded):
+    """Replace the records in a loaded object with arrays and parameter objects."""
+    count = 0
+
+    def plain(value):
+        nonlocal count
+        count += 1
+        if count > _MAX_VALUES:  # also ends cycles
+            raise ValueError("Too many values in a key or ciphertext file")
+        if value is None or type(value) in (bool, int, float, str, bytes):
+            return value
+        if type(value) in (tuple, list):
+            return type(value)([plain(item) for item in value])
+        if isinstance(value, _Record) and hasattr(value, 'build'):
+            return value.build(plain)
+        raise ValueError(f"Unexpected {type(value).__name__} in a key or ciphertext file")
+
+    return plain(loaded)
 
 
 def open_source(source):
@@ -71,7 +223,11 @@ def load_object(file_obj):
     """Read the next object. Only parameters, arrays and plain Python values are allowed."""
     # Cached extension codes would bypass find_class.
     copyreg.clear_extension_cache()
-    return _Unpickler(file_obj).load()
+    unpickler = _Unpickler(file_obj)
+    try:
+        return _build(unpickler.load())
+    except (AttributeError, LookupError, OverflowError, TypeError) as error:
+        raise ValueError("Invalid key or ciphertext file") from error
 
 
 def load_array(file_obj, dtype, ndim=None):

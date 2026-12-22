@@ -1,5 +1,6 @@
 import copyreg
 import io
+import operator
 import os
 import pickle
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 import numpy
 import pytest
 
-from veyl_tfhe import VeylCloudKey, VeylParameters, VeylSecretKey
+from veyl_tfhe import Context, VeylCloudKey, VeylParameters, VeylSecretKey
 from veyl_tfhe._serialization import load_array, load_object
 from veyl_tfhe.api_low_level import _check_cloud_key
 from veyl_tfhe.lwe import LweParams, LweSampleArray
@@ -74,19 +75,120 @@ def test_array_round_trip(array, protocol):
 def test_array_without_data_is_not_allocated():
     # NumPy would return uninitialized host memory for these calls.
     reconstruct = numpy.empty(1).__reduce__()[0]
-    loaded = load_object(_stream(_Call(reconstruct, numpy.ndarray, (1024,), 'i4')))
-    assert loaded.size == 0
+    with pytest.raises(ValueError):
+        load_object(_stream(_Call(reconstruct, numpy.ndarray, (1024,), 'i4')))
     with pytest.raises(ValueError, match='Expected a int32 array'):
         load_array(_stream(numpy.ndarray), numpy.int32)
-    with pytest.raises(TypeError):
+    with pytest.raises(ValueError):
         load_object(_stream(_Call(numpy.ndarray, (1024,), 'i4')))
 
 
 @pytest.mark.parametrize('value', [
-    [1, 2], numpy.zeros(3, numpy.int64), numpy.array([1, None])])
+    [1, 2], numpy.zeros(3, numpy.int64), numpy.array([1, None]), numpy.zeros(2, 'i4,f4'),
+    numpy.zeros(2, 'U4'), numpy.zeros(2, 'm8[s]')])
 def test_reject_other_arrays(value):
-    with pytest.raises(ValueError, match='Expected a int32 array'):
+    with pytest.raises(ValueError, match='Expected a int32 array|Unexpected array type'):
         load_array(_stream(value), numpy.int32)
+
+
+class _State(_Call):
+    """Pickles to a call of ``function`` followed by setting ``state``."""
+
+    def __init__(self, function, arguments, state):
+        self.call = function, arguments, state
+
+
+def _dtype(name, flags):
+    return _State(numpy.dtype, (name, False, True), (3, '|', None, None, None, -1, -1, flags))
+
+
+def _array(dtype, shape, data):
+    reconstruct = numpy.empty(1).__reduce__()[0]
+    return _State(reconstruct, (numpy.ndarray, (0,), b'b'), (1, shape, dtype, False, data))
+
+
+def test_array_type_flags_in_a_file_are_ignored():
+    # NumPy used the data of the first array as addresses of Python objects.
+    with pytest.raises(ValueError, match='Unexpected array type'):
+        load_object(_stream(_array(_dtype('O', 0), (1,), bytes(8))))
+    loaded = load_object(_stream(_array(_dtype('i4', 63), (2,), bytes(8))))
+    assert loaded.dtype == numpy.int32 and loaded.dtype.flags == numpy.dtype('i4').flags
+
+
+@pytest.mark.parametrize('shape,data', [
+    ((3,), bytes(8)), ((1,), bytes(8)), ((-2,), bytes(8)), ((2.0,), bytes(8)), ((2,), [0, 0]),
+    ((2,), 'text'), (2, bytes(8)), ((0, 2**70), b''), ((1,) * 100, bytes(4)), (None, None)])
+def test_reject_inconsistent_arrays(shape, data):
+    with pytest.raises(ValueError):
+        load_object(_stream(_array(numpy.dtype('i4'), shape, data)))
+
+
+@pytest.mark.parametrize('cls', [LweParams, VeylParameters, numpy.dtype])
+@pytest.mark.parametrize('state', [{'__eq__': None}, (None, {'__eq__': None})])
+def test_file_cannot_change_classes(cls, state):
+    before = dict(vars(cls))
+    with pytest.raises(ValueError):
+        # BUILD applies the state to the class itself.
+        load_object(io.BytesIO(
+            f'c{cls.__module__}\n{cls.__name__}\n'.encode() + pickle.dumps(state, 0)[:-1] + b'b.'))
+    assert dict(vars(cls)) == before
+
+
+def test_reject_excessive_values():
+    cycle = []
+    cycle.append(cycle)
+    nested = ()
+    for _ in range(30):
+        nested = (nested, nested)
+    for value in (cycle, nested, tuple(range(1000)), {'a': 1}, {1}):
+        with pytest.raises(ValueError, match='key or ciphertext file'):
+            load_object(_stream(value))
+    params = VeylParameters(security_profile=None).tgsw_params
+    params.bs_log2_base = 10**9  # 2**bs_log2_base must not be calculated
+    with pytest.raises(ValueError, match='Invalid TGswParams'):
+        load_object(_stream(params))
+
+
+@pytest.mark.parametrize('owner,field', [
+    ('', 'in_out_params'), ('', 'tgsw_params'), ('', 'ks_decomp_length'), ('in_out_params', 'size'),
+    ('tgsw_params', 'tlwe_params'), ('tgsw_params', 'base_powers'),
+    ('tgsw_params.tlwe_params', 'max_noise'), ('tgsw_params.tlwe_params', 'extracted_lweparams')])
+def test_reject_missing_fields(owner, field):
+    params = VeylParameters(security_profile=None)
+    delattr(operator.attrgetter(owner)(params) if owner else params, field)
+    with pytest.raises(ValueError, match=f'Invalid .*: {field}'):
+        load_object(_stream(params))
+
+
+_DATA = os.path.join(os.path.dirname(__file__), 'data')
+
+
+def _file(name):
+    with open(os.path.join(_DATA, name), 'rb') as stream:
+        return stream.read()
+
+
+@pytest.mark.parametrize('numpy_core', [b'numpy._core', b'numpy.core'])
+def test_numpy_1_and_2_names(numpy_core):
+    data = pickle.dumps(numpy.arange(3), 3).replace(b'numpy._core', numpy_core).replace(
+        b'numpy.core', numpy_core)
+    assert numpy_core in data
+    numpy.testing.assert_array_equal(load_object(io.BytesIO(data)), [0, 1, 2])
+
+
+@pytest.mark.parametrize('api', ['CPU', pytest.param('NVIDIA', marks=pytest.mark.gpu)])
+def test_files_of_earlier_versions(api):
+    """The files have the names of the versions that wrote them. Later versions write equal files."""
+    with Context(api=api) as ctx:
+        secret_key = ctx.load_secret_key(_file('0.1.0-secret.bin'))
+        bits = ctx.load_ciphertext(_file('0.1.0-bits.bin'))
+        assert ctx.decrypt(secret_key, bits).tolist() == [True, False, True]
+        integers = ctx.load_integer(_file('0.4.0-integer.bin'))
+        assert ctx.decrypt_integer(secret_key, integers).tolist() == [5, 250]
+        from_cpu = ctx.load_cloud_key(_file('0.5.0-cloud-cpu.bin'))
+        assert from_cpu.params == secret_key.params
+        if api == 'NVIDIA':  # both files come from the same random numbers
+            assert ctx.load_cloud_key(_file('0.1.0-cloud.bin')) == from_cpu
 
 
 @pytest.mark.parametrize('change', [
@@ -104,7 +206,8 @@ def test_reject_changed_parameters(change):
 
 
 @pytest.mark.parametrize('params', [
-    LweParams(0, 0.1, 0.1), LweParams(True, 0.1, 0.1), LweParams(4, 'x', 0.1), VeylParameters()])
+    LweParams(0, 0.1, 0.1), LweParams(True, 0.1, 0.1), LweParams(4, 'x', 0.1), LweParams(4, 1e300, 0.1),
+    LweParams(4, 0.1, float('nan')), VeylParameters()])
 def test_reject_ciphertext_parameters(params):
     arrays = [numpy.zeros((2, 4), numpy.int32), numpy.zeros(2, numpy.int32), numpy.zeros(2, numpy.float32)]
     with pytest.raises(ValueError, match='LweParams'):

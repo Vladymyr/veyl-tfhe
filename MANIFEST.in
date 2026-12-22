@@ -1,6 +1,6 @@
 recursive-include docs *.md *.rst
 recursive-include docs/evidence *.json
-recursive-include test *.py
+recursive-include test *.py *.bin
 recursive-include examples *.py *.md
 recursive-include benchmarks *.py *.md
 recursive-include benchmarks/tfhe_rs_cpu *.toml *.lock *.rs
