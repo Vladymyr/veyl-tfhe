@@ -13,13 +13,17 @@ example: it encrypts four pairs of bits, evaluates NAND, and verifies the
 result. It prints `[False  True  True  True]`.
 
 [encrypted_eligibility.py](encrypted_eligibility.py) evaluates
-`(member AND paid) OR exempt` in separate local processes. The client keeps
-the secret key. The evaluator receives the cloud key and three encrypted arrays
-and returns an encrypted answer. The client prints and verifies all eight
-truth-table rows. The example removes its temporary files when it finishes.
+`(member AND paid) OR exempt` in separate local processes. The client runs on
+the CPU (`Context(api='CPU')`) and keeps the secret key. The evaluator runs on
+an NVIDIA GPU, receives the cloud key and three encrypted arrays, and returns
+an encrypted answer. The client prints and verifies all eight truth-table rows.
+The example removes its temporary files when it finishes.
 
-To inspect the files between stages, run the commands below with fresh local
-directories. See [the limits for files from other parties](../docs/security.md#serialized-data):
+To run the stages separately or inspect the files between them, use fresh local
+directories. The `prepare` and `verify` client commands need only
+`pip install veyl-tfhe` and work without a GPU. The `evaluate` command needs
+an NVIDIA GPU and the `nvidia` extra (`pip install 'veyl-tfhe[nvidia]'`). See
+[the limits for files from other parties](../docs/security.md#serialized-data):
 
 ```bash
 python examples/encrypted_eligibility.py prepare --client-dir client --evaluator-dir evaluator

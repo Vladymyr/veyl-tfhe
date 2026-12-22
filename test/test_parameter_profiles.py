@@ -119,16 +119,26 @@ def test_key_pair_apis_forward_profile_selection(monkeypatch, high_level, kwargs
 def test_eligibility_example_prepares_profile_parameters(monkeypatch, tmp_path):
     from examples import encrypted_eligibility
 
-    plans = []
-    context = SimpleNamespace(plan_cuda_fullstack=lambda **opts: (
-        plans.append(opts['parameters']), SimpleNamespace(can_build_keys=False))[1])
-    monkeypatch.setattr(encrypted_eligibility.veyl_tfhe, 'Context', lambda **kw: nullcontext(context))
+    calls = []
+
+    class _StopAfterKeygen(RuntimeError):
+        pass
+
+    def make_key_pair(**opts):
+        calls.append(VeylParameters(**opts))
+        raise _StopAfterKeygen()
+
+    def make_context(**kw):
+        assert kw == {'api': 'CPU'}
+        return nullcontext(SimpleNamespace(make_key_pair=make_key_pair))
+
+    monkeypatch.setattr(encrypted_eligibility.veyl_tfhe, 'Context', make_context)
     for kwargs, dimension, degree in (({}, 992, 2048), ({'security_profile': 'research'}, 500, 1024)):
-        plans.clear()
-        with pytest.raises(RuntimeError, match='do not fit the memory plan'):
+        calls.clear()
+        with pytest.raises(_StopAfterKeygen):
             encrypted_eligibility.prepare(tmp_path / 'client', tmp_path / 'evaluator', None, **kwargs)
-        assert plans[0].in_out_params.size == dimension
-        assert plans[0].tgsw_params.tlwe_params.polynomial_degree == degree
+        assert calls[0].in_out_params.size == dimension
+        assert calls[0].tgsw_params.tlwe_params.polynomial_degree == degree
 
 
 class _HostArray(numpy.ndarray):

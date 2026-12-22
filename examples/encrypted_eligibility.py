@@ -17,18 +17,13 @@ import veyl_tfhe
 def prepare(client_dir, evaluator_dir, degree, security_profile='balanced-128'):
     if security_profile == 'research':
         security_profile = None
-    params = veyl_tfhe.VeylParameters(tlwe_polynomial_degree=degree, security_profile=security_profile)
     client_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     evaluator_dir.mkdir(parents=True, exist_ok=True)
     inputs = np.array(list(itertools.product([False, True], repeat=3)))
-    with veyl_tfhe.Context(api='NVIDIA', enable_memory_pool=False) as ctx:
-        plan = ctx.plan_cuda_fullstack(parameters=params, batch_size=8, reserved_memory_mb=512)
-        if not plan.can_build_keys or not plan.fits_requested_batch:
-            raise RuntimeError('The selected parameters do not fit the memory plan')
+    with veyl_tfhe.Context(api='CPU') as ctx:
         start = time.perf_counter()
         secret_key, cloud_key = ctx.make_key_pair(
             tlwe_polynomial_degree=degree, security_profile=security_profile)
-        ctx.thread.synchronize()
         keygen_ms = (time.perf_counter() - start) * 1000
         secret_path = client_dir / 'secret.bin'
         secret_path.touch(mode=0o600, exist_ok=False)
@@ -65,7 +60,7 @@ def evaluate(evaluator_dir):
 def verify(client_dir, evaluator_dir):
     inputs = np.array(json.loads((client_dir / 'inputs.json').read_text()), dtype=np.bool_)
     expected = (inputs[:, 0] & inputs[:, 1]) | inputs[:, 2]
-    with veyl_tfhe.Context(api='NVIDIA', enable_memory_pool=False) as ctx:
+    with veyl_tfhe.Context(api='CPU') as ctx:
         with (client_dir / 'secret.bin').open('rb') as stream:
             secret_key = ctx.load_secret_key(stream)
         with (evaluator_dir / 'result.bin').open('rb') as stream:
