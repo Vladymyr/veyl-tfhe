@@ -1,4 +1,4 @@
-"""Loading of keys and ciphertexts without executing code from the file.
+"""Saving of keys and ciphertexts, and loading without executing code from the file.
 
 The files are consecutive pickles of parameter objects, tuples and NumPy arrays.
 The unpickler creates only records of what the file describes. Arrays and
@@ -17,6 +17,7 @@ import numpy
 
 _MAX_VALUES = 500  # The parameters of a cloud key have about 60 values.
 _MAX_DEPTH = 32  # Stop cycles before reaching Python's recursion limit.
+_PIECE_BYTES = 256 * 1024
 
 
 class _Record:
@@ -190,7 +191,50 @@ for _core in ('numpy.core', 'numpy._core'):  # NumPy 1 and NumPy 2
     _RECORDS[_core + '.numeric', '_frombuffer'] = _BufferArray
 
 
+class _Reader:
+    """Reads in pieces, so that a false size in the file cannot reserve memory."""
+
+    def __init__(self, file_obj):
+        self._read = file_obj.read
+        self.readline = file_obj.readline
+
+    def read(self, size):
+        data = self._read(min(size, _PIECE_BYTES))
+        if len(data) == size or not data:
+            return data
+        # An array uses this buffer as its memory.
+        data = bytearray(data)
+        while len(data) < size:
+            piece = self._read(min(size - len(data), _PIECE_BYTES))
+            if not piece:
+                break
+            data += piece
+        return data
+
+
+class _Writer:
+    """Copies array data in pieces. The pickler would give the file a view of the live array."""
+
+    def __init__(self, file_obj):
+        self._write = file_obj.write
+
+    def write(self, data):
+        view = pickle.PickleBuffer(data).raw()
+        for start in range(0, len(view), _PIECE_BYTES):
+            self._write(bytes(view[start:start + _PIECE_BYTES]))
+
+
 class _Unpickler(pickle._Unpickler):
+    dispatch = dict(pickle._Unpickler.dispatch)
+
+    def load_bytearray8(self):
+        # The base class allocates the size from the file before it reads the data.
+        size, = struct.unpack('<Q', self.read(8))
+        data = self.read(size)
+        self.append(data if isinstance(data, bytearray) else bytearray(data))
+
+    dispatch[pickle.BYTEARRAY8[0]] = load_bytearray8
+
     # Only the Python implementation lets us reject EXT opcodes before they
     # consult the process-wide cache, which other threads can populate.
     def get_extension(self, code):
@@ -237,9 +281,20 @@ def open_source(source):
     return source
 
 
+def dump_object(value, file_obj):
+    """Write one object. Arrays need no second copy of their data in memory."""
+    if isinstance(value, numpy.ndarray):
+        # Version 0.7.0 loads the data of a read-only array with one copy less.
+        value = value.view()
+        value.flags.writeable = False
+        pickle.dump(value, _Writer(file_obj), 5)
+    else:
+        pickle.dump(value, file_obj)
+
+
 def load_object(file_obj):
     """Read the next object. Only parameters, arrays and plain Python values are allowed."""
-    unpickler = _Unpickler(file_obj)
+    unpickler = _Unpickler(_Reader(file_obj))
     try:
         return _build(unpickler.load())
     except (AttributeError, LookupError, OverflowError, TypeError, struct.error) as error:

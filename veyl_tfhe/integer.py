@@ -32,7 +32,6 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from functools import lru_cache
 import io
-import pickle
 import threading
 from typing import Sequence
 
@@ -41,7 +40,7 @@ import operator
 
 import numpy
 
-from ._serialization import load_object
+from ._serialization import dump_object, load_object
 from .api_low_level import (
     VeylCloudKey, VeylParameters, VeylSecretKey, _check_context_open, _plaintext_bits,
     _validate_plaintext, empty_ciphertext)
@@ -360,7 +359,7 @@ class BitArray(_Ciphertext):
         ciphertext = self.to_lwe()
         fields = (self.encoding.value, self.l1_norm, self.bit_width)
         header = (_BIT_ARRAY_TAG, 2, *fields, True, 'full') if self.signed else (_BIT_ARRAY_TAG, 1, *fields)
-        pickle.dump(header, file_obj)
+        dump_object(header, file_obj)
         ciphertext.dump(file_obj)
 
     def dumps(self) -> bytes:

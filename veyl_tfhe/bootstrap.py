@@ -1,11 +1,10 @@
 from contextlib import contextmanager
-import pickle
 
 import numpy
 
 from ._env import env_flag_enabled
 from ._keygen import keygen_scratch
-from ._serialization import load_object
+from ._serialization import dump_object, load_object
 from .cpu_client import CpuThread
 from .cuda_env import thread_device as _thread_device
 from .memory_management import track_pooled_use
@@ -146,8 +145,8 @@ class BootstrapKey:
         else:
             _check_bootstrap_key_backend(None, self.tgsw)
             kind = 'nvidia'
-        pickle.dump(self.in_out_params, file_obj)
-        pickle.dump(_BOOTSTRAP_KEY_FORMAT_MARKER + (kind,), file_obj)
+        dump_object(self.in_out_params, file_obj)
+        dump_object(_BOOTSTRAP_KEY_FORMAT_MARKER + (kind,), file_obj)
         self.tgsw.dump(file_obj)
 
     @classmethod

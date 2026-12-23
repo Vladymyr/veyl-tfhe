@@ -6,14 +6,13 @@ from collections import OrderedDict, deque
 from contextlib import nullcontext
 from functools import partial
 from importlib.util import find_spec
-import pickle
 import sys
 from threading import Event, RLock
 
 import numpy
 
 from ._deferred_cleanup import DeferredCleanup
-from ._serialization import load_array, load_object
+from ._serialization import dump_object, load_array, load_object
 from .cuda_env import ensure_cuda_path
 from .memory_management import _POOL_CLEANUP, track_pooled_use
 from .numeric_functions import ErrorFloat, Torus32
@@ -134,8 +133,8 @@ class TGswSampleArray:
         return self.samples.a.coeffs
 
     def dump(self, file_obj):
-        pickle.dump(self.params, file_obj)
-        pickle.dump(host_array(self.storage), file_obj)
+        dump_object(self.params, file_obj)
+        dump_object(host_array(self.storage), file_obj)
 
     @classmethod
     def load(cls, file_obj):

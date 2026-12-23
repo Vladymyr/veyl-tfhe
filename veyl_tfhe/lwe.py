@@ -4,7 +4,6 @@ LWE (Learning With Errors) functions.
 
 import io
 import logging
-import pickle
 from dataclasses import dataclass
 
 import numpy
@@ -15,7 +14,7 @@ from ._keygen import (
     KEYSWITCH_CHUNK_BYTES, keygen_chunk_size, keygen_scratch, keyswitch_chunk_row_bytes,
     seeded_keyswitch_enabled,
 )
-from ._serialization import load_array, load_object
+from ._serialization import dump_object, load_array, load_object
 from .lwe_cpu import _validate_keyswitch_decomp
 from .memory_management import record_pooled_sample_use, track_pooled_use
 from .utils import array_module, arrays_equal, check_same_memory, host_array
@@ -195,8 +194,8 @@ class LweKey:
         return cls(params, key)
 
     def dump(self, file_obj):
-        pickle.dump(self.params, file_obj)
-        pickle.dump(host_array(self.key), file_obj)
+        dump_object(self.params, file_obj)
+        dump_object(host_array(self.key), file_obj)
 
     @classmethod
     def load(cls, file_obj, thr):
@@ -513,9 +512,9 @@ class LweSampleArray(_Ciphertext):
         """
         Serialize into the given ``file_obj``, a writeable file-like object.
         """
-        pickle.dump(self.params, file_obj)
+        dump_object(self.params, file_obj)
         for array in (self.a, self.b, self.current_variances):
-            pickle.dump(host_array(array), file_obj)
+            dump_object(host_array(array), file_obj)
 
     def dumps(self):
         """
@@ -699,7 +698,7 @@ class SeededLweKeyswitchKey:
 
     def dump(self, file_obj):
         for value in (self.format, self.params, host_array(self.seed), host_array(self.bodies)):
-            pickle.dump(value, file_obj)
+            dump_object(value, file_obj)
 
     def __eq__(self, other):
         return (isinstance(other, SeededLweKeyswitchKey) and self.params == other.params

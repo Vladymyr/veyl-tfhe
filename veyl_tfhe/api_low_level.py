@@ -1,11 +1,10 @@
 import contextlib
 import io
 from numbers import Number
-import pickle
 
 import numpy
 
-from ._serialization import load_object
+from ._serialization import dump_object, load_object
 from .cpu_client import CpuThread
 from .numeric_functions import phase_to_t32
 from .parameter_tuning import recommended_decomposition_parameters, SECURITY_PROFILES
@@ -249,7 +248,7 @@ class VeylSecretKey:
         """
         Serialize into the given ``file_obj``, a writeable file-like object.
         """
-        pickle.dump(self.params, file_obj)
+        dump_object(self.params, file_obj)
         self.lwe_key.dump(file_obj)
 
     def dumps(self):
@@ -337,7 +336,7 @@ class VeylCloudKey:
         """
         Serialize into the given ``file_obj``, a writeable file-like object.
         """
-        pickle.dump(self.params, file_obj)
+        dump_object(self.params, file_obj)
         self.bootstrap_key.dump(file_obj)
         self.keyswitch_key.dump(file_obj)
 

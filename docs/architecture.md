@@ -70,7 +70,7 @@ All paths below are relative to the repository root.
 | Context, VM, device selection, lifetime | `veyl_tfhe/api_high_level.py`: `Context`, `VirtualMachine`, `NvidiaDeviceID` |
 | Client without a GPU | `veyl_tfhe/cpu_client.py`: `CpuThread`, `binary_key_multiplier` |
 | Scheme parameters, keys, serialization | `veyl_tfhe/api_low_level.py`: `VeylParameters`, `VeylSecretKey`, `VeylCloudKey`, `make_key_pair` |
-| Reading keys and ciphertexts from files | `veyl_tfhe/_serialization.py`: `load_object`, `load_array` |
+| Reading and writing key and ciphertext files | `veyl_tfhe/_serialization.py`: `load_object`, `load_array`, `dump_object` |
 | Gates and bootstrap orchestration | `veyl_tfhe/gates.py`: `_bootstrap_linear_gate`, `gate_mux`; `veyl_tfhe/bootstrap.py`: `BootstrapKey`, `bootstrap`, `bootstrap_lut`, `blind_rotate_and_extract` |
 | Signed-bit integer arithmetic | `veyl_tfhe/integer.py`: `Encoding`, `BitArray`, `SignedIntegerEvaluator`, `PlaintextSignedEvaluator`, `add`, `sub`, `lt`, `le`, `eq`, `mul`, `minimum`, `maximum`, `select`, `bitwise_gate`, `cast` |
 | NVIDIA TGSW dispatch and ownership | `veyl_tfhe/tgsw.py`: `_nvidia_tgsw_backend`, retention/release helpers, `clear_nvidia_caches`, `nvidia_cache_diagnostics` |

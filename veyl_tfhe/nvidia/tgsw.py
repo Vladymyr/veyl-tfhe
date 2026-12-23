@@ -7,7 +7,6 @@ from functools import lru_cache, wraps
 import logging
 import math
 import os
-import pickle
 import sys
 from threading import Lock, RLock
 import weakref
@@ -15,7 +14,7 @@ import weakref
 import numpy
 
 from .._env import env_flag_enabled, env_flag_strict_on, env_int, env_mode_with_fallback
-from .._serialization import load_array, load_object
+from .._serialization import dump_object, load_array, load_object
 from ._workspace import monolithic_variant, workspace_cache_budget_bytes
 from .config import RingConfig
 from .key_layout import convert_key_layout, natural_host_coeffs
@@ -4554,9 +4553,9 @@ class NvidiaTransformedTGswSampleArray:
 
     def dump(self, file_obj):
         if self.ntt_field != NTT2048_FIELD_GOLDILOCKS:
-            pickle.dump(_TGSW_FIELD_MARKER + (self.ntt_field,), file_obj)
-        pickle.dump(self.params, file_obj)
-        pickle.dump(self._host_coeffs(), file_obj)
+            dump_object(_TGSW_FIELD_MARKER + (self.ntt_field,), file_obj)
+        dump_object(self.params, file_obj)
+        dump_object(self._host_coeffs(), file_obj)
 
     @classmethod
     def load(cls, file_obj, *, to_device: bool = True):

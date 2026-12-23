@@ -3,13 +3,15 @@ import io
 import operator
 import os
 import pickle
+import struct
+import tracemalloc
 from types import SimpleNamespace
 
 import numpy
 import pytest
 
 from veyl_tfhe import Context, VeylCloudKey, VeylParameters, VeylSecretKey
-from veyl_tfhe._serialization import load_array, load_object
+from veyl_tfhe._serialization import dump_object, load_array, load_object
 from veyl_tfhe.api_low_level import _check_cloud_key
 from veyl_tfhe.lwe import LweParams, LweSampleArray
 from utils import HostThread
@@ -72,6 +74,108 @@ def test_array_round_trip(array, protocol):
     loaded = load_array(_stream(array, protocol=protocol), array.dtype)
     numpy.testing.assert_array_equal(loaded, array)
     assert loaded.dtype == array.dtype and loaded.shape == array.shape
+
+
+_LARGE = numpy.arange(2**20, dtype=numpy.int32).reshape(1024, 1024)  # 4 MiB
+
+
+class _Stream:
+    """A file with only the methods that the library needs. Reads return up to ``limit`` bytes."""
+
+    def __init__(self, data=b'', limit=None):
+        self.file, self.limit = io.BytesIO(data), limit
+
+    def read(self, size):
+        return self.file.read(size if self.limit is None else min(size, self.limit))
+
+    def readline(self):
+        return self.file.readline()
+
+    def write(self, data):
+        assert type(data) is bytes
+        self.file.write(data)
+
+
+class _StreamWithUnsupportedReadinto(_Stream):
+    def readinto(self, buffer):
+        raise io.UnsupportedOperation('readinto')
+
+
+@pytest.mark.parametrize('array', [
+    _LARGE, numpy.asfortranarray(_LARGE), _LARGE[:, ::2], _LARGE[:0], _LARGE[0, 0:3], numpy.array(7, numpy.int32)])
+def test_dump_object_round_trip(array):
+    stream = _Stream()
+    dump_object(array, stream)
+    dump_object((1, 'next'), stream)
+    stream.file.seek(0)
+    loaded = load_array(stream, numpy.int32)
+    numpy.testing.assert_array_equal(loaded, array)
+    assert loaded.shape == array.shape and loaded.flags.writeable and array.flags.writeable
+    assert load_object(stream) == (1, 'next')
+
+
+@pytest.mark.parametrize('protocol', range(3, pickle.HIGHEST_PROTOCOL + 1))
+@pytest.mark.parametrize('stream_type', [_Stream, _StreamWithUnsupportedReadinto])
+@pytest.mark.parametrize('limit', [None, 300_001])
+def test_streams_keep_their_position(protocol, stream_type, limit):
+    stream = stream_type(_stream(_LARGE, 7, _LARGE[:2], protocol=protocol).getvalue() + b'rest', limit)
+    numpy.testing.assert_array_equal(load_array(stream, numpy.int32), _LARGE)
+    assert load_object(stream) == 7
+    numpy.testing.assert_array_equal(load_array(stream, numpy.int32), _LARGE[:2])
+    assert stream.read(100) == b'rest'
+
+
+def test_stream_with_very_short_reads():
+    stream = _Stream(_stream(_LARGE[:2], 7).getvalue(), limit=3)
+    numpy.testing.assert_array_equal(load_array(stream, numpy.int32), _LARGE[:2])
+    assert load_object(stream) == 7
+
+
+@pytest.mark.parametrize('protocol', range(3, pickle.HIGHEST_PROTOCOL + 1))
+@pytest.mark.parametrize('kept', [0, 1, 15, 100, 2**20, _LARGE.nbytes, -1])
+def test_truncated_file(protocol, kept):
+    data = pickle.dumps(_LARGE, protocol)[:kept]
+    with pytest.raises((EOFError, ValueError, pickle.UnpicklingError)):
+        load_array(io.BytesIO(data), numpy.int32)
+
+
+def _peak_memory(function):
+    tracemalloc.start()
+    try:
+        function()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize('opcode', [pickle.BINBYTES8, pickle.BYTEARRAY8, pickle.BINUNICODE8, pickle.FRAME])
+def test_declared_size_is_not_allocated(opcode, tmp_path):
+    path = tmp_path / 'file'
+    path.write_bytes(pickle.PROTO + b'\5' + opcode + struct.pack('<Q', 2**30) + bytes(1000))
+
+    def load():
+        with open(path, 'rb') as stream, pytest.raises((EOFError, ValueError, pickle.UnpicklingError)):
+            load_object(stream)
+
+    assert _peak_memory(load) < 2**21
+
+
+def test_memory_peak_of_save_and_load(tmp_path):
+    path = tmp_path / 'file'
+
+    def save():
+        with open(path, 'wb') as stream:
+            dump_object(_LARGE, stream)
+
+    def load():
+        with open(path, 'rb') as stream:
+            load_array(stream, numpy.int32)
+
+    load_object(_stream(_LARGE[:1]))  # imports
+    assert _peak_memory(save) < _LARGE.nbytes / 4
+    assert _peak_memory(load) < _LARGE.nbytes * 1.4
+    path.write_bytes(pickle.dumps(_LARGE.copy(), 5))  # writable arrays use another opcode
+    assert _peak_memory(load) < _LARGE.nbytes * 1.4
 
 
 def test_array_without_data_is_not_allocated():
