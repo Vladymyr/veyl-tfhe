@@ -140,6 +140,8 @@ Integers have 1 to 64 bits. Results wrap modulo `2**bit_width`, so 250 + 10 give
 | Bitwise | `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not` |
 | Reduce a batch | `sum_of`, `weighted_sum`, `count_ones`, `any_of`, `all_of` |
 | Change the width or type, shift by a public amount | `cast`, `shift_left`, `shift_right` |
+| Divide by a public number | `divide`, `floor_divide` |
+| Read a public table at an encrypted index | `lookup` |
 | Join batches | `concatenate([first, second])` |
 
 Operands follow NumPy broadcasting rules and need the same width and type. One
@@ -169,9 +171,13 @@ A single public number such as `100` makes multiplication, comparisons,
 These optimizations do not apply to `add`, `sub` or arrays of several public
 values. [Timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance-history.md#integer-128-operations)
 
+To run different small operations or a chain of them, record them in
+`evaluator.batch()`. Eight different 8-bit operations took 193 ms in one batch and
+480 ms one by one. [When a batch helps](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance.md#different-integer-operations-in-one-batch)
+
 See the [recipes](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/recipes.md)
-for totals, decisions, joined jobs, signed numbers, and a client and server that
-exchange encrypted integers as bytes.
+for totals, decisions, joined jobs, batches, averages, tables, signed numbers, and a
+client and server that exchange encrypted integers as bytes.
 
 ## Use a client without a GPU
 

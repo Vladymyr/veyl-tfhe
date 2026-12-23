@@ -37,8 +37,18 @@ print(ctx.decrypt_integer(secret_key, count))  # [1 2]
 
 `sum_of` returns enough bits for every possible total, so the total is exact.
 Pass `bit_width` to get the total modulo `2**bit_width` with fewer bootstraps.
-`weighted_sum` also multiplies each integer by a public weight. For the average,
-decrypt the total and divide it by the public number of readings.
+`weighted_sum` also multiplies each integer by a public weight. The average is the
+total divided by the public number of readings:
+
+```python
+average, rest = integer.divide(evaluator, total, 3)
+
+print(ctx.decrypt_integer(secret_key, average))  # [29 39]
+print(ctx.decrypt_integer(secret_key, rest))  # [1 2]
+```
+
+The division takes more time than the total. If the client may see the total, let it
+divide after decryption.
 
 `any_of` and `all_of` combine encrypted conditions. All these functions need at
 least one operand and raise `ValueError` for an empty axis.
@@ -75,6 +85,45 @@ joined = integer.add(evaluator, integer.concatenate([first, second]), 5)
 print(ctx.decrypt_integer(secret_key, joined[:2]))  # [6 7]
 print(ctx.decrypt_integer(secret_key, joined[2:]))  # [35]
 ```
+
+## Run different operations together
+
+A batch records operations and then runs them in shared steps. Pass it to the
+functions in place of the evaluator:
+
+```python
+stock = ctx.encrypt_integer(secret_key, [12, 3], bit_width=8)
+orders = ctx.encrypt_integer(secret_key, [5, 7], bit_width=8)
+
+batch = evaluator.batch()
+enough = integer.le(batch, orders, stock)
+left = integer.select(batch, enough, integer.sub(batch, stock, orders), stock)
+low = integer.lt(batch, left, 5)
+enough, left, low = batch.run(enough, left, low)
+
+print(ctx.decrypt(secret_key, enough))  # [ True False]
+print(ctx.decrypt_integer(secret_key, left))  # [7 3]
+print(ctx.decrypt(secret_key, low))  # [False  True]
+```
+
+Use the arrays that `run` returns. Recorded results cannot be decrypted or saved.
+Do not change the inputs before the GPU finishes. A batch does not help with one
+operation or with many integers per operand.
+[Timings](performance.md#different-integer-operations-in-one-batch)
+
+## Public table
+
+`lookup` computes any function of a small encrypted number. The server can read the
+table, but not the index:
+
+```python
+rates = [0, 5, 5, 12, 20, 33]
+bracket = ctx.encrypt_integer(secret_key, [1, 4, 7], bit_width=3)
+
+print(ctx.decrypt_integer(secret_key, integer.lookup(evaluator, rates, bracket)))  # [ 5 20  0]
+```
+
+An index beyond the table gives 0. The cost grows with the table, so keep it short.
 
 ## Signed numbers
 

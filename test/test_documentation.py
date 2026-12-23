@@ -11,7 +11,8 @@ import veyl_tfhe
 from veyl_tfhe.integer import PlaintextSignedEvaluator
 
 
-INTEGER_RECIPES = ['Setup', 'Total and count', 'Decision', 'Join small jobs', 'Signed numbers']
+INTEGER_RECIPES = ['Setup', 'Total and count', 'Decision', 'Join small jobs',
+                   'Run different operations together', 'Public table', 'Signed numbers']
 
 
 def run_programs(path, *sections):
