@@ -223,6 +223,19 @@ reference. Run the same strict build as CI after documentation changes.
 python -m sphinx -b html -n -W --keep-going docs/source /tmp/veyl-tfhe-docs
 ```
 
+The programs in the README and the [recipes](recipes.md) are tests. Run them after
+you change one, or the API that they use. Without a GPU, only the integer programs
+run, on exact phases:
+
+```bash
+python -m pytest -q test/test_documentation.py
+```
+
+CI also checks [a correct and a wrong user program](../test/typing/) with mypy
+against the built wheel. In the wrong program, each line with `# type: ignore` must
+have an error. Add a line to both when you add a public function. The shared types
+are in [`_typing.py`](../veyl_tfhe/_typing.py).
+
 For packaging changes, build the wheel and source distribution. Check that the
 source distribution includes the guides, tests, examples, and benchmark tools.
 

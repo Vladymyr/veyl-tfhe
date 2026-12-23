@@ -1,0 +1,131 @@
+# Recipes
+
+Short programs for encrypted integers. Tests run every program on this page and
+compare its output with the comments.
+
+## Setup
+
+All recipes except [client and server](#client-and-server) use this setup.
+Here one process has both roles:
+
+```python
+import veyl_tfhe
+from veyl_tfhe import integer
+
+ctx = veyl_tfhe.Context()
+secret_key, cloud_key = ctx.make_key_pair(security_profile="integer-128")
+evaluator = ctx.make_integer_evaluator(cloud_key)
+```
+
+Call `ctx.close()` at the end, or create the context in a `with` statement.
+
+## Total and count
+
+Each row has the readings of one day. `axis` selects the batch axis to reduce.
+
+```python
+readings = ctx.encrypt_integer(secret_key, [[31, 45, 12], [60, 52, 7]], bit_width=8)
+
+total = integer.sum_of(evaluator, readings, axis=1)
+high = integer.lt(evaluator, 40, readings)
+count = integer.count_ones(evaluator, high, axis=1)
+
+print(total.bit_width)  # 10
+print(ctx.decrypt_integer(secret_key, total))  # [ 88 119]
+print(ctx.decrypt_integer(secret_key, count))  # [1 2]
+```
+
+`sum_of` returns enough bits for every possible total, so the total is exact.
+Pass `bit_width` to get the total modulo `2**bit_width` with fewer bootstraps.
+`weighted_sum` also multiplies each integer by a public weight. For the average,
+decrypt the total and divide it by the public number of readings.
+
+`any_of` and `all_of` combine encrypted conditions. All these functions need at
+least one operand and raise `ValueError` for an empty axis.
+
+## Decision
+
+The server cannot read an encrypted condition. `if high:` therefore raises
+`TypeError`. Compute both results and let `select` choose:
+
+```python
+prices = ctx.encrypt_integer(secret_key, [120, 80, 250], bit_width=8)
+
+is_high = integer.le(evaluator, 100, prices)
+reduced = integer.sub(evaluator, prices, 20)
+to_pay = integer.select(evaluator, is_high, reduced, prices)
+
+print(ctx.decrypt(secret_key, is_high))  # [ True False  True]
+print(ctx.decrypt_integer(secret_key, to_pay))  # [100  80 230]
+```
+
+Combine conditions with `bitwise_and`, `bitwise_or` and `bitwise_not`.
+
+## Join small jobs
+
+One call for a larger batch is faster than many small calls. Join integers of
+the same width and type, compute once, and take the parts from the result:
+
+```python
+first = ctx.encrypt_integer(secret_key, [1, 2], bit_width=8)
+second = ctx.encrypt_integer(secret_key, [30], bit_width=8)
+
+joined = integer.add(evaluator, integer.concatenate([first, second]), 5)
+
+print(ctx.decrypt_integer(secret_key, joined[:2]))  # [6 7]
+print(ctx.decrypt_integer(secret_key, joined[2:]))  # [35]
+```
+
+## Signed numbers
+
+`signed=True` allows negative numbers. The ciphertext and its file keep the type:
+
+```python
+celsius = ctx.encrypt_integer(secret_key, [-12, 5, 30], bit_width=8, signed=True)
+
+distance = integer.absolute(evaluator, integer.sub(evaluator, celsius, 20))
+heating = integer.lt(evaluator, celsius, 0)
+wide = integer.cast(evaluator, celsius, 16)
+scaled = integer.mul(evaluator, wide, 100)
+
+print(ctx.decrypt_integer(secret_key, distance))  # [32 15 10]
+print(ctx.decrypt(secret_key, heating))  # [ True False False]
+print(ctx.decrypt_integer(secret_key, scaled))  # [-1200   500  3000]
+```
+
+Results wrap modulo `2**bit_width`. Widen the integers with `cast` first if a
+result can be too large. Both operands need the same width and type. `cast` also
+converts between signed and unsigned integers.
+
+## Client and server
+
+The client has no GPU and keeps the secret key. The server gets bytes and
+returns bytes:
+
+```python
+import veyl_tfhe
+from veyl_tfhe import integer
+
+
+def serve(cloud_key_bytes, readings_bytes):
+    with veyl_tfhe.Context() as server:
+        evaluator = server.make_integer_evaluator(server.load_cloud_key(cloud_key_bytes))
+        readings = server.load_integer(readings_bytes)
+        total = integer.sum_of(evaluator, readings)
+        alarm = integer.lt(evaluator, 200, total)
+        return total.dumps(), alarm.dumps()
+
+
+client = veyl_tfhe.Context(api="CPU")
+secret_key, cloud_key = client.make_key_pair(security_profile="integer-128")
+readings = client.encrypt_integer(secret_key, [31, 45, 12, 60, 52, 7], bit_width=8)
+
+total_bytes, alarm_bytes = serve(cloud_key.dumps(), readings.dumps())
+
+print(client.decrypt_integer(secret_key, client.load_integer(total_bytes)))  # 207
+print(client.decrypt(secret_key, client.load_integer(alarm_bytes)))  # True
+```
+
+The server can read the limit `200` and the number of readings. Read
+[file handling and evaluator trust](security.md#serialized-data) before you
+exchange files with other parties.

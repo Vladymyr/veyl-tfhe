@@ -2,8 +2,8 @@
 
 veyl-tfhe is a Python library for fully homomorphic encryption on NVIDIA GPUs.
 A client encrypts its inputs and gives the evaluator a cloud key. The evaluator
-runs Boolean gates or unsigned integer arithmetic on the ciphertexts without
-the secret key. The client uses its secret key to decrypt the result.
+runs Boolean gates or integer arithmetic on the ciphertexts without the secret
+key. The client uses its secret key to decrypt the result.
 
 Only the evaluator needs a GPU. A client can create its keys, encrypt and decrypt
 on a computer without one.
@@ -85,7 +85,7 @@ MUX: [ True False  True False]
 ```
 
 The first run compiles GPU kernels. With a saved key on a GTX 1650 Ti, the
-first gate took about 6 seconds from process start and 0.9 seconds on later
+first gate took about 5 seconds from process start and about 1 second on later
 runs. In a container, set `CUDA_CACHE_PATH` and `CUPY_CACHE_DIR` to folders
 that persist. [First-run timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance.md#first-run)
 
@@ -108,11 +108,10 @@ To batch two AND gates, add these lines inside the `with` block above.
     print(ctx.decrypt(secret_key, second))  # [False  True False False]
 ```
 
-## Work with unsigned integers
+## Work with integers
 
-Boolean gates use the default `balanced-128` profile. For addition, subtraction,
-multiplication, comparisons, or bitwise operations on encrypted integers, create
-keys with `integer-128`. These keys also work with Boolean gates.
+Boolean gates use the default `balanced-128` profile. For integers, create keys
+with `integer-128`. These keys also work with Boolean gates.
 
 ```python
 import veyl_tfhe
@@ -121,49 +120,58 @@ from veyl_tfhe import integer
 with veyl_tfhe.Context() as ctx:
     secret_key, cloud_key = ctx.make_key_pair(security_profile="integer-128")
     evaluator = ctx.make_integer_evaluator(cloud_key)
-    lhs = ctx.encrypt_integer(secret_key, [250], bit_width=8)
-    rhs = ctx.encrypt_integer(secret_key, [10], bit_width=8)
+    prices = ctx.encrypt_integer(secret_key, [120, 80, 250], bit_width=8)
+    shipping = ctx.encrypt_integer(secret_key, [10, 10, 10], bit_width=8)
 
-    total = integer.add_uint(evaluator, lhs, rhs)
-    print(ctx.decrypt_integer(secret_key, total))  # [4]
+    to_pay = integer.add(evaluator, prices, shipping)
+    print(ctx.decrypt_integer(secret_key, to_pay))  # [130  90   4]
 ```
 
-The integers are unsigned, so eight-bit addition wraps modulo 256.
+Integers have 1 to 64 bits. Results wrap modulo `2**bit_width`, so 250 + 10 gives
+4 with eight bits. Pass `signed=True` to `encrypt_integer` for negative numbers.
 
-| Operation | Function |
+| Operation | Function in `integer` |
 | --- | --- |
-| Add, subtract, multiply | `add_uint`, `sub_uint`, `mul_uint` |
-| Compare | `lt_uint`, `le_uint`, `eq_uint` |
-| Minimum, maximum | `min_uint`, `max_uint` |
-| Bitwise | `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not` |
+| Add, subtract, multiply | `add`, `sub`, `mul` |
+| Negate, absolute value | `negative`, `absolute` |
+| Compare | `lt`, `le`, `eq` |
+| Minimum, maximum | `minimum`, `maximum` |
 | Choose by an encrypted bit | `select(evaluator, cond, if_true, if_false)` |
+| Bitwise | `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not` |
+| Reduce a batch | `sum_of`, `weighted_sum`, `count_ones`, `any_of`, `all_of` |
+| Change the width or type, shift by a public amount | `cast`, `shift_left`, `shift_right` |
+| Join batches | `concatenate([first, second])` |
 
-Operands follow NumPy broadcasting rules. One operand can be a public integer
-or array, which the evaluator can read. A public value must fit the bit width.
-For example, `256` or `-1` with eight-bit operands raises `ValueError`. If both
-branches of `select` are public, wrap one with
-`constant_uint(evaluator, value, bit_width)`.
+Operands follow NumPy broadcasting rules and need the same width and type. One
+operand can be a public integer or array, which the evaluator can read. A public
+value must fit the type of the encrypted operand. For example, `256` or `-1` with
+unsigned eight-bit integers raises `ValueError`. If both branches of `select` are
+public, wrap one with `constant(evaluator, value, bit_width)`. The names from
+earlier versions, such as `add_uint`, still work for unsigned integers.
 
-A single public number such as `100` makes multiplication, comparisons,
-`min_uint`, `max_uint`, `select` and the bitwise functions faster. On a GTX 1650
-Ti with 0.6.0, one 8-bit integer times 100 took 31 ms and times an encrypted
-integer took 165 ms. These optimizations do not apply to `add_uint`,
-`sub_uint` or arrays of several public values.
-[Timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance-history.md#integer-128-operations)
-
-`Context.decrypt` decrypts comparison results. This continues the example above:
+This continues the example above:
 
 ```python
-    over_limit = integer.lt_uint(evaluator, 100, lhs)
-    capped = integer.select(evaluator, over_limit, 100, lhs)  # same as min_uint
-    print(ctx.decrypt(secret_key, over_limit))  # [ True]
-    print(ctx.decrypt_integer(secret_key, capped))  # [100]
+    total = integer.sum_of(evaluator, prices)
+    over_limit = integer.lt(evaluator, 100, prices)
+    capped = integer.select(evaluator, over_limit, 100, prices)  # same as minimum
+    print(ctx.decrypt_integer(secret_key, total))  # 450
+    print(ctx.decrypt(secret_key, over_limit))  # [ True False  True]
+    print(ctx.decrypt_integer(secret_key, capped))  # [100  80 100]
 ```
 
-Use `dumps()` and `ctx.load_integer()` to send encrypted integers between
-processes. They keep the bit width and encoding with the ciphertext.
-Run `python examples/encrypted_integers.py` for a client without a GPU and a
-server that caps encrypted prices.
+`sum_of` returns enough bits for the exact total. On a GTX 1650 Ti, the sum of
+eight 8-bit integers modulo 256 took 168 ms, and separate additions took 542 ms.
+
+A single public number such as `100` makes multiplication, comparisons,
+`minimum`, `maximum`, `select` and the bitwise functions faster. With 0.6.0, one
+8-bit integer times 100 took 31 ms and times an encrypted integer took 165 ms.
+These optimizations do not apply to `add`, `sub` or arrays of several public
+values. [Timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance-history.md#integer-128-operations)
+
+See the [recipes](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/recipes.md)
+for totals, decisions, joined jobs, signed numbers, and a client and server that
+exchange encrypted integers as bytes.
 
 ## Use a client without a GPU
 
@@ -223,6 +231,7 @@ and 8192 with research parameters. See
 
 ## Documentation
 
+- [Recipes](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/recipes.md)
 - [Examples](https://github.com/Vladymyr/veyl-tfhe/blob/main/examples/README.md)
 - [Source map](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/architecture.md)
 - [Test and build instructions](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/development.md)

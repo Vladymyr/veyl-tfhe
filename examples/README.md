@@ -41,7 +41,8 @@ python examples/encrypted_eligibility.py verify --client-dir client --evaluator-
 | To try | Use |
 | --- | --- |
 | Evaluate AND, OR, XOR, NAND, and MUX gates | [Boolean gates walkthrough](../README.md#evaluate-encrypted-boolean-gates) |
-| Add encrypted eight-bit integers | [Unsigned integer walkthrough](../README.md#work-with-unsigned-integers) |
+| Add and compare encrypted integers | [Integer walkthrough](../README.md#work-with-integers) |
+| Total, count, decide, join jobs, or use signed numbers | [Recipes](../docs/recipes.md) |
 | Evaluate NAND on a batch of 32 bit pairs | [gate_nand.py](gate_nand.py) |
 | Run a gate with an explicit CUDA thread and memory pool | [gate_nand_low_level.py](gate_nand_low_level.py) |
 | Save and reload a key and ciphertext | [serialization.py](serialization.py) keeps the secret key in a private temporary file and exchanges the other files in a temporary directory. |

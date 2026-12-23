@@ -2,12 +2,13 @@ veyl-tfhe
 =========
 
 Use a context to create keys, encrypt inputs and decrypt results. A virtual
-machine evaluates Boolean gates with the cloud key. For unsigned integers,
+machine evaluates Boolean gates with the cloud key. For integers,
 create an integer evaluator with the same context and an ``integer-128`` key pair.
 Evaluation needs an NVIDIA GPU. With ``Context(api='CPU')``, a client can create
 keys, encrypt and decrypt without one.
 
 * `Install and run your first gate <https://github.com/Vladymyr/veyl-tfhe/blob/main/README.md>`_
+* `Copy a recipe for encrypted integers <https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/recipes.md>`_
 * `Run the examples <https://github.com/Vladymyr/veyl-tfhe/blob/main/examples/README.md>`_
 * `Choose a parameter profile <https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md>`_
 

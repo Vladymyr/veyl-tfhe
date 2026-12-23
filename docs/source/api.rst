@@ -4,6 +4,12 @@ API reference
 
 .. module:: veyl_tfhe
 
+.. py:data:: __version__
+    :type: str
+
+    The version of the installed package, or ``'unknown'`` for a source tree that is not
+    installed.
+
 
 High-level API
 ~~~~~~~~~~~~~~
@@ -19,6 +25,8 @@ High-level API
 
 .. autoclass:: veyl_tfhe.api_high_level.VirtualMachine
     :members:
+
+.. autoclass:: veyl_tfhe.nvidia.planner.CudaFullStackPlan
 
 
 Parameters and keys
@@ -42,8 +50,10 @@ Random number generators
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. autoclass:: DeterministicRNG
+    :members:
 
 .. autoclass:: SecureRNG
+    :members:
 
 
 Encryption/decryption
@@ -144,9 +154,18 @@ thread and select the encoding.
 
 .. autofunction:: veyl_tfhe.integer.decrypt_signed_uint
 
+The operations take an evaluator as ``ev`` and return a new
+:py:class:`~veyl_tfhe.integer.BitArray`. An operand is a
+:py:class:`~veyl_tfhe.integer.BitArray`, one public integer, or an array or nested list of
+them, but at least one operand must be encrypted. Batch shapes follow NumPy broadcasting
+rules. Operands with different widths or types and public values outside the range raise
+``ValueError``.
+
 The following functions read the type of the operands. Both must be signed or both
 unsigned, with the same width. A public operand takes the type of the ciphertext.
 :py:func:`~veyl_tfhe.integer.cast` converts between types.
+With ``output_encoding='boolean'``, Boolean gates accept the result of
+:py:meth:`~veyl_tfhe.integer.BitArray.to_lwe`.
 
 .. autofunction:: veyl_tfhe.integer.add
 
@@ -221,8 +240,80 @@ raise ``ValueError`` for signed integers.
 
 .. autofunction:: veyl_tfhe.integer.constant_uint
 
-.. autofunction:: veyl_tfhe.integer.bitwise_gate
+Bitwise functions accept integers of any type, and encrypted bits such as comparison
+results. A public operand of encrypted bits must be boolean.
 
 .. autofunction:: veyl_tfhe.integer.bitwise_not
 
+.. autofunction:: veyl_tfhe.integer.bitwise_and
+
+.. autofunction:: veyl_tfhe.integer.bitwise_or
+
+.. autofunction:: veyl_tfhe.integer.bitwise_xor
+
+.. autofunction:: veyl_tfhe.integer.bitwise_nand
+
+.. autofunction:: veyl_tfhe.integer.bitwise_nor
+
+.. autofunction:: veyl_tfhe.integer.bitwise_xnor
+
+.. autofunction:: veyl_tfhe.integer.bitwise_andny
+
+.. autofunction:: veyl_tfhe.integer.bitwise_andyn
+
+.. autofunction:: veyl_tfhe.integer.bitwise_orny
+
+.. autofunction:: veyl_tfhe.integer.bitwise_oryn
+
+.. autofunction:: veyl_tfhe.integer.bitwise_and3
+
+.. autofunction:: veyl_tfhe.integer.bitwise_or3
+
+.. autofunction:: veyl_tfhe.integer.bitwise_gate
+
+.. py:data:: veyl_tfhe.integer.ALL_TWO_INPUT_GATES
+
+    The gate names that :py:func:`~veyl_tfhe.integer.bitwise_gate` accepts.
+
+.. autoexception:: veyl_tfhe.integer.NoiseBudgetExceededError
+
+
+Encodings and phases
+--------------------
+
+Tests and noise measurements use these names. Programs that only compute with encrypted
+integers do not need them.
+
 .. autofunction:: veyl_tfhe.integer.to_encoding
+
+.. autofunction:: veyl_tfhe.integer.encoding_amplitude
+
+.. autofunction:: veyl_tfhe.integer.split_uint_to_bits
+
+.. autofunction:: veyl_tfhe.integer.combine_bits_to_uint
+
+.. autofunction:: veyl_tfhe.integer.encode_bits_t32
+
+.. autofunction:: veyl_tfhe.integer.decode_bits_t32
+
+.. autofunction:: veyl_tfhe.integer.decrypt_signed_phases
+
+.. autofunction:: veyl_tfhe.integer.phase_error_signed_torus
+
+.. autofunction:: veyl_tfhe.integer.signed_input_radius
+
+.. autofunction:: veyl_tfhe.integer.signed_sign_lut
+
+.. autofunction:: veyl_tfhe.integer.signed_parity_lut
+
+.. py:data:: veyl_tfhe.integer.BOOLEAN_MU
+
+    The Torus32 amplitude of ``Encoding.BOOLEAN``, 1/8.
+
+.. py:data:: veyl_tfhe.integer.SIGNED_THETA
+
+    The Torus32 amplitude of ``Encoding.SIGNED``, about 1/12.
+
+.. py:data:: veyl_tfhe.integer.DEFAULT_MAX_SIGNED_GAIN
+
+    The default limit of an evaluator on noise growth before a bootstrap, 9.

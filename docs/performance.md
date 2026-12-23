@@ -51,6 +51,12 @@ Conditions: GTX 1650 Ti, driver 595.99.02, 2026-12-22, source `f749ddf` with the
 0.7.0 working changes. Each value is one run. CPU temperature changes them by
 about a second.
 
+Later, the backend stopped compiling the `goldilocks` rotations for keys in the
+`crt28` field. With a saved `integer-128` key on the same GPU, one NAND then took
+4.50, 4.59 and 4.71 s with empty caches, against 5.87, 6.82 and 6.97 s before
+this change (source `8e7205f` against `162c2c5`, 2026-12-23). With full caches,
+it took 0.98 to 1.00 s.
+
 ## Independent small jobs
 
 A small rotation leaves most of the GPU idle. Independent small gates or integer
