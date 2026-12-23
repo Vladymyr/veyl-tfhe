@@ -137,7 +137,7 @@ def decode_bits_t32(phases: Integers) -> NDArray[numpy.bool_]:
 
 
 def _check_width(bit_width) -> int:
-    if isinstance(bit_width, bool) or not isinstance(bit_width, (int, numpy.integer)):
+    if isinstance(bit_width, (bool, numpy.timedelta64)) or not isinstance(bit_width, (int, numpy.integer)):
         raise ValueError(f"bit_width must be a positive integer, got {bit_width!r}")
     if not 1 <= bit_width <= 64:
         raise ValueError(f"bit_width must be in [1, 64], got {bit_width}")
@@ -187,14 +187,14 @@ def split_uint_to_bits(values: Integers, bit_width: int) -> NDArray[numpy.bool_]
     return _split_integers(values, bit_width, False)
 
 
-def combine_bits_to_uint(bits: Bits, bit_width: int | None = None) -> NDArray[numpy.integer[Any]]:
+def combine_bits_to_uint(bits: Bits, bit_width: int | None = None) -> NDArray[numpy.integer[Any]] | Any:
     """Recombine LSB-first bit arrays of shape ``(..., bit_width)`` into unsigned integers."""
     arr = numpy.asarray(bits, dtype=numpy.bool_)
     if arr.ndim < 1:
         raise ValueError(f"Expected bit array with ndim >= 1, got shape {arr.shape}")
     width = arr.shape[-1]
     if bit_width is not None:
-        if isinstance(bit_width, bool) or not isinstance(bit_width, (int, numpy.integer)):
+        if isinstance(bit_width, (bool, numpy.timedelta64)) or not isinstance(bit_width, (int, numpy.integer)):
             raise ValueError(f"bit_width must be a positive integer, got {bit_width!r}")
         if int(bit_width) != width:
             raise ValueError(f"Expected bit_width={int(bit_width)}, got shape {arr.shape}")
@@ -271,7 +271,7 @@ class BitArray(_Ciphertext):
     ``LweSampleArray.current_variances`` (which only records key-switch noise).
     """
 
-    data: LweSampleArray | NDArray[numpy.int32]
+    data: LweSampleArray | NDArray[numpy.int32] | numpy.int32 | _Pending
     encoding: Encoding
     l1_norm: int = 1
     bit_width: int | None = None
@@ -279,13 +279,13 @@ class BitArray(_Ciphertext):
 
     def __post_init__(self):
         self.encoding = _as_encoding(self.encoding)
-        if isinstance(self.l1_norm, bool) or not isinstance(self.l1_norm, (int, numpy.integer)):
+        if isinstance(self.l1_norm, (bool, numpy.timedelta64)) or not isinstance(self.l1_norm, (int, numpy.integer)):
             raise ValueError(f"l1_norm must be a nonnegative integer, got {self.l1_norm!r}")
         self.l1_norm = int(self.l1_norm)
         if self.l1_norm < 0:
             raise ValueError(f"l1_norm must be >= 0, got {self.l1_norm}")
         if self.bit_width is not None:
-            if isinstance(self.bit_width, bool) or not isinstance(self.bit_width, (int, numpy.integer)):
+            if isinstance(self.bit_width, (bool, numpy.timedelta64)) or not isinstance(self.bit_width, (int, numpy.integer)):
                 raise ValueError(f"bit_width must be a positive integer or None, got {self.bit_width!r}")
             self.bit_width = int(self.bit_width)
             if self.bit_width < 1:
@@ -510,7 +510,7 @@ def encrypt_integer(
 
 
 def decrypt_integer(
-        thr: Thread, secret_key: VeylSecretKey, ciphertext: BitArray) -> NDArray[numpy.integer[Any]]:
+        thr: Thread, secret_key: VeylSecretKey, ciphertext: BitArray) -> NDArray[numpy.integer[Any]] | Any:
     """Decrypt a :py:class:`BitArray` of integers. Signed integers give ``int64``."""
     if ciphertext.bit_width is None:
         raise ValueError("Expected encrypted integers; use decrypt_signed_bits for encrypted bits")
@@ -538,7 +538,7 @@ def decrypt_signed_uint(
         thr: Thread,
         secret_key: VeylSecretKey,
         ciphertext: BitArray,
-        bit_width: int | None = None) -> NDArray[numpy.integer[Any]]:
+        bit_width: int | None = None) -> NDArray[numpy.integer[Any]] | Any:
     """Decrypt a :py:class:`BitArray` integer into unsigned NumPy integers."""
     _require_unsigned('decrypt_signed_uint', 'decrypt_integer', ciphertext)
     width = ciphertext.bit_width if bit_width is None else bit_width
@@ -590,7 +590,10 @@ def _validate_pre_pbs_budget(
         raise NoiseBudgetExceededError(
             f"Decision radius {effective_radius!r} before PBS ({lut_name}) is not in (0, 1/4]")
     # Allowed gain scales with radius^2; at the signed radius it is exactly max_gain.
-    ratio = gain / (effective_radius * effective_radius)
+    try:
+        ratio = gain / (effective_radius * effective_radius)
+    except OverflowError:
+        raise NoiseBudgetExceededError(f"Noise gain too large before PBS ({lut_name})") from None
     limit = max_gain / (signed_radius * signed_radius)
     if ratio > limit * (1.0 + 1e-9):
         raise NoiseBudgetExceededError(
@@ -712,14 +715,14 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
         bits = self.encrypt_bits(_split_integers(values, bit_width, signed), encoding=encoding)
         return replace(bits, bit_width=bit_width, signed=signed)
 
-    def decrypt_integer(self, arr: BitArray) -> NDArray[numpy.integer[Any]]:
+    def decrypt_integer(self, arr: BitArray) -> NDArray[numpy.integer[Any]] | Any:
         """The analogue of :py:func:`decrypt_integer`."""
         if arr.bit_width is None:
             raise ValueError("Expected integers; use decrypt_bits for single bits")
         return _combine_integers(self.decrypt_bits(arr), arr.signed)
 
     def decrypt_uint(
-            self, arr: BitArray, bit_width: int | None = None) -> NDArray[numpy.integer[Any]]:
+            self, arr: BitArray, bit_width: int | None = None) -> NDArray[numpy.integer[Any]] | Any:
         """The analogue of :py:func:`decrypt_signed_uint`."""
         _require_unsigned('decrypt_uint', 'decrypt_integer', arr)
         width = arr.bit_width if bit_width is None else bit_width
@@ -1159,6 +1162,8 @@ class Evaluator(Protocol):
 
     signed_radius: float
 
+    def _bit_capacity(self) -> int: ...
+    def _rotation_widths(self) -> tuple[int, int]: ...
     def linear_comb(
         self, terms: Sequence[tuple[int, BitArray]], *, constant_t32: int = 0,
         decision_radius: float | None = None) -> _LinearExpr: ...
@@ -1376,6 +1381,12 @@ def _single_public_operand(a, b):
     return None
 
 
+def _check_recorded(ev, *operands):
+    for x in operands:
+        if isinstance(x, BitArray) and getattr(x.data, 'batch', ev) is not ev:
+            raise ValueError(_RECORDED_ERROR)
+
+
 def _align_operands(ev, *operands) -> tuple[BitArray, ...]:
     """Convert public operands to constants and broadcast all operands to one shape."""
     encrypted = [x for x in operands if isinstance(x, BitArray)]
@@ -1480,6 +1491,7 @@ def bitwise_gate(
     encoding of the ciphertext and its ``l1_norm`` is at most 1.
     """
     name = gate.lower()
+    _check_recorded(ev, a, b)
     if name not in ALL_TWO_INPUT_GATES:
         raise ValueError(
             f"Unknown two-input gate {gate!r}; expected one of {ALL_TWO_INPUT_GATES}")
@@ -2673,7 +2685,7 @@ def _extended_bits(ev, x, count: int) -> list[BitArray]:
 
 
 def _shift_operands(x, amount) -> tuple[BitArray, int]:
-    if isinstance(amount, bool) or not isinstance(amount, (int, numpy.integer)) or amount < 0:
+    if isinstance(amount, (bool, numpy.timedelta64)) or not isinstance(amount, (int, numpy.integer)) or amount < 0:
         raise ValueError(f"The shift amount must be one public nonnegative integer, got {amount!r}")
     return _encrypted_integer(x), int(amount)
 
@@ -2775,7 +2787,7 @@ def _check_reduction_size(ev, bits: int, batch_shape=()):
 
 
 def _require_axis_zero(axis, name: str):
-    if isinstance(axis, (bool, numpy.bool_)) or axis != 0:
+    if isinstance(axis, (bool, numpy.bool_)) or operator.index(axis) != 0:
         raise ValueError(f"axis must be 0 for {name}, got {axis!r}")
 
 
@@ -2844,6 +2856,7 @@ def weighted_sum(
     ``bit_width``. Then the result is the sum modulo ``2**bit_width``.
     """
     operands = [_encrypted_integer(v) for v in _reduction_operands(ev, x, axis)]
+    _check_recorded(ev, *operands)
     out_enc = _as_encoding(output_encoding)
     weights = [_public_integer(w, "Each weight") for w in weights]
     if len(weights) != len(operands):
@@ -2864,14 +2877,16 @@ def weighted_sum(
     batch_shape = _reduction_shape(operands)
     half = 1 << (width - 1)
     multiples = []
+    terms = 0
     for weight, v in zip(weights, operands):
         # Weights are equal modulo 2**width. The smallest has the fewest digits.
         shifts = min(_signed_digits((weight + half) % (2 * half) - half), key=len)
         if shifts:
+            terms += sum(min(v.bit_width, width - shift) for shift, _ in shifts)
+            if terms > _MAX_REDUCTION_BITS:
+                _check_reduction_size(ev, terms)
             multiples.append((v, shifts))
-    _check_reduction_size(
-        ev, sum(min(v.bit_width, width - shift) for v, shifts in multiples for shift, _ in shifts),
-        batch_shape)
+    _check_reduction_size(ev, max(terms, width), batch_shape)
     if len(multiples) == 1 and offset % (2 * half) == 0 and [d for _, d in multiples[0][1]] == [1]:
         # A power of two only moves the bits of the extended operand.
         v, shifts = multiples[0]
@@ -3034,6 +3049,7 @@ def floor_divide(
     The result has the width and the type of ``x``. A power of two only moves bits.
     """
     x, divisor = _division_operands(x, divisor)
+    _check_recorded(ev, x)
     return cast(ev, _quotient(ev, x, divisor, _as_encoding(output_encoding)), x.bit_width)
 
 
@@ -3049,6 +3065,7 @@ def divide(
     quotient with fewer bootstraps.
     """
     x, divisor = _division_operands(x, divisor)
+    _check_recorded(ev, x)
     out_enc = _as_encoding(output_encoding)
     below = not x.signed and divisor >= 1 << x.bit_width  # x is the remainder
     _, width = _integer_type(0, (1 << x.bit_width if below else divisor) - 1)
@@ -3085,6 +3102,7 @@ def lookup(
     raises ``ValueError``.
     """
     index, out_enc = _encrypted_integer(index), _as_encoding(output_encoding)
+    _check_recorded(ev, index)
     if index.signed:
         raise ValueError("The index must be unsigned; use cast to convert it")
     if isinstance(table, (BitArray, LweSampleArray)):
@@ -3114,7 +3132,8 @@ def lookup(
         raise ValueError(
             f"The lookup needs {terms} terms for each result, but the limit is "
             f"{_MAX_REDUCTION_BITS}; use a smaller table")
-    _check_reduction_size(ev, terms, index.batch_shape)
+    high_bits = index.bit_width - low_width if terms or inverted.any() else 0
+    _check_reduction_size(ev, max(terms, width, high_bits), index.batch_shape)
 
     bits = ev.unpack_bits(_unit_signed(ev, index)) if terms or inverted.any() else []
     low, high = bits[:low_width], bits[low_width:]
@@ -3153,7 +3172,7 @@ def lookup(
 
 
 # integer_batch uses the names above.
-from .integer_batch import Batch
+from .integer_batch import Batch, _Pending
 
 
 __all__ = [

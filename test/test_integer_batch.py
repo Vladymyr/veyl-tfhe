@@ -223,7 +223,13 @@ def test_recorded_results_are_refused_elsewhere():
     for call in (lambda: integer.add(other, total, a), lambda: other.run(total),
                  lambda: integer.to_encoding(other, total, 'signed'),
                  lambda: integer.to_encoding(ev, total, 'signed'),
-                 lambda: integer.concatenate([total, integer.add(other, a, b)])):
+                 lambda: integer.concatenate([total, integer.add(other, a, b)]),
+                 # Circuits that need no bootstrap of this operand
+                 lambda: integer.weighted_sum(other, [total], [0]), lambda: integer.lookup(other, [0], total),
+                 lambda: integer.floor_divide(other, total, 256), lambda: integer.divide(other, total, 256),
+                 lambda: integer.bitwise_gate(other, 'false', a, total),
+                 lambda: integer.bitwise_gate(other, 'a', a, total),
+                 lambda: other.pbs_wave([(batch.linear_comb([(1, batch.unpack_bits(total)[0])]), 'sign_s')])):
         with pytest.raises(ValueError, match='recorded'):
             call()
     ctx = veyl_tfhe.Context(api='CPU')

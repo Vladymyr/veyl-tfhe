@@ -555,13 +555,13 @@ class Context:
             self.thread, self.rng, secret_key, values, bit_width, signed=signed)
 
     def decrypt_integer(
-            self, secret_key: VeylSecretKey, ciphertext: BitArray) -> NDArray[numpy.integer[Any]]:
+            self, secret_key: VeylSecretKey, ciphertext: BitArray) -> NDArray[numpy.integer[Any]] | Any:
         """
         Decrypts integers. The ciphertext records whether they are signed.
 
         The low-level analogue: :py:func:`~veyl_tfhe.integer.decrypt_integer`.
 
-        :returns: a ``numpy.ndarray`` of integers with the batch shape of ``ciphertext``,
+        :returns: a NumPy integer for a scalar input, or an array with the batch shape of ``ciphertext``,
             of the type ``numpy.int64`` for signed integers.
         """
         self._check_open()

@@ -1417,3 +1417,31 @@ def test_lookup_circuits_and_errors(monkeypatch):
         integer.lookup(ev, range(1 << 15), wide)
     with pytest.raises(ValueError, match='device memory'):
         integer.lookup(ev, range(64), wide)
+
+
+def test_reductions_count_the_result_and_the_high_index_bits(monkeypatch):
+    monkeypatch.setattr(PlaintextSignedEvaluator, '_bit_capacity', lambda self: 8)
+    ev = PlaintextSignedEvaluator()
+    column, row = ev.encrypt_integer([[1], [0]], 1), ev.encrypt_integer([[0, 1]], 1)
+    index = ev.encrypt_integer([0, 1, 2], 8)
+    for e in (ev, ev.batch()):
+        for call in (lambda: integer.weighted_sum(e, [column, row], [0, 0], bit_width=64),
+                     lambda: integer.weighted_sum(e, [column], [1], bit_width=64),
+                     lambda: integer.lookup(e, [1], index)):
+            with pytest.raises(ValueError, match='device memory'):
+                call()
+    assert ev.stats['pbs_calls'] == 0
+
+
+def test_integer_arguments_reject_other_types():
+    ev = PlaintextSignedEvaluator()
+    x, time_step = ev.encrypt_uint([1], 4), numpy.timedelta64(2, 'ns')
+    for call in (lambda: integer.sum_of(ev, [x], 0.0), lambda: integer.any_of(ev, x, numpy.array([0])),
+                 lambda: integer.shift_left(ev, x, time_step), lambda: integer.cast(ev, x, time_step),
+                 lambda: BitArray(x.data, x.encoding, time_step, 4), lambda: BitArray(x.data, x.encoding, 1, time_step)):
+        with pytest.raises((TypeError, ValueError)):
+            call()
+    huge = BitArray(x.data, x.encoding, 10**160, 4)
+    for e in (ev, ev.batch()):
+        with pytest.raises(NoiseBudgetExceededError):
+            integer.add(e, huge, huge)

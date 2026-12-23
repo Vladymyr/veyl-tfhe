@@ -199,6 +199,8 @@ class Batch:
     def pbs_wave(self, items: Sequence[tuple[_LinearExpr, str]]) -> list[BitArray]:
         self._check_open()
         for expr, lut_name in items:
+            if isinstance(expr.data, _Pending) and expr.data.batch is not self:
+                raise ValueError(f"{_operation()}: the expression was recorded in another batch")
             try:
                 _validate_pre_pbs_budget(
                     expr, lut_name, signed_radius=self.signed_radius, max_gain=self.max_gain)
