@@ -41,6 +41,7 @@ jobs:
           test/test_nvidia_planner.py
           test/test_nvidia_config.py
           test/test_integer_cpu.py
+          test/test_integer_batch.py
           test/test_keyswitch_naf_cpu.py
           test/test_benchmark_cuda_gates.py
           test/test_multibit_cpu.py

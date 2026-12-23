@@ -564,3 +564,20 @@ def test_compact_budget_counts_idle_pool_memory():
             assert cupy.cuda.runtime.memGetInfo()[0] < free * 3 // 4
             _compact.check_budget((1, 1, free * 3 // 4), free)
         pool.free_all_blocks()
+
+
+def test_cloud_key_does_not_share_the_buffer_of_a_generator():
+    class Reusing(veyl_tfhe.DeterministicRNG):
+        def uniform_torus32(self, shape):
+            sample = super().uniform_torus32(shape)
+            if not hasattr(self, 'buffer') or self.buffer.size < sample.size:
+                self.buffer = numpy.empty(max(sample.size, 2**16), sample.dtype)
+            view = self.buffer[:sample.size].reshape(shape)
+            view[...] = sample
+            return view
+
+    with veyl_tfhe.Context(api='CPU', rng=Reusing(3)) as ctx:
+        secret_key, cloud_key = ctx.make_key_pair(**_SMALL)
+        before = cloud_key.dumps()
+        ctx.encrypt(secret_key, [True] * 50)
+        assert cloud_key.dumps() == before

@@ -223,7 +223,7 @@ The CPU is somewhat slower. Median of five runs on a Core i5-10300H and a GTX
 
 | Operation | CPU | GPU |
 | --- | ---: | ---: |
-| Create a key pair | 0.82 s | 0.53 s |
+| Create a key pair | 0.41 s | 0.33 s |
 | Encrypt 256 bits | 2.4 ms | 2.7 ms |
 | Encrypt 40,000 bits | 164 ms | 146 ms |
 | Decrypt 40,000 bits | 26 ms | 3.5 ms |

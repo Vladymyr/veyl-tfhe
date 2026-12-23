@@ -26,6 +26,8 @@ from .numeric_functions import (
     ErrorFloat,
     )
 from .random_numbers import (
+    DeterministicRNG,
+    SecureRNG,
     rand_uniform_bool,
     rand_uniform_torus32,
     rand_gaussian_torus32,
@@ -626,8 +628,12 @@ class LweKeyswitchKey:
         if xp is numpy:
             b = rand_gaussian_torus32(thr, rng, 0, noise, (input_size, ks_decomp_length))
             # The random words become the mask. A copy would double the memory.
-            a = numpy.require(
-                rng.uniform_torus32((input_size, ks_decomp_length, output_size)), Torus32, 'CW')
+            # Other generators can return a buffer that they use again.
+            a = rng.uniform_torus32((input_size, ks_decomp_length, output_size))
+            if type(rng) in (SecureRNG, DeterministicRNG):
+                a = numpy.require(a, Torus32, 'CW')
+            else:
+                a = numpy.array(a, Torus32, order='C')
             b += _mask_key_product(a, out_key)
             b += _wrap_torus32(
                 in_key.key[:, None] * 2**(31 - numpy.arange(ks_decomp_length, dtype=numpy.int64)))
