@@ -34,6 +34,23 @@ of each switch. Use `--help` for script options.
 | Observed gate and integer noise | [check_noise.py](check_noise.py) decrypts NAND, XOR, and MUX chains, or signed-bit integer circuits with `--integer`, on the GPU. |
 | Modeled noise or attack cost | [estimate_noise.py](estimate_noise.py) computes conditional bounds on CPU. [estimate_security.py](estimate_security.py) exports parameters for the pinned SageMath estimator. See [reproduction commands](../docs/security.md#reproduce-the-estimates). |
 
+## Integer noise in short parts
+
+`check_noise.py --integer` saves each measurement in a folder next to the report.
+With `--max-seconds` it stops before that time. Run the same command until the report exists.
+`--pause 2` lets a laptop cool for two seconds between the measurements.
+
+```bash
+until [ -e artifacts/integer-128-noise.json ]; do
+  python benchmarks/check_noise.py --integer --keys 16 --samples 256 --seed 2026 \
+    --max-seconds 45 --output artifacts/integer-128-noise.json || break
+done
+```
+
+A stopped or failed part is measured again. Changed code or settings need another
+`--output`. The folder keeps the keys of one unfinished key set and deletes them after
+its last measurement. Never use these keys for data.
+
 ## Stage and counter profiles
 
 Capture stage timings and the blind-rotation kernel selected on your GPU.

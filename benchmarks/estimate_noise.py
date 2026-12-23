@@ -2,12 +2,17 @@
 """Compute a conditional noise budget for the implemented Boolean gate flow."""
 
 import argparse
+from collections import Counter
+from functools import lru_cache
 import hashlib
 import json
 import math
 from pathlib import Path
 
+import numpy
+
 import veyl_tfhe
+from veyl_tfhe import integer
 
 try:
     from .estimate_security import export_parameters
@@ -18,6 +23,107 @@ except ImportError:
 def _union_log2(a, b):
     hi, lo = (a, b) if a >= b else (b, a)
     return min(0.0, hi + math.log2(1.0 + 2.0**(lo - hi)))
+
+
+class TraceEvaluator(integer.PlaintextSignedEvaluator):
+    """Exact evaluator that records each bootstrap as ``(centers, l1_norm, radius, LUT, outputs)``.
+
+    It also checks that the LUT gives the output of the center in every bin closer to the
+    center than the decision radius. The noise model assumes this.
+    """
+
+    def __init__(self, polynomial_degree=2048):
+        super().__init__(polynomial_degree)
+        self.trace = []
+        self._checked = set()
+
+    def pbs_wave(self, items):
+        outputs = super().pbs_wave(items)
+        for (expr, lut), output in zip(items, outputs):
+            radius = (min(expr.decision_radius, self.signed_radius)
+                      if lut.startswith('parity') else expr.decision_radius)
+            for center in numpy.unique(expr.data).tolist():
+                self._check_bins(center, lut, radius)
+            self.trace.append((expr.data, expr.l1_norm, radius, lut, output.data))
+        return outputs
+
+    def _check_bins(self, center, lut, radius):
+        if (center, lut, radius) in self._checked:
+            return
+        self._checked.add((center, lut, radius))
+        degree = self.polynomial_degree
+        position = center / 2**32 * 2 * degree
+        reach = radius * 2 * degree
+        bins = numpy.arange(math.floor(position - reach) + 1, math.ceil(position + reach)) % (2 * degree)
+        values = self._luts[lut][bins % degree].astype(numpy.int64) * numpy.where(bins < degree, 1, -1)
+        if not (values == values[0]).all():
+            raise ValueError(f'{lut} changes within {radius} of the phase {center}')
+
+    def classes(self):
+        """Count the bootstraps for each pair of L1 norm and decision radius."""
+        return Counter((l1_norm, radius) for _, l1_norm, radius, _, _ in self.trace)
+
+
+@lru_cache(maxsize=None)
+def trace_operations(degree):
+    """Return the bootstraps of integer operations by L1 norm and radius, from the circuits."""
+    rng = numpy.random.default_rng(2026)
+
+    def number(ev, width, signed=False, shape=(), encoding='signed', l1_norm=1):
+        half = 1 << (width - 1)
+        low = -half if signed else 0
+        x = ev.encrypt_integer(
+            rng.integers(low, low + 2 * half, (256, *shape)), width, signed=signed, encoding=encoding)
+        x.l1_norm = l1_norm
+        return x
+
+    def pair(op, width, first=None, second=None, **kwargs):
+        return lambda ev: op(ev, number(ev, width, **(first or {})), number(ev, width, **(second or {})), **kwargs)
+
+    def one(op, width, *args, signed=False, shape=(), **kwargs):
+        return lambda ev: op(ev, number(ev, width, signed, shape), *args, **kwargs)
+
+    def square(ev):
+        x = number(ev, 8, signed=True)
+        return integer.mul(ev, x, x, full=True)
+
+    signed, mux = {'signed': True}, {'encoding': 'boolean', 'l1_norm': 2}
+    operations = {
+        'add8_ripple': pair(integer.add, 8),
+        'add16_ripple': pair(integer.add, 16),
+        'lt8_ripple': pair(integer.lt, 8, mode='ripple'),
+        'lt8_tree': pair(integer.lt, 8, mode='tree'),
+        'lt16_ripple': pair(integer.lt, 16, mode='ripple'),
+        'lt16_tree': pair(integer.lt, 16, mode='tree'),
+        'eq8': pair(integer.eq, 8),
+        'eq16': pair(integer.eq, 16),
+        'mul8_low_dadda': pair(integer.mul, 8),
+        'mul8_full_dadda': pair(integer.mul, 8, full=True),
+        'mul8_full_ripple_csa': pair(integer.mul_uint, 8, full=True, mode='ripple'),
+        'mul16_full_dadda': pair(integer.mul, 16, full=True),
+        'negative8_signed': one(integer.negative, 8, signed=True),
+        'absolute8_signed': one(integer.absolute, 8, signed=True),
+        'minimum8_signed_tree': pair(integer.minimum, 8, signed, signed, mode='tree'),
+        'mul8_full_signed': pair(integer.mul, 8, signed, signed, full=True),
+        'square8_full_signed': square,
+        'mul8_by_100_full_signed': one(integer.mul, 8, 100, signed=True, full=True),
+        'eq8_mux_inputs': pair(integer.eq, 8, mux, mux),
+        'eq8_mux_and_signed_inputs': pair(integer.eq, 8, mux),
+        'add8_mux_inputs': pair(integer.add, 8, mux, mux),
+        'mul8_full_mux_inputs': pair(integer.mul, 8, mux, mux, full=True),
+        'sum_of_eight8': one(integer.sum_of, 8, 1, shape=(8,)),
+        'sum_of_eight8_modular': one(integer.sum_of, 8, 1, 8, shape=(8,)),
+        'weighted_sum_eight8_signed': one(
+            integer.weighted_sum, 8, [12, -7, 3, 0, 25, -1, 9, -14], 1, -150, signed=True, shape=(8,)),
+        'count_ones32': one(integer.count_ones, 32),
+        'any_of32': one(integer.any_of, 32),
+    }
+    result = {}
+    for name, operation in operations.items():
+        ev = TraceEvaluator(degree)
+        operation(ev)
+        result[name] = ev.classes()
+    return result
 
 
 def signed_integer_noise_budget(params):
@@ -75,25 +181,21 @@ def signed_integer_noise_budget(params):
             tail_log2(eff_dec, pbs_output),
         )
 
-    per_pbs_gain4 = per_pbs_bound(2, radius_in)
     per_pbs_gain9 = per_pbs_bound(3, radius_in)
-    per_pbs_mixed_xor = per_pbs_bound(5, radius_mixed)
-    per_pbs_mixed_sum = per_pbs_bound(7, radius_mixed)
-
-    op_rotations = {
-        'add8_ripple': 15,
-        'add16_ripple': 31,
-        'lt8_ripple': 8,
-        'lt8_tree': 12,
-        'lt16_ripple': 16,
-        'lt16_tree': 27,
-        'eq8': 12,
-        'eq16': 24,
-        'mul8_low_dadda': 85,
-        'mul8_full_dadda': 176,
-        'mul8_full_ripple_csa': 206,
-        'mul16_full_dadda': 736,
+    per_pbs = {
+        'signed_gain4_2input': per_pbs_bound(2, radius_in),
+        'signed_gain9_3input': per_pbs_gain9,
+        'mixed_bool_signed_xor_gain25_r1s4': per_pbs_bound(5, radius_mixed),
+        'mixed_bool_bool_signed_sum_gain49_r1s4': per_pbs_bound(7, radius_mixed),
+        'boolean_threshold_gain16_r1s8': per_pbs_bound(4, 1 / 8),
+        'boolean_xor_gain64_r1s4': per_pbs_bound(8, 1 / 4),
     }
+
+    op_classes = trace_operations(degree)
+    for l1_norm, radius in set().union(*op_classes.values()):
+        if per_pbs_bound(l1_norm, radius) > per_pbs_gain9:
+            raise ValueError(f'L1 {l1_norm} at radius {radius} exceeds the bound for the operations')
+    op_rotations = {name: sum(classes.values()) for name, classes in op_classes.items()}
     op_bounds = {
         name: min(0.0, per_pbs_gain9 + math.log2(rotations))
         for name, rotations in op_rotations.items()
@@ -109,13 +211,15 @@ def signed_integer_noise_budget(params):
         },
         'single_pbs_output_variance_proxy': pbs_output,
         'modulus_switch_mask_variance_proxy': modulus_switch_mask,
-        'per_pbs_conditional_log2_failure_upper_bound': {
-            'signed_gain4_2input': per_pbs_gain4,
-            'signed_gain9_3input': per_pbs_gain9,
-            'mixed_bool_signed_xor_gain25_r1s4': per_pbs_mixed_xor,
-            'mixed_bool_bool_signed_sum_gain49_r1s4': per_pbs_mixed_sum,
-        },
+        'per_pbs_conditional_log2_failure_upper_bound': per_pbs,
+        # The union bound with the largest bound of all circuits.
+        'most_rotations_below_2^-128': math.floor(2.0**(-128 - per_pbs_gain9)),
         'operation_rotations': op_rotations,
+        'operation_rotations_by_l1_norm_and_radius': {
+            name: [{'l1_norm': l1_norm, 'radius': radius, 'rotations': count}
+                   for (l1_norm, radius), count in sorted(classes.items())]
+            for name, classes in op_classes.items()
+        },
         'operation_union_log2_failure_upper_bound': op_bounds,
     }
 

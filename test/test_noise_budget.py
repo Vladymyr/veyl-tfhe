@@ -1,10 +1,12 @@
 import json
 import math
 
+import numpy
 import pytest
 
 from veyl_tfhe import VeylParameters
-from benchmarks.estimate_noise import noise_budget
+from benchmarks import check_noise
+from benchmarks.estimate_noise import TraceEvaluator, noise_budget
 from benchmarks.estimate_security import export_parameters
 
 
@@ -42,6 +44,13 @@ def test_integer_128_signed_bit_contract_clears_128_bits():
     assert math.isclose(ops['mul8_full_dadda'], -139.60, abs_tol=0.01)
     assert math.isclose(ops['mul8_full_ripple_csa'], -139.37, abs_tol=0.01)
     assert max(ops.values()) < -128.0
+    # Published counts, and forms of MUX outputs from the integer review.
+    rotations = signed['operation_rotations']
+    assert (rotations['add8_ripple'], rotations['lt16_tree'], rotations['mul16_full_dadda']) == (15, 27, 736)
+    assert (rotations['sum_of_eight8'], rotations['mul8_full_signed']) == (116, 176)
+    assert math.isclose(per_pbs['boolean_threshold_gain16_r1s8'], -198.02, abs_tol=0.01)
+    assert math.isclose(per_pbs['boolean_xor_gain64_r1s4'], -209.74, abs_tol=0.01)
+    assert signed['most_rotations_below_2^-128'] == 546708
     assert per_pbs['mixed_bool_signed_xor_gain25_r1s4'] < per_pbs['signed_gain9_3input']
     assert per_pbs['mixed_bool_bool_signed_sum_gain49_r1s4'] < per_pbs['signed_gain9_3input']
 
@@ -67,3 +76,50 @@ def test_noise_cli_defaults_to_balanced_and_accepts_all_profiles(monkeypatch, tm
     selected = profile or 'balanced-128'
     assert report['parameters']['security_profile'] == selected
     assert report['parameters']['instances'] == export_parameters([2048], selected)['instances']
+
+
+def test_trace_rejects_a_radius_that_reaches_another_output():
+    ev = TraceEvaluator()
+    expr = ev.linear_comb([(1, ev.encrypt_bits([True]))])
+    for lut in ('sign_s', 'parity_s'):
+        ev.pbs_wave([(expr, lut)])
+    expr.decision_radius = ev.signed_radius = 344 / 4096
+    for lut in ('sign_s', 'parity_s'):
+        with pytest.raises(ValueError, match='changes within'):
+            ev.pbs_wave([(expr, lut)])
+
+
+@pytest.mark.parametrize('samples', [1, 16])
+def test_integer_noise_cases_are_correct_and_cover_the_forms(samples):
+    classes = set()
+    for operands, circuit, expected in check_noise._integer_cases(
+            numpy.random.default_rng(1), samples).values():
+        ev, _, results = check_noise._run_exact(operands, circuit, 2048)
+        for result, want in zip(results, expected, strict=True):
+            decrypt = ev.decrypt_bits if result.bit_width is None else ev.decrypt_integer
+            numpy.testing.assert_array_equal(decrypt(result), want)
+        classes.update((l1_norm, round(radius, 2)) for l1_norm, radius in ev.classes())
+    assert {(1, 0.08), (2, 0.08), (3, 0.08), (2, 0.12), (4, 0.12), (7, 0.25), (8, 0.25)} <= classes
+
+
+def test_noise_parts_combine_to_the_statistics_of_all_samples():
+    errors, wrong = numpy.random.default_rng(2).normal(size=100), numpy.arange(100) % 7 == 0
+    parts = [slice(0, 64), slice(64, 100)]
+    records = [{'x': check_noise._bit_statistics(errors[part], wrong[part]),
+                **check_noise._statistics(errors[part], 'lwe_')} for part in parts]
+    merged = check_noise._merge(records, [64, 36])
+    whole = {'x': check_noise._bit_statistics(errors, wrong), **check_noise._statistics(errors, 'lwe_')}
+    assert merged.keys() == whole.keys() and merged['x'].keys() == whole['x'].keys()
+    for name, value in whole['x'].items():
+        assert math.isclose(merged['x'][name], value)
+        assert name in ('count', 'variance', 'failures') or math.isclose(
+            merged[f'lwe_{name}'], whole[f'lwe_{name}'])
+
+
+def test_noise_state_of_other_settings_is_rejected(tmp_path):
+    folder = tmp_path / 'noise.parts'
+    folder.mkdir()
+    (folder / 'settings.json').write_text('{"seed": 1}')
+    args = check_noise._parse_args(['--integer', '--max-seconds', '45', '--output', str(tmp_path / 'noise.json')])
+    with pytest.raises(SystemExit, match='other code or settings'):
+        check_noise.check_integer(args)

@@ -2,13 +2,18 @@
 """Measure decrypted phase error in bounded Boolean and signed-bit integer circuits."""
 
 import argparse
+from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import time
+
+_START = time.perf_counter()
 
 import numpy
 
@@ -17,13 +22,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import veyl_tfhe
+from veyl_tfhe import integer
+from veyl_tfhe.lwe import lwe_decrypt
 from veyl_tfhe.parameter_tuning import CONSERVATIVE_128
 
 try:
-    from .estimate_noise import noise_budget, signed_integer_noise_budget
+    from .estimate_noise import TraceEvaluator, noise_budget, signed_integer_noise_budget
     from .estimate_security import export_parameters
 except ImportError:
-    from estimate_noise import noise_budget, signed_integer_noise_budget
+    from estimate_noise import TraceEvaluator, noise_budget, signed_integer_noise_budget
     from estimate_security import export_parameters
 
 
@@ -115,339 +122,527 @@ def check_degree(degree, keys, batch_size, depth, security_profile=None, gates=(
     return {'degree': degree, 'parameters': parameter_summary(params), 'records': records}
 
 
-def _summarize_signed_phase(phases, expected_bits, encoding):
-    from veyl_tfhe.integer import phase_error_signed_torus
-
-    errs = phase_error_signed_torus(phases, expected_bits, encoding)
-    dec = numpy.asarray(phases) > 0
-    exp = numpy.asarray(expected_bits, dtype=numpy.bool_)
+def _statistics(errors, prefix=''):
     return {
-        'count': int(errs.size),
-        'mean': float(errs.mean()),
-        'mean_square': float(numpy.mean(errs * errs)),
-        'variance': float(numpy.var(errs)),
-        'max_abs': float(numpy.max(numpy.abs(errs))) if errs.size else 0.0,
-        'failures': int(numpy.count_nonzero(dec != exp)),
+        f'{prefix}mean': float(errors.mean()),
+        f'{prefix}mean_square': float(numpy.mean(errors * errors)),
+        f'{prefix}max_abs': float(numpy.abs(errors).max()),
     }
 
 
-def _measure_ms_error(secret_key, ct, expected_centers_t32, degree):
+def _bit_statistics(errors, wrong):
+    return {'count': int(errors.size), **_statistics(errors), 'variance': float(numpy.var(errors)),
+            'failures': int(numpy.count_nonzero(wrong))}
+
+
+def _summarize_signed_phase(phases, expected_bits, encoding):
+    expected = numpy.asarray(expected_bits, dtype=numpy.bool_)
+    return _bit_statistics(
+        integer.phase_error_signed_torus(phases, expected, encoding), (phases > 0) != expected)
+
+
+def _ms_errors(secret_key, ct, centers, degree):
+    """Phase errors after modulus switching. They include the errors of the input."""
     from veyl_tfhe.numeric_functions_cpu import modulus_switch_phases_reference
 
     two_n = 2 * degree
-    a_host = ct.a.get()
-    b_host = ct.b.get()
-    s_host = secret_key.lwe_key.key.get()
-    bara, barb = modulus_switch_phases_reference(a_host, b_host, two_n)
-    tilde_phi = (
-        barb.astype(numpy.int64)
-        - (bara.astype(numpy.int64) * s_host.astype(numpy.int64)).sum(axis=-1)
-    ) % two_n
-    expected_bins = numpy.rint(
-        (expected_centers_t32.view(numpy.uint32).astype(numpy.float64) / float(1 << 32)) * two_n
-    ).astype(numpy.int64) % two_n
-    diff = (tilde_phi - expected_bins + degree) % two_n - degree
-    errs = diff.astype(numpy.float64) / float(two_n)
-    return {
-        'ms_mean': float(errs.mean()),
-        'ms_mean_square': float(numpy.mean(errs * errs)),
-        'ms_max_abs': float(numpy.max(numpy.abs(errs))) if errs.size else 0.0,
-    }
+    secret = secret_key.lwe_key.key.get().astype(numpy.int64)
+    bara, barb = modulus_switch_phases_reference(ct.a.get(), ct.b.get(), two_n)
+    phase = barb.astype(numpy.int64) - bara.astype(numpy.int64) @ secret
+    expected = numpy.rint(centers.view(numpy.uint32) / 2.0**32 * two_n).astype(numpy.int64)
+    return ((phase - expected + degree) % two_n - degree) / float(two_n)
 
 
-def _measure_lwe_error_against_centers(thr, secret_key, ct, expected_centers_t32):
-    from veyl_tfhe.lwe import lwe_decrypt
-
+def _phase_errors(thr, secret_key, ct, centers):
+    """Return the errors of the phases, and where a phase has the wrong sign."""
     phases = lwe_decrypt(thr, ct, secret_key.lwe_key)
-    raw = phases.view(numpy.uint32)
-    exp = expected_centers_t32.view(numpy.uint32)
-    with numpy.errstate(over='ignore'):
-        diff = (raw - exp).view(numpy.int32)
-    errs = diff.astype(numpy.float64) / float(1 << 32)
+    errors = (phases.astype(numpy.int64) - centers).astype(numpy.int32) / 2.0**32
+    return errors, (phases > 0) != (centers > 0)
+
+
+def _merge(records, samples):
+    """Combine the statistics of separate samples, given the sample count of each record."""
+    weights = [record.get('count', count) for record, count in zip(records, samples)]
+    merged = {}
+    for name in records[0]:
+        values = [record[name] for record in records]
+        if isinstance(values[0], dict):
+            merged[name] = _merge(values, weights)
+        elif name in ('count', 'failures', 'int_failures'):
+            merged[name] = sum(values)
+        elif name.startswith('max_') or name.endswith('_max_abs'):
+            merged[name] = max(values)
+        elif name != 'variance':
+            merged[name] = float(numpy.average(values, weights=weights))
+    if 'variance' in records[0]:
+        merged['variance'] = merged['mean_square'] - merged['mean']**2
+    return merged
+
+
+def _total(record, name):
+    return sum(_total(value, name) if isinstance(value, dict) else value * (key == name)
+               for key, value in record.items() if isinstance(value, (dict, int)))
+
+
+def _integer_cases(rng, samples):
+    """Return ``{name: (operands, circuit, expected results)}``.
+
+    An operand is ``(kind, values, bit_width, signed)``. The kind is an encoding, or ``'mux'``
+    for outputs of a Boolean MUX gate, which have two bootstraps of noise.
+    """
+    def draw(low, high, *shape, edges=(0, 1, 0, 1)):
+        values = rng.integers(low, high, (samples, *shape))
+        for index, edge in zip(range(samples), edges):
+            values[index] = high - 1 if edge else low
+        return values
+
+    def wrap(values, width):
+        half = 1 << (width - 1)
+        return (values + half) % (2 * half) - half
+
+    u, v = rng.integers(0, 256, (2, samples))
+    a, b = draw(-128, 128), draw(-128, 128, edges=(0, 0, 1, 1))
+    m, n, s = draw(-8, 8), rng.integers(-8, 8, samples), rng.integers(-8, 8, samples)
+    x, y, eight = draw(-8, 8), rng.integers(0, 16, samples), draw(0, 256, 8)
+    total, other = eight.sum(axis=1), rng.integers(0, 2048, samples)
+    flags = rng.integers(0, 2, (samples, 16)).astype(bool)
+    flags[0] = False
+    weights, offset = [7, -5, -7, 3, 6], -11
+    score = 6 * x - 5 * y + 3 * (x >> 3) + offset
+    m_bits = ((m[:, None] >> numpy.arange(4)) & 1).astype(bool)
+
+    def signed(ev, a, b):
+        return [integer.negative(ev, a), integer.absolute(ev, a), integer.minimum(ev, a, b, mode='tree'),
+                integer.lt(ev, a, b, mode='ripple')]
+
+    def mux(ev, m, n, s):
+        # The same ciphertext twice, two ciphertexts, and both encodings.
+        return [integer.bitwise_and(ev, m, m), integer.eq(ev, m, m), integer.eq(ev, m, n),
+                integer.eq(ev, m, s), integer.mul(ev, m, n, full=True), integer.add(ev, m, n),
+                integer.any_of(ev, m), integer.all_of(ev, m)]
+
+    def weighted(ev, x, y):
+        sign = integer.shift_right(ev, x, 3)
+        score = integer.weighted_sum(ev, [x, y, x, sign, integer.cast(ev, x, 6)], weights, offset=offset)
+        return [score, integer.select(ev, integer.lt(ev, 0, score), score, 0)]
+
+    def totals(ev, eight, other):
+        total = integer.sum_of(ev, eight, axis=1)
+        return [total, integer.le(ev, 1000, total), integer.maximum(ev, total, other)]
+
     return {
-        'lwe_mean': float(errs.mean()),
-        'lwe_mean_square': float(numpy.mean(errs * errs)),
-        'lwe_max_abs': float(numpy.max(numpy.abs(errs))) if errs.size else 0.0,
+        'add8_e2e': ([('signed', u, 8, False), ('signed', v, 8, False)],
+                     lambda ev, u, v: [integer.add(ev, u, v)], [(u + v) % 256]),
+        'mul8_full_dadda_e2e': ([('signed', u, 8, False), ('signed', v, 8, False)],
+                                lambda ev, u, v: [integer.mul(ev, u, v, full=True)], [u * v]),
+        'signed8': ([('signed', a, 8, True), ('signed', b, 8, True)], signed,
+                    [wrap(-a, 8), abs(a), numpy.minimum(a, b), a < b]),
+        'signed_mul8_full': ([('signed', a, 8, True), ('signed', b, 8, True)],
+                             lambda ev, a, b: [integer.mul(ev, a, b, full=True)], [a * b]),
+        'mux_inputs4': ([('mux', m, 4, True), ('mux', n, 4, True), ('signed', s, 4, True)], mux,
+                        [m, m == m, m == n, m == s, m * n, wrap(m + n, 4),
+                         m_bits.any(axis=1), m_bits.all(axis=1)]),
+        'weighted_sum_select': ([('signed', x, 4, True), ('boolean', y, 4, False)], weighted,
+                                [score, numpy.maximum(score, 0)]),
+        'sum_of_eight8_compare': ([('signed', eight, 8, False), ('signed', other, 11, False)], totals,
+                                  [total, total >= 1000, numpy.maximum(total, other)]),
+        'flags16': ([('signed', flags, None, False)],
+                    lambda ev, x: [integer.count_ones(ev, x, 1), integer.any_of(ev, x, 1), integer.all_of(ev, x, 1)],
+                    [flags.sum(axis=1), flags.any(axis=1), flags.all(axis=1)]),
     }
+
+
+def _encode_operand(operand, encrypt_bits):
+    kind, values, bit_width, signed = operand
+    bits = values if bit_width is None else integer._split_integers(values, bit_width, signed)
+    return replace(encrypt_bits(bits, kind), l1_norm=2 if kind == 'mux' else 1,
+                   bit_width=bit_width, signed=signed)
+
+
+def _run_exact(operands, circuit, degree, rotation_widths=(1, 0)):
+    ev = TraceEvaluator(degree)
+    ev._rotation_widths = lambda: rotation_widths
+    inputs = [_encode_operand(operand, lambda bits, kind: ev.encrypt_bits(
+        bits, encoding='boolean' if kind == 'mux' else kind)) for operand in operands]
+    return ev, inputs, circuit(ev, *inputs)
+
+
+def _check_circuit(ctx, secret_key, cloud_key, operands, circuit, expected):
+    """Run a circuit and compare every phase with an exact evaluation of the same circuit."""
+    ev, vm = ctx.make_integer_evaluator(cloud_key), ctx.make_virtual_machine(cloud_key)
+    exact, exact_inputs, exact_results = _run_exact(
+        operands, circuit, ev.polynomial_degree, ev._rotation_widths())
+
+    def encrypt_bits(bits, kind):
+        if kind != 'mux':
+            return integer.encrypt_signed_bits(ctx.thread, ctx.rng, secret_key, bits, encoding=kind)
+        condition = numpy.random.default_rng(bits.size).integers(0, 2, bits.shape).astype(bool)
+        # The branch that the gate does not select holds the wrong bit.
+        ciphertext = vm.gate_mux(*(
+            ctx.encrypt(secret_key, value) for value in (condition, bits == condition, bits != condition)))
+        return integer.BitArray.from_boolean_ciphertext(ciphertext, l1_norm=2)
+
+    def errors_of(ciphertext, centers):
+        return [part.ravel() for part in _phase_errors(ctx.thread, secret_key, ciphertext, centers)]
+
+    def summary(parts):
+        return _bit_statistics(*map(numpy.concatenate, zip(*parts)))
+
+    inputs = [_encode_operand(operand, encrypt_bits) for operand in operands]
+    trace, before, bootstraps = iter(exact.trace), defaultdict(list), []
+    submit = ev.pbs_wave
+
+    def pbs_wave(items):
+        results = submit(items)
+        for (expr, lut), result in zip(items, results):
+            centers, l1_norm, radius, exact_lut, output = next(trace)
+            if (expr.l1_norm, lut) != (l1_norm, exact_lut):
+                raise RuntimeError('The GPU and the exact evaluator ran different circuits')
+            before[l1_norm, radius].append((
+                errors_of(expr.data, centers)[0],
+                _ms_errors(secret_key, expr.data, centers, ev.polynomial_degree).ravel()))
+            bootstraps.append(errors_of(result.to_lwe(), output))
+        return results
+
+    ev.pbs_wave = pbs_wave
+    results = circuit(ev, *inputs)
+    del ev.pbs_wave
+    if next(trace, None) is not None:
+        raise RuntimeError('The GPU and the exact evaluator ran different circuits')
+
+    int_failures = 0
+    for result, plain, want in zip(results, exact_results, expected, strict=True):
+        decrypt = ctx.decrypt if result.bit_width is None else ctx.decrypt_integer
+        check = exact.decrypt_bits if result.bit_width is None else exact.decrypt_integer
+        if not numpy.array_equal(check(plain), want):
+            raise RuntimeError('The exact evaluation of the circuit is wrong')
+        int_failures += int(numpy.count_nonzero(decrypt(secret_key, result) != want))
+    record = {
+        'int_failures': int_failures,
+        **summary(errors_of(x.to_lwe(), plain.data) for x, plain in zip(results, exact_results)),
+        'bootstraps': summary(bootstraps),
+        'before_bootstrap': {},
+    }
+    for (l1_norm, radius), parts in sorted(before.items()):
+        lwe, switched = map(numpy.concatenate, zip(*parts))
+        record['before_bootstrap'][f'l1={l1_norm} radius={radius:.4f}'] = {
+            'count': int(lwe.size), **_statistics(lwe, 'lwe_'), **_statistics(switched, 'ms_'),
+            'max_ms_error_over_radius': float(numpy.abs(switched).max() / radius)}
+    mux = [errors_of(x.to_lwe(), plain.data) for operand, x, plain in zip(operands, inputs, exact_inputs)
+           if operand[0] == 'mux']
+    if mux:
+        record['mux_outputs'] = summary(mux)
+    return record
+
+
+def _check_primitives(ctx, sk, ck, extracted_key, np_rng, samples):
+    """Measure single bootstraps, full adders and mixed forms. ``extracted_key`` is the TLWE key."""
+    from veyl_tfhe.bootstrap import bootstrap_lut
+    from veyl_tfhe.integer import (
+        Encoding, QUARTER_T32, SIGNED_THETA, decrypt_signed_phases, encrypt_signed_bits, signed_sign_lut)
+    from veyl_tfhe.lwe import LweSampleArray
+
+    thr, params, rec = ctx.thread, ck.params, {}
+    degree = params.tgsw_params.tlwe_params.polynomial_degree
+    ev = ctx.make_integer_evaluator(ck)
+
+    # 0. Coeff-0 pre-KS (no_keyswitch=True) vs post-KS noise model check.
+    x_v = np_rng.integers(0, 2, size=samples, dtype=numpy.bool_)
+    x_ct = encrypt_signed_bits(thr, ctx.rng, sk, x_v, encoding=Encoding.SIGNED)
+    sign_tv = signed_sign_lut(degree, Encoding.SIGNED)
+    ext_out = LweSampleArray.empty(
+        thr, params.tgsw_params.tlwe_params.extracted_lweparams, x_ct.shape)
+    bootstrap_lut(
+        thr, ext_out, ck.bootstrap_key, ck.keyswitch_key,
+        sign_tv, x_ct.to_lwe(), no_keyswitch=True)
+    thr.synchronize()
+    ext_phases = lwe_decrypt(thr, ext_out, extracted_key)
+    rec['coeff0_pre_ks'] = _summarize_signed_phase(ext_phases, x_v, Encoding.SIGNED)
+
+    # 1. Fresh -> PBS -> post-KS (single PBS).
+    (x1_ct,) = ev.pbs_wave([(ev.linear_comb([(1, x_ct)]), 'sign_s')])
+    thr.synchronize()
+    rec['fresh_pbs_post_ks'] = _summarize_signed_phase(
+        decrypt_signed_phases(thr, sk, x1_ct), x_v, Encoding.SIGNED)
+
+    # 2. Chained depth 4.
+    cur = x1_ct
+    for _ in range(3):
+        (cur,) = ev.pbs_wave([(ev.linear_comb([(1, cur)]), 'sign_s')])
+    thr.synchronize()
+    rec['chain_depth4'] = _summarize_signed_phase(
+        decrypt_signed_phases(thr, sk, cur), x_v, Encoding.SIGNED)
+
+    # Independent chained signed bits a, b, c.
+    a_v = np_rng.integers(0, 2, size=samples, dtype=numpy.bool_)
+    b_v = np_rng.integers(0, 2, size=samples, dtype=numpy.bool_)
+    c_v = np_rng.integers(0, 2, size=samples, dtype=numpy.bool_)
+    a1, b1, c1 = ev.pbs_wave([
+        (ev.linear_comb([(1, encrypt_signed_bits(thr, ctx.rng, sk, a_v))]), 'sign_s'),
+        (ev.linear_comb([(1, encrypt_signed_bits(thr, ctx.rng, sk, b_v))]), 'sign_s'),
+        (ev.linear_comb([(1, encrypt_signed_bits(thr, ctx.rng, sk, c_v))]), 'sign_s'),
+    ])
+
+    # 3. 3-input independent full adder (a + b + c, gain 9).
+    fa_expr = ev.linear_comb([(1, a1), (1, b1), (1, c1)])
+    fa_centers = (
+        (2 * (a_v.astype(numpy.int64) + b_v.astype(numpy.int64) + c_v.astype(numpy.int64)) - 3)
+        * SIGNED_THETA
+    ).astype(numpy.int32)
+    fa_pre_lwe = _statistics(_phase_errors(thr, sk, fa_expr.data, fa_centers)[0], 'lwe_')
+    fa_pre_ms = _statistics(_ms_errors(sk, fa_expr.data, fa_centers, degree), 'ms_')
+    s_out, c_out = ev.pbs_wave([(fa_expr, 'parity_s'), (fa_expr, 'sign_s')])
+    thr.synchronize()
+    want_s = a_v ^ b_v ^ c_v
+    want_c = (a_v.astype(numpy.int64) + b_v.astype(numpy.int64) + c_v.astype(numpy.int64)) >= 2
+    rec['fa_3in_indep'] = {
+        **fa_pre_lwe,
+        **fa_pre_ms,
+        'sum': _summarize_signed_phase(
+            decrypt_signed_phases(thr, sk, s_out), want_s, Encoding.SIGNED),
+        'carry': _summarize_signed_phase(
+            decrypt_signed_phases(thr, sk, c_out), want_c, Encoding.SIGNED),
+    }
+
+    # 4. 3-input correlated full adder: sum(fa) + carry(fa) + c1.
+    corr_expr = ev.linear_comb([(1, s_out), (1, c_out), (1, c1)])
+    corr_centers = (
+        (2 * (want_s.astype(numpy.int64) + want_c.astype(numpy.int64) + c_v.astype(numpy.int64)) - 3)
+        * SIGNED_THETA
+    ).astype(numpy.int32)
+    corr_pre_lwe = _statistics(_phase_errors(thr, sk, corr_expr.data, corr_centers)[0], 'lwe_')
+    corr_pre_ms = _statistics(_ms_errors(sk, corr_expr.data, corr_centers, degree), 'ms_')
+    cs_out, cc_out = ev.pbs_wave([(corr_expr, 'parity_s'), (corr_expr, 'sign_s')])
+    thr.synchronize()
+    rec['fa_3in_corr'] = {
+        **corr_pre_lwe,
+        **corr_pre_ms,
+        'sum': _summarize_signed_phase(
+            decrypt_signed_phases(thr, sk, cs_out),
+            want_s ^ want_c ^ c_v, Encoding.SIGNED),
+        'carry': _summarize_signed_phase(
+            decrypt_signed_phases(thr, sk, cc_out),
+            (want_s.astype(numpy.int64) + want_c.astype(numpy.int64) + c_v.astype(numpy.int64)) >= 2,
+            Encoding.SIGNED),
+    }
+
+    # 5. Mixed-amplitude (2*a_B + 3*b_S + 1/4) and (-(2*a_B + 2*b_B + 3*c_S)).
+    ab_ct = encrypt_signed_bits(thr, ctx.rng, sk, a_v, encoding=Encoding.BOOLEAN)
+    bb_ct = encrypt_signed_bits(thr, ctx.rng, sk, b_v, encoding=Encoding.BOOLEAN)
+    ab1, bb1 = ev.pbs_wave([
+        (ev.linear_comb([(1, ab_ct)], decision_radius=0.125), 'sign_b'),
+        (ev.linear_comb([(1, bb_ct)], decision_radius=0.125), 'sign_b'),
+    ])
+    mxor_expr = ev.linear_comb(
+        [(2, ab1), (3, b1)], constant_t32=QUARTER_T32, decision_radius=0.25)
+    msum_expr = ev.linear_comb(
+        [(-2, ab1), (-2, bb1), (-3, c1)], decision_radius=0.25)
+    mxor_out, msum_out = ev.pbs_wave([(mxor_expr, 'sign_s'), (msum_expr, 'sign_s')])
+    thr.synchronize()
+    rec['mixed_xor_2B_3S'] = _summarize_signed_phase(
+        decrypt_signed_phases(thr, sk, mxor_out), a_v ^ b_v, Encoding.SIGNED)
+    rec['mixed_sum_2B_2B_3S'] = _summarize_signed_phase(
+        decrypt_signed_phases(thr, sk, msum_out), a_v ^ b_v ^ c_v, Encoding.SIGNED)
+    return rec
+
+
+def _write_json(path, value):
+    """Replace a file as a whole, so a stopped run leaves no partial file."""
+    partial = path.with_suffix('.partial')
+    partial.write_text(json.dumps(value, indent=2, allow_nan=False) + '\n')
+    os.replace(partial, path)
+
+
+def _integer_keys(ctx, params, path):
+    """Return the secret, cloud and TLWE keys of one key set. A later part loads them again."""
+    from veyl_tfhe.bootstrap import BootstrapKey
+    from veyl_tfhe.lwe import LweKey, LweKeyswitchKey
+    from veyl_tfhe.tgsw import TGswKey
+
+    if path.exists():
+        with path.open('rb') as file:
+            return ctx.load_secret_key(file), ctx.load_cloud_key(file), LweKey.load(file, ctx.thread)
+    # Generate the keys explicitly to keep the TGSW key for the probe before the key switch.
+    secret_key = veyl_tfhe.VeylSecretKey.from_rng(ctx.thread, params, ctx.rng)
+    tgsw_key = TGswKey.from_rng(ctx.thread, params.tgsw_params, ctx.rng)
+    cloud_key = veyl_tfhe.VeylCloudKey(
+        params, BootstrapKey.from_rng(ctx.thread, ctx.rng, secret_key.lwe_key, tgsw_key),
+        LweKeyswitchKey.from_tgsw_key(
+            ctx.thread, ctx.rng, params.ks_decomp_length, secret_key.lwe_key, tgsw_key))
+    ctx._retain_nvidia_backend(cloud_key)
+    extracted_key = LweKey.from_tlwe_key(
+        params.tgsw_params.tlwe_params.extracted_lweparams, tgsw_key.tlwe_key)
+    partial = path.with_suffix('.partial')
+    with partial.open('wb') as file:
+        for key in (secret_key, cloud_key, extracted_key):
+            key.dump(file)
+    os.replace(partial, path)
+    return secret_key, cloud_key, extracted_key
+
+
+def _source_state():
+    sources = sorted((ROOT / 'veyl_tfhe').rglob('*.py')) + [
+        Path(__file__).resolve(), ROOT / 'benchmarks' / 'estimate_noise.py']
+    return {
+        'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True, cwd=ROOT).strip(),
+        'source_dirty': bool(subprocess.check_output(
+            ['git', 'status', '--porcelain'], text=True, cwd=ROOT).strip()),
+        'source_files_sha256': {
+            str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sources},
+    }
+
+
+PART_SAMPLES = 16  # samples of one saved measurement, a few seconds of work
 
 
 def check_integer(args):
-    from veyl_tfhe.bootstrap import BootstrapKey, bootstrap_lut
-    from veyl_tfhe.integer import (
-        Encoding,
-        QUARTER_T32,
-        SIGNED_THETA,
-        add_uint,
-        decrypt_signed_phases,
-        decrypt_signed_uint,
-        encrypt_signed_bits,
-        encrypt_signed_uint,
-        mul_uint,
-        signed_sign_lut,
-    )
-    from veyl_tfhe.lwe import LweKey, LweKeyswitchKey, LweSampleArray, lwe_decrypt
-    from veyl_tfhe.tgsw import TGswKey, _nvidia_tgsw_backend
-
+    """Measure the parts that are still missing. Return the report, or None if time runs out."""
     params = veyl_tfhe.VeylParameters(security_profile=args.security_profile)
-    degree = params.tgsw_params.tlwe_params.polynomial_degree
-    full_budget = noise_budget(params)
-    s_budget = signed_integer_noise_budget(params)
-    b_proxy = full_budget['bootstrap_variance_proxy']
-    k_proxy = full_budget['keyswitch_variance_proxy']
-    v_out = s_budget['single_pbs_output_variance_proxy']
-    m_proxy = full_budget['modulus_switch_variance_proxy']
-    signed_gain9_log2 = s_budget['per_pbs_conditional_log2_failure_upper_bound']['signed_gain9_3input']
+    folder = args.output.with_suffix('.parts')
+    folder.mkdir(parents=True, exist_ok=True)
+    settings = {
+        **_source_state(), 'security_profile': args.security_profile, 'profile': args.security_profile,
+        'parameters': parameter_summary(params), 'seed': args.seed, 'keys': args.keys,
+        'samples_per_key': args.samples}
+    settings_path = folder / 'settings.json'
+    if not settings_path.exists():
+        _write_json(settings_path, settings)
+    elif json.loads(settings_path.read_text()) != settings:
+        raise SystemExit(f'{folder} belongs to other code or settings. Use another --output.')
 
-    print(
-        f"profile={args.security_profile} keys={args.keys} samples={args.samples} "
-        f"B={b_proxy:.3e} K={k_proxy:.3e} V_out={v_out:.3e} M={m_proxy:.3e} "
-        f"signed_gain9_log2={signed_gain9_log2:.2f}",
-        flush=True,
-    )
+    def part_path(key, first, name):
+        return folder / f'key{key}-{first}-{name}.json'
+
+    names = ['primitives', *_integer_cases(numpy.random.default_rng(0), 4)]
+    parts = [(key, first, name) for key in range(args.keys)
+             for first in range(0, args.samples, PART_SAMPLES) for name in names]
+    seconds = [json.loads(part_path(*part).read_text())['seconds']
+               for part in parts if part_path(*part).exists()]
+    print(f'{len(seconds)} of {len(parts)} parts are in {folder}', flush=True)
+    measured = 0
+    for key in range(args.keys):
+        missing = [part for part in parts if part[0] == key and not part_path(*part).exists()]
+        key_path = folder / f'key{key}.bin'
+        if missing:
+            with veyl_tfhe.Context(
+                    api='NVIDIA', rng=veyl_tfhe.SecureRNG(), enable_memory_pool=False) as ctx:
+                plan = ctx.plan_cuda_fullstack(
+                    parameters=params, batch_size=PART_SAMPLES, reserved_memory_mb=512)
+                if not plan.can_build_keys or not plan.fits_requested_batch:
+                    raise RuntimeError('Memory plan rejected the integer noise check')
+                keys = _integer_keys(ctx, params, key_path)
+                for _, first, name in missing:
+                    # Stop while the slowest part, or 5 seconds, still fits.
+                    needed = args.pause + max([5.0, *seconds])
+                    if args.max_seconds and measured and (
+                            time.perf_counter() - _START + needed > args.max_seconds):
+                        print(f'{len(seconds)} of {len(parts)} parts are done. '
+                              'Run the same command again.', flush=True)
+                        return None
+                    if measured:
+                        time.sleep(args.pause)
+                    seconds.append(_measure_part(
+                        ctx, keys, args.seed, key, first, name, min(PART_SAMPLES, args.samples - first),
+                        part_path(key, first, name)))
+                    measured += 1
+                del keys
+            veyl_tfhe.clear_nvidia_caches(free_cupy_pool=True)
+        key_path.unlink(missing_ok=True)
+    return _integer_report(params, settings, [
+        (key, name, json.loads(part_path(key, first, name).read_text())) for key, first, name in parts])
+
+
+def _measure_part(ctx, keys, seed, key, first, name, samples, path):
+    from veyl_tfhe.tgsw import _nvidia_tgsw_backend
+
+    start = time.perf_counter()
+    secret_key, cloud_key, extracted_key = keys
+    rng = numpy.random.default_rng([seed, key, first])
+    if name == 'primitives':
+        record = _check_primitives(ctx, secret_key, cloud_key, extracted_key, rng, samples)
+    else:
+        record = {name: _check_circuit(ctx, secret_key, cloud_key, *_integer_cases(rng, samples)[name])}
+    device = ctx.thread.device_id
+    diagnostics = _nvidia_tgsw_backend(cloud_key.params.tgsw_params, device_id=device).diagnostics()
+    seconds = time.perf_counter() - start
+    _write_json(path, {
+        'samples': samples, 'seconds': round(seconds, 2), 'variant': diagnostics['last_blind_rotate_variant'],
+        'device': str(veyl_tfhe.find_devices()[device]), 'patterns': record})
+    print(f"key={key} samples={first}-{first + samples - 1} {name} seconds={seconds:.1f} "
+          f"bit_failures={_total(record, 'failures')} int_failures={_total(record, 'int_failures')}", flush=True)
+    return seconds
+
+
+def _integer_report(params, settings, parts):
+    budget, signed_budget = noise_budget(params), signed_integer_noise_budget(params)
+    bootstrap, keyswitch = budget['bootstrap_variance_proxy'], budget['keyswitch_variance_proxy']
+    output = signed_budget['single_pbs_output_variance_proxy']
+    modulus_switch = budget['modulus_switch_variance_proxy']
 
     per_key = []
-    observed_variant = None
-    t_start = time.perf_counter()
+    for key in range(settings['keys']):
+        patterns = {}
+        for name in dict.fromkeys(name for _, name, _ in parts):
+            chosen = [part for number, part_name, part in parts if (number, part_name) == (key, name)]
+            patterns.update(_merge([part['patterns'] for part in chosen], [part['samples'] for part in chosen]))
+        per_key.append({
+            'key_idx': key,
+            'elapsed_s': round(sum(part['seconds'] for number, _, part in parts if number == key), 2),
+            'patterns': patterns})
 
-    for key_idx in range(args.keys):
-        t0 = time.perf_counter()
-        seed = args.seed + 1000 * key_idx
-        np_rng = numpy.random.default_rng(seed)
+    def mean_square(pattern, name='mean_square'):
+        return float(numpy.mean([entry['patterns'][pattern][name] for entry in per_key]))
 
-        with veyl_tfhe.Context(
-                api='NVIDIA', rng=veyl_tfhe.SecureRNG(), enable_memory_pool=False) as ctx:
-            plan = ctx.plan_cuda_fullstack(
-                parameters=params, batch_size=args.samples, reserved_memory_mb=512)
-            if not plan.can_build_keys or not plan.fits_requested_batch:
-                raise RuntimeError(
-                    f'Memory plan rejected integer noise check at degree {degree}, samples={args.samples}')
-
-            # Generate keys explicitly so we retain TGswKey for the pre-KS coeff-0 probe.
-            sk = veyl_tfhe.VeylSecretKey.from_rng(ctx.thread, params, ctx.rng)
-            tgsw_key = TGswKey.from_rng(ctx.thread, params.tgsw_params, ctx.rng)
-            bk = BootstrapKey.from_rng(ctx.thread, ctx.rng, sk.lwe_key, tgsw_key)
-            ks = LweKeyswitchKey.from_tgsw_key(
-                ctx.thread, ctx.rng, params.ks_decomp_length, sk.lwe_key, tgsw_key)
-            ck = veyl_tfhe.VeylCloudKey(params, bk, ks)
-            ctx._retain_nvidia_backend(ck)
-            extracted_key = LweKey.from_tlwe_key(
-                params.tgsw_params.tlwe_params.extracted_lweparams, tgsw_key.tlwe_key)
-
-            ev = ctx.make_integer_evaluator(ck)
-            rec = {}
-
-            # 0. Coeff-0 pre-KS (no_keyswitch=True) vs post-KS noise model check.
-            x_v = np_rng.integers(0, 2, size=(args.samples,), dtype=numpy.bool_)
-            x_ct = encrypt_signed_bits(ctx.thread, ctx.rng, sk, x_v, encoding=Encoding.SIGNED)
-            sign_tv = signed_sign_lut(degree, Encoding.SIGNED)
-            ext_out = LweSampleArray.empty(
-                ctx.thread, params.tgsw_params.tlwe_params.extracted_lweparams, x_ct.shape)
-            bootstrap_lut(
-                ctx.thread, ext_out, ck.bootstrap_key, ck.keyswitch_key,
-                sign_tv, x_ct.to_lwe(), no_keyswitch=True)
-            ctx.thread.synchronize()
-            ext_phases = lwe_decrypt(ctx.thread, ext_out, extracted_key)
-            rec['coeff0_pre_ks'] = _summarize_signed_phase(ext_phases, x_v, Encoding.SIGNED)
-
-            # 1. Fresh -> PBS -> post-KS (single PBS).
-            (x1_ct,) = ev.pbs_wave([(ev.linear_comb([(1, x_ct)]), 'sign_s')])
-            ctx.thread.synchronize()
-            rec['fresh_pbs_post_ks'] = _summarize_signed_phase(
-                decrypt_signed_phases(ctx.thread, sk, x1_ct), x_v, Encoding.SIGNED)
-
-            # 2. Chained depth 4.
-            cur = x1_ct
-            for _ in range(3):
-                (cur,) = ev.pbs_wave([(ev.linear_comb([(1, cur)]), 'sign_s')])
-            ctx.thread.synchronize()
-            rec['chain_depth4'] = _summarize_signed_phase(
-                decrypt_signed_phases(ctx.thread, sk, cur), x_v, Encoding.SIGNED)
-
-            # Independent chained signed bits a, b, c.
-            a_v = np_rng.integers(0, 2, size=(args.samples,), dtype=numpy.bool_)
-            b_v = np_rng.integers(0, 2, size=(args.samples,), dtype=numpy.bool_)
-            c_v = np_rng.integers(0, 2, size=(args.samples,), dtype=numpy.bool_)
-            a1, b1, c1 = ev.pbs_wave([
-                (ev.linear_comb([(1, encrypt_signed_bits(ctx.thread, ctx.rng, sk, a_v))]), 'sign_s'),
-                (ev.linear_comb([(1, encrypt_signed_bits(ctx.thread, ctx.rng, sk, b_v))]), 'sign_s'),
-                (ev.linear_comb([(1, encrypt_signed_bits(ctx.thread, ctx.rng, sk, c_v))]), 'sign_s'),
-            ])
-
-            # 3. 3-input independent full adder (a + b + c, gain 9).
-            fa_expr = ev.linear_comb([(1, a1), (1, b1), (1, c1)])
-            fa_centers = (
-                (2 * (a_v.astype(numpy.int64) + b_v.astype(numpy.int64) + c_v.astype(numpy.int64)) - 3)
-                * SIGNED_THETA
-            ).astype(numpy.int32)
-            fa_pre_lwe = _measure_lwe_error_against_centers(ctx.thread, sk, fa_expr.data, fa_centers)
-            fa_pre_ms = _measure_ms_error(sk, fa_expr.data, fa_centers, degree)
-            s_out, c_out = ev.pbs_wave([(fa_expr, 'parity_s'), (fa_expr, 'sign_s')])
-            ctx.thread.synchronize()
-            want_s = a_v ^ b_v ^ c_v
-            want_c = (a_v.astype(numpy.int64) + b_v.astype(numpy.int64) + c_v.astype(numpy.int64)) >= 2
-            rec['fa_3in_indep'] = {
-                **fa_pre_lwe,
-                **fa_pre_ms,
-                'sum': _summarize_signed_phase(
-                    decrypt_signed_phases(ctx.thread, sk, s_out), want_s, Encoding.SIGNED),
-                'carry': _summarize_signed_phase(
-                    decrypt_signed_phases(ctx.thread, sk, c_out), want_c, Encoding.SIGNED),
-            }
-
-            # 4. 3-input correlated full adder: sum(fa) + carry(fa) + c1.
-            corr_expr = ev.linear_comb([(1, s_out), (1, c_out), (1, c1)])
-            corr_centers = (
-                (2 * (want_s.astype(numpy.int64) + want_c.astype(numpy.int64) + c_v.astype(numpy.int64)) - 3)
-                * SIGNED_THETA
-            ).astype(numpy.int32)
-            corr_pre_lwe = _measure_lwe_error_against_centers(
-                ctx.thread, sk, corr_expr.data, corr_centers)
-            corr_pre_ms = _measure_ms_error(sk, corr_expr.data, corr_centers, degree)
-            cs_out, cc_out = ev.pbs_wave([(corr_expr, 'parity_s'), (corr_expr, 'sign_s')])
-            ctx.thread.synchronize()
-            rec['fa_3in_corr'] = {
-                **corr_pre_lwe,
-                **corr_pre_ms,
-                'sum': _summarize_signed_phase(
-                    decrypt_signed_phases(ctx.thread, sk, cs_out),
-                    want_s ^ want_c ^ c_v, Encoding.SIGNED),
-                'carry': _summarize_signed_phase(
-                    decrypt_signed_phases(ctx.thread, sk, cc_out),
-                    (want_s.astype(numpy.int64) + want_c.astype(numpy.int64) + c_v.astype(numpy.int64)) >= 2,
-                    Encoding.SIGNED),
-            }
-
-            # 5. Mixed-amplitude (2*a_B + 3*b_S + 1/4) and (-(2*a_B + 2*b_B + 3*c_S)).
-            ab_ct = encrypt_signed_bits(ctx.thread, ctx.rng, sk, a_v, encoding=Encoding.BOOLEAN)
-            bb_ct = encrypt_signed_bits(ctx.thread, ctx.rng, sk, b_v, encoding=Encoding.BOOLEAN)
-            ab1, bb1 = ev.pbs_wave([
-                (ev.linear_comb([(1, ab_ct)], decision_radius=0.125), 'sign_b'),
-                (ev.linear_comb([(1, bb_ct)], decision_radius=0.125), 'sign_b'),
-            ])
-            mxor_expr = ev.linear_comb(
-                [(2, ab1), (3, b1)], constant_t32=QUARTER_T32, decision_radius=0.25)
-            msum_expr = ev.linear_comb(
-                [(-2, ab1), (-2, bb1), (-3, c1)], decision_radius=0.25)
-            mxor_out, msum_out = ev.pbs_wave([(mxor_expr, 'sign_s'), (msum_expr, 'sign_s')])
-            ctx.thread.synchronize()
-            rec['mixed_xor_2B_3S'] = _summarize_signed_phase(
-                decrypt_signed_phases(ctx.thread, sk, mxor_out), a_v ^ b_v, Encoding.SIGNED)
-            rec['mixed_sum_2B_2B_3S'] = _summarize_signed_phase(
-                decrypt_signed_phases(ctx.thread, sk, msum_out), a_v ^ b_v ^ c_v, Encoding.SIGNED)
-
-            # 6. Full 8-bit add and full 8x8 Dadda multiply end-to-end.
-            u8 = np_rng.integers(0, 256, size=(args.samples,), dtype=numpy.int64)
-            v8 = np_rng.integers(0, 256, size=(args.samples,), dtype=numpy.int64)
-            u_ct = encrypt_signed_uint(ctx.thread, ctx.rng, sk, u8, 8)
-            v_ct = encrypt_signed_uint(ctx.thread, ctx.rng, sk, v8, 8)
-            add_ct = add_uint(ev, u_ct, v_ct)
-            mul_ct = mul_uint(ev, u_ct, v_ct, full=True, mode='dadda')
-            ctx.thread.synchronize()
-            add_dec = decrypt_signed_uint(ctx.thread, sk, add_ct)
-            mul_dec = decrypt_signed_uint(ctx.thread, sk, mul_ct)
-            rec['add8_e2e'] = {
-                'int_failures': int(numpy.count_nonzero(add_dec != ((u8 + v8) & 0xFF))),
-                **_summarize_signed_phase(
-                    decrypt_signed_phases(ctx.thread, sk, add_ct),
-                    (((((u8 + v8) & 0xFF)[:, None] >> numpy.arange(8)) & 1) != 0),
-                    Encoding.SIGNED),
-            }
-            rec['mul8_full_dadda_e2e'] = {
-                'int_failures': int(numpy.count_nonzero(mul_dec != (u8 * v8))),
-                **_summarize_signed_phase(
-                    decrypt_signed_phases(ctx.thread, sk, mul_ct),
-                    ((((u8 * v8)[:, None] >> numpy.arange(16)) & 1) != 0),
-                    Encoding.SIGNED),
-            }
-
-            diag = _nvidia_tgsw_backend(params.tgsw_params, device_id=ctx.thread.device_id).diagnostics()
-            observed_variant = diag['last_blind_rotate_variant']
-
-        veyl_tfhe.clear_nvidia_caches(free_cupy_pool=True)
-        dt = time.perf_counter() - t0
-        per_key.append({'key_idx': key_idx, 'seed': seed, 'elapsed_s': round(dt, 2), 'patterns': rec})
-        print(
-            f"key={key_idx + 1}/{args.keys} elapsed_s={dt:.1f} "
-            f"coeff0_msq={rec['coeff0_pre_ks']['mean_square']:.2e} "
-            f"post_ks_msq={rec['fresh_pbs_post_ks']['mean_square']:.2e} "
-            f"fa_indep_msq={rec['fa_3in_indep']['lwe_mean_square']:.2e} "
-            f"add8_fails={rec['add8_e2e']['int_failures']} "
-            f"mul8_fails={rec['mul8_full_dadda_e2e']['int_failures']}",
-            flush=True,
-        )
-
-    coeff0_msq = float(numpy.mean([k['patterns']['coeff0_pre_ks']['mean_square'] for k in per_key]))
-    post_ks_msq = float(numpy.mean([k['patterns']['fresh_pbs_post_ks']['mean_square'] for k in per_key]))
-    fa_indep_lwe = float(numpy.mean([k['patterns']['fa_3in_indep']['lwe_mean_square'] for k in per_key]))
-    fa_corr_lwe = float(numpy.mean([k['patterns']['fa_3in_corr']['lwe_mean_square'] for k in per_key]))
-    total_failures = sum(
-        k['patterns']['coeff0_pre_ks']['failures']
-        + k['patterns']['fresh_pbs_post_ks']['failures']
-        + k['patterns']['chain_depth4']['failures']
-        + k['patterns']['fa_3in_indep']['sum']['failures']
-        + k['patterns']['fa_3in_indep']['carry']['failures']
-        + k['patterns']['fa_3in_corr']['sum']['failures']
-        + k['patterns']['fa_3in_corr']['carry']['failures']
-        + k['patterns']['mixed_xor_2B_3S']['failures']
-        + k['patterns']['mixed_sum_2B_2B_3S']['failures']
-        + k['patterns']['add8_e2e']['failures']
-        + k['patterns']['mul8_full_dadda_e2e']['failures']
-        for k in per_key
-    )
-    sources = sorted((ROOT / 'veyl_tfhe').rglob('*.py')) + [
-        Path(__file__).resolve(), ROOT / 'benchmarks' / 'estimate_noise.py',
-    ]
-    summary = {
+    circuits = [pattern for entry in per_key for pattern in entry['patterns'].values()
+                if 'before_bootstrap' in pattern]
+    classes = defaultdict(list)
+    for circuit in circuits:
+        for name, record in circuit['before_bootstrap'].items():
+            classes[name].append(record)
+    before = {}
+    for name, records in sorted(classes.items()):
+        record = _merge(records, [1] * len(records))
+        gain = int(name.split()[0].removeprefix('l1='))**2
+        if gain:  # noiseless public inputs have no input noise
+            record['ratio_lwe_vs_model'] = record['lwe_mean_square'] / (gain * output)
+        record['ratio_ms_vs_model'] = record['ms_mean_square'] / (gain * output + modulus_switch)
+        before[name] = record
+    bootstraps = _merge([circuit['bootstraps'] for circuit in circuits], [1] * len(circuits))
+    mux = _merge([circuit['mux_outputs'] for circuit in circuits if 'mux_outputs' in circuit], [1] * len(per_key))
+    coeff0, post_ks = mean_square('coeff0_pre_ks'), mean_square('fresh_pbs_post_ks')
+    independent = mean_square('fa_3in_indep', 'lwe_mean_square')
+    correlated = mean_square('fa_3in_corr', 'lwe_mean_square')
+    return {
         'generated_at_utc': datetime.now(timezone.utc).isoformat(),
-        'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
-        'source_dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip()),
-        'source_files_sha256': {
-            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sources
-        },
-        'security_profile': args.security_profile,
-        'profile': args.security_profile,
-        'parameters': parameter_summary(params),
-        'rng': 'SecureRNG keys; seeded numpy plaintexts',
-        'seed': args.seed,
-        'keys': args.keys,
-        'samples_per_key': args.samples,
-        'elapsed_s': round(time.perf_counter() - t_start, 2),
-        'observed_variant': observed_variant,
-        'total_bit_failures': int(total_failures),
+        **settings,
+        'rng': 'SecureRNG keys; plaintexts from numpy default_rng([seed, key, first sample])',
+        'elapsed_s': round(sum(part['seconds'] for _, _, part in parts), 2),
+        'devices': sorted({part['device'] for _, _, part in parts}),
+        'observed_variants': sorted({part['variant'] for _, _, part in parts}),
+        'total_bit_failures': sum(_total(entry, 'failures') for entry in per_key),
+        'total_int_failures': sum(_total(entry, 'int_failures') for entry in per_key),
         'model': {
-            'B_proxy': b_proxy,
-            'K_proxy': k_proxy,
-            'V_out_proxy': v_out,
-            'M_proxy': m_proxy,
-            'signed_gain9_per_pbs_log2': signed_gain9_log2,
+            'B_proxy': bootstrap, 'K_proxy': keyswitch, 'V_out_proxy': output, 'M_proxy': modulus_switch,
+            'signed_gain9_per_pbs_log2':
+                signed_budget['per_pbs_conditional_log2_failure_upper_bound']['signed_gain9_3input'],
         },
         'empirical_vs_model': {
-            'coeff0_pre_ks_msq': coeff0_msq,
-            'ratio_coeff0_vs_B': coeff0_msq / b_proxy,
-            'post_ks_msq': post_ks_msq,
-            'ratio_post_ks_vs_V_out': post_ks_msq / v_out,
-            'fa_3in_indep_lwe_msq': fa_indep_lwe,
-            'ratio_fa_indep_vs_9V': fa_indep_lwe / (9.0 * v_out),
-            'fa_3in_corr_lwe_msq': fa_corr_lwe,
-            'ratio_fa_corr_vs_9V': fa_corr_lwe / (9.0 * v_out),
+            'coeff0_pre_ks_msq': coeff0, 'ratio_coeff0_vs_B': coeff0 / bootstrap,
+            'post_ks_msq': post_ks, 'ratio_post_ks_vs_V_out': post_ks / output,
+            'fa_3in_indep_lwe_msq': independent, 'ratio_fa_indep_vs_9V': independent / (9.0 * output),
+            'fa_3in_corr_lwe_msq': correlated, 'ratio_fa_corr_vs_9V': correlated / (9.0 * output),
+            'circuit_bootstraps': {
+                **bootstraps, 'ratio_vs_V_out': bootstraps['mean_square'] / output},
+            'mux_outputs': {**mux, 'ratio_vs_4B_plus_K': mux['mean_square'] / (4 * bootstrap + keyswitch)},
+            'before_circuit_bootstraps': before,
         },
         'note': (
             'Samples within each key share keys and evaluation keys. '
+            'total_bit_failures counts a wrong output bit of a circuit as a result and as a bootstrap. '
             'This is empirical evidence, not a failure-probability bound.'
         ),
         'per_key': per_key,
     }
-    print(
-        f"aggregate keys={args.keys} samples={args.samples} "
-        f"total_bit_failures={total_failures} "
-        f"coeff0_over_B={summary['empirical_vs_model']['ratio_coeff0_vs_B']:.3f} "
-        f"post_ks_over_V_out={summary['empirical_vs_model']['ratio_post_ks_vs_V_out']:.3f} "
-        f"fa_indep_over_9V={summary['empirical_vs_model']['ratio_fa_indep_vs_9V']:.3f} "
-        f"fa_corr_over_9V={summary['empirical_vs_model']['ratio_fa_corr_vs_9V']:.3f}",
-        flush=True,
-    )
-    return summary
 
 
 def _parse_args(argv=None):
@@ -487,6 +682,12 @@ def _parse_args(argv=None):
         '--seed', type=int, default=2026,
         help='random seed for synthetic plaintexts in --integer mode (default: 2026)')
     parser.add_argument(
+        '--max-seconds', type=float,
+        help='stop in --integer mode before this time since the start. The same command continues')
+    parser.add_argument(
+        '--pause', type=float, default=0.0,
+        help='seconds to cool between the parts in --integer mode (default: 0)')
+    parser.add_argument(
         '--output', type=Path,
         help='output JSON report path (default: artifacts/noise.json; artifacts/integer-128-noise.json with --integer)')
     args = parser.parse_args(argv)
@@ -505,10 +706,12 @@ def _parse_args(argv=None):
         args.output = Path('artifacts/integer-128-noise.json') if args.output is None else args.output
         if args.keys < 1 or args.samples < 1:
             parser.error('--keys and --samples must be positive')
+        if args.pause < 0:
+            parser.error('--pause must not be negative')
         return args
 
-    if args.samples is not None:
-        parser.error('--samples requires --integer')
+    if args.samples is not None or args.max_seconds is not None or args.pause:
+        parser.error('--samples, --max-seconds and --pause require --integer')
     args.keys = 2 if args.keys is None else args.keys
     args.output = Path('artifacts/noise.json') if args.output is None else args.output
     if args.keys < 1 or args.depth < 1 or args.batch_size < 4:
@@ -528,7 +731,8 @@ def main(argv=None):
     args = _parse_args(argv)
     if args.integer:
         report = check_integer(args)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
+        if report is None:
+            return
         args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
         print(f'Wrote {args.output}', flush=True)
         return
