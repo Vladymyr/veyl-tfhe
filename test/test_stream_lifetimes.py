@@ -546,27 +546,21 @@ def test_partial_workspace_eviction():
     backend._current_stream_key = lambda: owner
     stream = Stream()
     backend._full_key_coeffs = lambda *args: numpy.empty((8,))
-    backend._rotate_key = lambda *args: (_ for _ in ()).throw(ValueError('later launch rejected'))
-    destroyed = []
+    backend._rotate_key = lambda *a, **kw: (_ for _ in ()).throw(ValueError('later launch rejected'))
+    backend._monolithic_blind_rotate_variant = None
+    backend.params.bs_log2_base = 8
+    backend.params.offset = 0
+    destroyed, uses = [], []
     backend._destroy_workspace_graphs = destroyed.append
 
-    def factory(batch, *, slot, power_count):
-        cache = backend._blind_rotate_workspace_cache
-        ws = SimpleNamespace(accum_view=array((batch, 2, 8)), powers=array((batch, power_count)))
-        cache[(owner, batch, power_count, slot)] = ws
-        backend._touch_workspace_group(cache, (owner, batch, power_count))
-        return ws
+    def init(coeffs, *args, **kwargs):
+        stream.queue.append(lambda: uses.append(any(coeffs is w.accum_view for w in destroyed)))
 
-    backend._blind_rotate_workspace = factory
-    uses = []
-    xp = make_fake_cupy(stream_fn=lambda: stream)
-    with patch.object(tgsw, 'cupy', xp), (
-            patch.object(primitives, 'init_blind_rotate_accumulator_cuda',
-                         lambda coeffs, *a, **kw: stream.queue.append(
-                             lambda: uses.append(any(coeffs is w.accum_view for w in destroyed))))), (
+    backend._primitives = SimpleNamespace(modulus_switch_init_accum=init)
+    with patch.object(tgsw, 'cupy', make_fake_cupy(stream_fn=lambda: stream)), (
             patch.object(tgsw, 'record_stream_event', lambda s, event=None: s.record(event))):
         with pytest.raises(ValueError, match='later launch rejected'):
-            backend.blind_rotate_from_mu(1, array((4,)), array((4, 8)), object(), return_device=True)
+            backend.blind_rotate_from_lwe(array((4, 8)), array((4,)), object(), mu=1)
         assert len(stream.events) == 1 and backend._workspace_group_events
         add_group(backend, streams.StreamKey(0, 'stream', 102), 4)
         assert not destroyed and backend._retired_workspaces
@@ -576,8 +570,8 @@ def test_partial_workspace_eviction():
         assert len(destroyed) == 2
 
 
-@pytest.mark.parametrize("lookup", [False, True])
-def test_same_stream_host_overlap(lookup):
+@pytest.mark.parametrize('path', ['mu', 'lut', 'gate', 'fused', 'direct', 'strided'])
+def test_same_stream_host_overlap(path, monkeypatch):
     backend = new_backend()
     backend.params = SimpleNamespace(
         decomp_length=2, bs_log2_base=8, offset=0,
@@ -585,66 +579,88 @@ def test_same_stream_host_overlap(lookup):
     backend._use_monolithic_blind_rotate = True
     backend._monolithic_blind_rotate_variant = None
     backend._current_stream_key = lambda: streams.StreamKey(0, 'null', 0)
-    backend._full_key_coeffs = lambda *args: numpy.empty((8,))
-    backend._rotate_key = lambda workspaces, *args: workspaces[0]
+    backend._full_key_coeffs = lambda *args: array((8,))
     stream = Stream()
-    entered_extraction, b_attempted = Event(), Event()
+    entered, attempted = Event(), Event()
+    order, results, errors = [], [], []
 
     class SubmissionLock:
         lock = RLock()
 
         def __enter__(self):
             if current_thread().name == 'second-submitter':
-                b_attempted.set()
+                assert not self.lock.acquire(blocking=False)
+                attempted.set()
             self.lock.acquire()
 
         def __exit__(self, *exc):
             self.lock.release()
 
-    backend._workspace_lock = SubmissionLock()
-    a, b = (SimpleNamespace(shape_info=SimpleNamespace(shape=(4,))) for _ in range(2))
-    thr = SimpleNamespace(nvidia_backend=True)
-    key = SimpleNamespace(tgsw=SimpleNamespace(params=None), accum_params=SimpleNamespace(polynomial_degree=8))
-    results, errors = {}, []
+    def init(accum, *args, **kwargs):
+        value = int(args[-1][0]) if path == 'lut' else kwargs['mu']
+        order.append(('init', value))
+        stream.queue.append(lambda: accum.fill(value))
 
-    def queue_init(accum, *args, mu):
-        stream.queue.append(lambda: accum.fill(mu))
+    def consume(a, b):
+        value = order[-1][1]
+        if value == 11:
+            entered.set()
+            assert attempted.wait(2)
+            assert order == [('init', 11)]
+        order.append(('consume', value))
+        stream.queue.append(lambda: results.append(int(b[0])))
 
-    def queue_extraction(result, coeffs, *args):
-        if result is a:
-            entered_extraction.set()
-            assert b_attempted.wait(2)
-        stream.queue.append(lambda: results.update({id(result): coeffs[0, 0, 0]}))
+    def extract(a, b, accum, **kwargs):
+        if path == 'direct':
+            consume(a, accum[:, 0, 0])
+        else:
+            assert path not in ('strided', 'fused')
+            stream.queue.append(lambda: b.fill(accum[0, 0, 0]))
 
-    def submit(result, mu):
+    def rotate(workspaces, *args, extract_out, **kwargs):
+        backend._last_blind_rotate_extracted = path == 'fused'
+        if path == 'fused':
+            stream.queue.append(lambda: extract_out[1].fill(workspaces[0].accum_view[0, 0, 0]))
+        return workspaces[0]
+
+    def submit(value):
+        a, b = array((4, 8)), array((4,))
+        kwargs = dict(_consume_extracted=consume)
+        if path in ('direct', 'strided'):
+            target = SimpleNamespace(a=a, b=b if path == 'direct' else array((8,))[::2])
+            kwargs = dict(extract_target=target)
         try:
-            if lookup:
-                bootstrap._bootstrap_lut_from_phases(
-                    thr, result, key, None, numpy.full(8, mu), array((4,)), array((4, 8)), no_keyswitch=True)
+            if path == 'gate':
+                assert backend.blind_rotate_fused_gate(
+                    a, b, a, b, object(), result_shape=(4,), gate_constant=0,
+                    coefficients=(1, 1), mu=value, **kwargs)
             else:
-                bootstrap._bootstrap_from_phases(
-                    thr, result, key, None, mu, array((4,)), array((4, 8)), no_keyswitch=True)
+                kwargs.update({'test_vectors': [value] * 8} if path == 'lut' else {'mu': value})
+                backend.blind_rotate_from_lwe(a, b, object(), **kwargs)
         except Exception as exc:
             errors.append(exc)
 
-    with patch.object(tgsw, 'cupy', make_fake_cupy(stream_fn=lambda: stream)), (
-            patch.object(bootstrap, '_borrow_nvidia_tgsw_backend', return_value=nullcontext(backend))), (
-            patch.object(bootstrap, 'is_nvidia_transformed_sample_array', return_value=True)), (
-            patch.object(primitives, 'init_blind_rotate_accumulator_cuda', queue_init)), (
-            patch.object(primitives, 'init_blind_rotate_accumulator_lut_cuda',
-                         lambda acc, *args, **kw: queue_init(acc, mu=args[-1][0]))), (
-            patch.object(bootstrap, '_extract_lwe_coefficients', queue_extraction)), (
-            patch.object(tgsw, 'record_stream_event', lambda s, event=None: s.record(event))):
-        worker = Thread(target=submit, args=(a, 11), name='first-submitter')
-        worker.start()
-        assert entered_extraction.wait(2)
-        second = Thread(target=submit, args=(b, 22), name='second-submitter')
-        second.start()
-        second.join(timeout=3)
-        worker.join(timeout=3)
-    assert not errors and not worker.is_alive() and not second.is_alive()
+    backend._workspace_lock = SubmissionLock()
+    backend._rotate_key = rotate
+    backend._primitives = SimpleNamespace(
+        modulus_switch_init_accum=init, modulus_switch_init_accum_lut=init,
+        fused_gate_phases_init_accum=init, extract_lwe_from_tlwe=extract)
+    monkeypatch.setattr(tgsw, 'cupy', make_fake_cupy(stream_fn=lambda: stream))
+    monkeypatch.setattr(tgsw, 'record_stream_event', lambda s, event=None: s.record(event))
+    monkeypatch.setattr(tlwe, '_extract_lwe_coefficients',
+                        lambda target, accum, *args: consume(target.a, accum[:, 0, 0]))
+    first = Thread(target=submit, args=(11,))
+    second = Thread(target=submit, args=(22,), name='second-submitter')
+    first.start()
+    assert entered.wait(2), errors
+    second.start()
+    first.join(timeout=3)
+    second.join(timeout=3)
+    assert not errors and not first.is_alive() and not second.is_alive()
+    assert not results
     stream.drain()
-    assert results == {id(a): 11, id(b): 22}
+    assert order == [('init', 11), ('consume', 11), ('init', 22), ('consume', 22)]
+    assert results == [11, 22]
 
 
 def test_pool_finalizer_reentry():
