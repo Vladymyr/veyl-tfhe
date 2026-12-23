@@ -1,6 +1,7 @@
 import numpy
 
 from ._env import env_flag_enabled
+from ._typing import Bits, Thread
 from .numeric_functions import phase_to_t32
 from .lwe import (
     LweSampleArray,
@@ -18,6 +19,7 @@ from .lwe import (
     lwe_copy,
     )
 from .api_low_level import VeylCloudKey, bool_to_t32, _plaintext_bits
+from .memory_management import GPUMemoryPool
 from .bootstrap import _direct_fused_gate_enabled, bootstrap, bootstrap_fused_gate
 from .nvidia.profiling import stage as _profile_stage
 
@@ -133,9 +135,9 @@ def _make_two_input_gate(name, const_num, coefficients, formula=''):
     gate_const = phase_to_t32(const_num, 8)
 
     def gate(
-            thr, cloud_key: VeylCloudKey, result: LweSampleArray,
+            thr: Thread, cloud_key: VeylCloudKey, result: LweSampleArray,
             a: LweSampleArray, b: LweSampleArray,
-            memory_pool=None):
+            memory_pool: GPUMemoryPool | None = None) -> None:
         _check_lwe_params(cloud_key.params.in_out_params, result, a, b)
         _bootstrap_linear_gate(
             thr, cloud_key, result, (a, b), gate_const, coefficients,
@@ -161,8 +163,8 @@ gate_oryn = _make_two_input_gate('ORYN', 1, (1, -1), ' (`a or (not b)`)')
 
 
 def gate_not(
-        thr, cloud_key: VeylCloudKey, result: LweSampleArray, a: LweSampleArray,
-        memory_pool=None):
+        thr: Thread, cloud_key: VeylCloudKey, result: LweSampleArray, a: LweSampleArray,
+        memory_pool: GPUMemoryPool | None = None) -> None:
     """
     Homomorphic NOT gate.
     Applied elementwise on an encrypted array of bits.
@@ -182,8 +184,8 @@ def gate_not(
 
 
 def gate_copy(
-        thr, cloud_key: VeylCloudKey, result: LweSampleArray, a: LweSampleArray,
-        memory_pool=None):
+        thr: Thread, cloud_key: VeylCloudKey, result: LweSampleArray, a: LweSampleArray,
+        memory_pool: GPUMemoryPool | None = None) -> None:
     """
     Copy the contents of the ciphertext ``a`` to ``result``.
 
@@ -202,8 +204,8 @@ def gate_copy(
 
 
 def gate_constant(
-        thr, cloud_key: VeylCloudKey, result: LweSampleArray, vals,
-        memory_pool=None):
+        thr: Thread, cloud_key: VeylCloudKey, result: LweSampleArray, vals: Bits,
+        memory_pool: GPUMemoryPool | None = None) -> None:
     """
     Fill each bit of the ciphertext ``result`` with the trivial encryption
     of the plaintext values from ``vals`` (which will be converted to ``bool``).
@@ -264,10 +266,10 @@ def _bootstrap_mux_branches(
 
 
 def gate_mux(
-        thr,
+        thr: Thread,
         cloud_key: VeylCloudKey, result: LweSampleArray,
         a: LweSampleArray, b: LweSampleArray, c: LweSampleArray,
-        memory_pool=None):
+        memory_pool: GPUMemoryPool | None = None) -> None:
     """
     Homomorphic bootstrapped MUX (`b if a else c`, or, equivalently,
     `(a and b) or ((not a) and c)`) gate.

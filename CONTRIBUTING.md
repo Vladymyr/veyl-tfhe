@@ -45,6 +45,8 @@ Use Conventional Commits with specific descriptions.
 ## Information ownership
 
 - `pyproject.toml` owns metadata, dependencies, and version.
+  `veyl_tfhe.__version__` reads the metadata of the installed package. In a
+  source tree it can be `unknown` or the version of another installed copy.
   `setup.py` is a compatibility shim.
 - README owns entry-point instructions. The Markdown guides own
   architecture, workflow, and performance evidence.

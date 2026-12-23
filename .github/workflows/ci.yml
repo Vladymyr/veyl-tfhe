@@ -47,9 +47,17 @@ jobs:
           test/test_api_low_level.py
           test/test_gates.py
           test/test_transform_batch.py
+          test/test_documentation.py
       - name: Strict API documentation
         run: python -m sphinx -b html -n -W --keep-going docs/source /tmp/veyl-tfhe-docs
       - name: Build distributions
         run: python -m build --outdir dist
       - name: Check package metadata
         run: python -m twine check --strict dist/*
+      - name: Check user programs against the types in the wheel
+        working-directory: test/typing
+        run: |
+          python -m venv /tmp/types
+          /tmp/types/bin/python -m pip install ../../dist/*.whl mypy==2.5.0
+          /tmp/types/bin/mypy --strict correct.py
+          /tmp/types/bin/mypy --strict wrong.py

@@ -3,11 +3,15 @@
 Samples are generated on the CPU and transferred to the GPU if the thread uses one.
 """
 
+from __future__ import annotations
+
 import math
 import numpy
 import random
 
 from os import urandom
+
+from numpy.typing import NDArray
 
 from .numeric_functions import Torus32, Int32
 from .utils import run_in_threads
@@ -45,16 +49,19 @@ class DeterministicRNG:
     Useful for testing, since it allows seeding the initial state.
     """
 
-    def __init__(self, seed=None):
+    def __init__(self, seed: int | None = None):
         self.rng = numpy.random.RandomState(seed)
 
-    def uniform_bool(self, shape):
+    def uniform_bool(self, shape: tuple[int, ...]) -> NDArray[numpy.int32]:
+        """Return random bits."""
         return self.rng.randint(0, 2, size=shape, dtype=Int32)
 
-    def uniform_torus32(self, shape):
+    def uniform_torus32(self, shape: tuple[int, ...]) -> NDArray[numpy.int32]:
+        """Return uniform 32-bit torus elements."""
         return self.rng.randint(-2**31, 2**31, size=shape, dtype=Torus32)
 
-    def gauss(self, shape, std_dev):
+    def gauss(self, shape: tuple[int, ...], std_dev: float) -> NDArray[numpy.float64]:
+        """Return normal samples with mean 0."""
         return self.rng.normal(size=shape, scale=std_dev)
 
 
@@ -65,17 +72,19 @@ class SecureRNG:
     Gaussian samples use a vectorized Box-Muller transform on the CPU.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.rng = random.SystemRandom()
 
-    def uniform_bool(self, shape):
+    def uniform_bool(self, shape: tuple[int, ...]) -> NDArray[numpy.int32]:
+        """Return random bits."""
         length = math.prod(shape)
         nbytes = (length + 7) // 8
         random_bytes = _random_bytes(nbytes)
         random_bits = numpy.unpackbits(random_bytes)[:length]
         return random_bits.reshape(shape).astype(Int32)
 
-    def uniform_torus32(self, shape):
+    def uniform_torus32(self, shape: tuple[int, ...]) -> NDArray[numpy.int32]:
+        """Return uniform 32-bit torus elements."""
         length = math.prod(shape)
         nbytes = length * numpy.dtype(Int32).itemsize
         return _random_bytes(nbytes).view(Int32).reshape(shape)
@@ -101,7 +110,8 @@ class SecureRNG:
 
         return mantissa_bits * RECIP_BPF
 
-    def gauss(self, shape, std_dev):
+    def gauss(self, shape: tuple[int, ...], std_dev: float) -> NDArray[numpy.float64]:
+        """Return normal samples with mean 0."""
         orig_length = math.prod(shape)
 
         # Make the length even since Box-Muller transform generates pairs of randoms

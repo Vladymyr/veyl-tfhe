@@ -36,3 +36,6 @@ nvidia = [
 
 [tool.setuptools.packages.find]
 include = ["veyl_tfhe", "veyl_tfhe.*"]
+
+[tool.setuptools.package-data]
+veyl_tfhe = ["py.typed"]

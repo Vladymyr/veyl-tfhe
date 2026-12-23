@@ -1,10 +1,15 @@
+from importlib import metadata
+import inspect
 import io
 import pickle
 import random
+from types import ModuleType
+import typing
 
 import numpy
 import pytest
 
+import veyl_tfhe
 from veyl_tfhe import *
 from veyl_tfhe.api_high_level import VirtualMachine
 from veyl_tfhe.api_low_level import bool_to_t32, t32_to_bool
@@ -128,3 +133,43 @@ def test_reject_non_key_data(host_vm):
         LweKey.load(io.BytesIO(data), host_vm.thread)
     with pytest.raises(ValueError, match='LweParams'):
         LweKey.load(io.BytesIO(pickle.dumps(host_vm.params)), host_vm.thread)
+
+
+def test_star_import_gives_the_documented_names():
+    names = {}
+    exec('from veyl_tfhe import *', names)
+    names.pop('__builtins__')
+    assert sorted(names) == sorted(veyl_tfhe.__all__)
+    assert [name for name, value in names.items() if isinstance(value, ModuleType)] == ['integer']
+
+
+def test_version_comes_from_the_installed_package(monkeypatch):
+    monkeypatch.setattr(metadata, 'version', {'veyl-tfhe': '1.2.0rc1'}.__getitem__)
+    assert veyl_tfhe.__version__ == '1.2.0rc1'
+
+    def not_installed(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, 'version', not_installed)
+    assert veyl_tfhe.__version__ == 'unknown'
+    with pytest.raises(AttributeError, match='gate_an'):
+        veyl_tfhe.gate_an
+
+
+def test_annotations_are_complete_and_need_no_cuda():
+    owners = [getattr(veyl_tfhe, name) for name in veyl_tfhe.__all__] + [VirtualMachine]
+    functions = [owner for owner in owners if inspect.isfunction(owner)]
+    for owner in filter(inspect.isclass, owners):
+        members = [x.fget if isinstance(x, property) else inspect.unwrap(x) for x in vars(owner).values()]
+        functions += [x for x in members if inspect.isfunction(x)
+                      and (x.__name__ == '__init__' or not x.__name__.startswith('_'))]
+
+    missing = []
+    for function in functions:
+        hints = typing.get_type_hints(function)
+        names = {*inspect.signature(function).parameters, 'return'} - {'self', 'cls'}
+        if function.__name__ == '__init__':
+            names.remove('return')
+        if names - hints.keys():
+            missing.append((function.__qualname__, names - hints.keys()))
+    assert not missing

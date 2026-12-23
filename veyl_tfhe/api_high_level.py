@@ -1,18 +1,22 @@
 import sys
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import Any, Iterable, Sequence, overload
 
 import numpy
+from numpy.typing import NDArray
 
 from .cuda_env import thread_device as _thread_device
 from .cpu_client import CpuThread
 from ._serialization import open_source
+from ._typing import Bits, Integers, Source, Thread
+from .integer import BitArray, SignedIntegerEvaluator
 from .lwe import LweSampleArray
 from .api_low_level import (
     VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
     _require_key, encrypt, decrypt, empty_ciphertext)
-from . import gates, lwe
-from .random_numbers import SecureRNG
+from . import gates, integer, lwe
+from .nvidia.planner import CudaFullStackPlan
+from .random_numbers import DeterministicRNG, SecureRNG
 from .memory_management import GPUMemoryPool
 from .gates import get_shape, result_shape
 from .bootstrap import _check_transformed
@@ -20,18 +24,21 @@ from .tgsw import (
     _run_cleanup_jobs, _take_backend_cleanup, finalize_nvidia_tgsw_backend,
 )
 
-if TYPE_CHECKING:
-    from .integer import BitArray, SignedIntegerEvaluator
 
-
-def concatenate(lwe_sample_arrays, axis=0, out=None):
+@overload
+def concatenate(
+    lwe_sample_arrays: Sequence[LweSampleArray], axis: int = 0,
+    out: LweSampleArray | None = None) -> LweSampleArray: ...
+@overload
+def concatenate(lwe_sample_arrays: Sequence[BitArray], axis: int = 0) -> BitArray: ...
+def concatenate(
+        lwe_sample_arrays: Sequence[LweSampleArray] | Sequence[BitArray], axis: int = 0,
+        out: LweSampleArray | None = None) -> LweSampleArray | BitArray:
     """
     Concatenates several ciphertext arrays along ``axis``. For encrypted integers
     (:py:class:`~veyl_tfhe.integer.BitArray`), ``axis`` is a batch axis and ``out`` is not supported.
     """
-    from . import integer
-
-    if any(isinstance(x, integer.BitArray) for x in (*lwe_sample_arrays, out)):
+    if any(isinstance(x, BitArray) for x in (*lwe_sample_arrays, out)):
         if out is not None:
             raise ValueError("concatenate does not support out for encrypted integers")
         return integer.concatenate(lwe_sample_arrays, axis)
@@ -55,7 +62,7 @@ class NvidiaDeviceID:
         self.device_id = device_id
         self.device_name = device_name
 
-    def get_api_and_device(self):
+    def get_api_and_device(self) -> tuple[Any, Any]:
         from .nvidia import NvidiaAPI
 
         class _Device:
@@ -102,12 +109,17 @@ def _get_api_object(api):
     return _get_nvidia_api()
 
 
-def find_devices(api=None,
-        include_devices=None, exclude_devices=None,
-        include_platforms=None, exclude_platforms=None):
+def find_devices(
+        api: str | None = None,
+        include_devices: Sequence[str] | None = None,
+        exclude_devices: Sequence[str] | None = None,
+        include_platforms: Sequence[str] | None = None,
+        exclude_platforms: Sequence[str] | None = None) -> list[NvidiaDeviceID]:
     """
     Returns a list of computation device identifiers for the given API and selection criteria.
     The platform name used by filters is ``"NVIDIA CUDA"``.
+
+    One string in place of a list raises :py:class:`TypeError`.
 
     :param api: one of ``None``, ``"NVIDIA"``, or ``"CUDA"``. All select NVIDIA.
     :param include_devices: a list of strings; only devices with one of the strings
@@ -177,14 +189,16 @@ class Context:
     """
 
     def __init__(
-            self, rng=None,
-            thread=None,
-            device_id: NvidiaDeviceID=None,
-            api=None, interactive=False,
-            include_devices=None, exclude_devices=None,
-            include_platforms=None, exclude_platforms=None,
-            memory_pool_size_mb=256,
-            enable_memory_pool=True):
+            self, rng: SecureRNG | DeterministicRNG | None = None,
+            thread: Thread | None = None,
+            device_id: NvidiaDeviceID | None = None,
+            api: str | None = None, interactive: bool = False,
+            include_devices: Sequence[str] | None = None,
+            exclude_devices: Sequence[str] | None = None,
+            include_platforms: Sequence[str] | None = None,
+            exclude_platforms: Sequence[str] | None = None,
+            memory_pool_size_mb: int = 256,
+            enable_memory_pool: bool = True):
 
         on_cpu = _api_name(api) == 'CPU'
         if on_cpu:
@@ -219,14 +233,14 @@ class Context:
                     exclude_platforms=exclude_platforms))
 
         self.rng = rng
-        self.thread = thread
+        self.thread: Thread = thread
         self._owns_thread = owns_thread
         self._close_lock = Lock()
         self._nvidia_backend_tokens = set()
         self._is_finalizing = sys.is_finalizing
         self._finalize_nvidia_tgsw_backend = finalize_nvidia_tgsw_backend
 
-        self.memory_pool = GPUMemoryPool(
+        self.memory_pool: GPUMemoryPool | None = GPUMemoryPool(
             thread, pool_size_mb=memory_pool_size_mb,
             alignment=256, enable_prealloc=False
         ) if enable_memory_pool and not isinstance(thread, CpuThread) else None
@@ -244,7 +258,7 @@ class Context:
                 "Circuits can only be evaluated on an NVIDIA GPU; api='CPU' creates keys, "
                 "encrypts and decrypts")
 
-    def close(self):
+    def close(self) -> None:
         """
         Release the memory pool and retained NVIDIA backends. Safe to call more than once.
 
@@ -274,13 +288,12 @@ class Context:
                 close()
             self.thread = None
 
-    def __enter__(self):
+    def __enter__(self) -> 'Context':
         self._check_open()
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.close()
-        return False
 
     def __del__(self):
         try:
@@ -311,7 +324,7 @@ class Context:
             pass
 
     def make_secret_key(
-            self, *, security_profile: str | None = 'balanced-128', **params) -> VeylSecretKey:
+            self, *, security_profile: str | None = 'balanced-128', **params: Any) -> VeylSecretKey:
         """
         Creates a secret key, with ``security_profile`` and ``params`` used to
         initialize a :py:class:`VeylParameters` object. Encrypted integers need
@@ -344,7 +357,7 @@ class Context:
 
     def make_key_pair(
             self, *, security_profile: str | None = 'balanced-128',
-            **params) -> tuple[VeylSecretKey, VeylCloudKey]:
+            **params: Any) -> tuple[VeylSecretKey, VeylCloudKey]:
         """
         Creates a pair of a secret key and a matching cloud key. The parameters are
         those of :py:meth:`make_secret_key`.
@@ -358,7 +371,7 @@ class Context:
         cloud_key = self.make_cloud_key(secret_key)
         return secret_key, cloud_key
 
-    def encrypt(self, secret_key: VeylSecretKey, message) -> LweSampleArray:
+    def encrypt(self, secret_key: VeylSecretKey, message: Bits) -> LweSampleArray:
         """
         Encrypts a message (a list or a ``numpy`` array treated as an array of booleans).
 
@@ -370,7 +383,9 @@ class Context:
         with _thread_device(self.thread):
             return encrypt(self.thread, self.rng, secret_key, message)
 
-    def decrypt(self, secret_key: VeylSecretKey, ciphertext) -> numpy.ndarray:
+    def decrypt(
+            self, secret_key: VeylSecretKey,
+            ciphertext: LweSampleArray | BitArray) -> NDArray[numpy.bool_]:
         """
         Decrypts a message: an :py:class:`LweSampleArray`, or the
         :py:class:`~veyl_tfhe.integer.BitArray` of a comparison.
@@ -382,8 +397,6 @@ class Context:
             and the same `shape` as ``ciphertext``.
         """
         self._check_open()
-        from .integer import BitArray
-
         if isinstance(ciphertext, BitArray):
             if ciphertext.bit_width is not None:
                 raise ValueError("The ciphertext contains integers; use decrypt_integer")
@@ -392,8 +405,8 @@ class Context:
             return decrypt(self.thread, secret_key, ciphertext)
 
     def encrypt_integer(
-            self, secret_key: VeylSecretKey, values, bit_width: int, *,
-            signed: bool = False, allow_unaudited_params: bool = False) -> 'BitArray':
+            self, secret_key: VeylSecretKey, values: Integers, bit_width: int, *,
+            signed: bool = False, allow_unaudited_params: bool = False) -> BitArray:
         """
         Encrypts integers from ``0`` to ``2**bit_width - 1``, or from ``-2**(bit_width - 1)``
         to ``2**(bit_width - 1) - 1`` with ``signed=True``.
@@ -406,13 +419,13 @@ class Context:
         """
         self._check_open()
         _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
-        from .integer import _check_integer_params, encrypt_integer
-
         if not allow_unaudited_params:
-            _check_integer_params(secret_key.params)
-        return encrypt_integer(self.thread, self.rng, secret_key, values, bit_width, signed=signed)
+            integer._check_integer_params(secret_key.params)
+        return integer.encrypt_integer(
+            self.thread, self.rng, secret_key, values, bit_width, signed=signed)
 
-    def decrypt_integer(self, secret_key: VeylSecretKey, ciphertext: 'BitArray') -> numpy.ndarray:
+    def decrypt_integer(
+            self, secret_key: VeylSecretKey, ciphertext: BitArray) -> NDArray[numpy.integer[Any]]:
         """
         Decrypts integers. The ciphertext records whether they are signed.
 
@@ -423,12 +436,10 @@ class Context:
         """
         self._check_open()
         _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
-        from .integer import decrypt_integer
-
         if getattr(ciphertext, 'bit_width', None) is None:
             raise ValueError(
                 f"Expected encrypted integers, got {ciphertext!r}; use decrypt for encrypted bits")
-        return decrypt_integer(self.thread, secret_key, ciphertext)
+        return integer.decrypt_integer(self.thread, secret_key, ciphertext)
 
     def make_virtual_machine(self, cloud_key: VeylCloudKey) -> 'VirtualMachine':
         """
@@ -446,7 +457,7 @@ class Context:
 
     def make_integer_evaluator(
             self, cloud_key: VeylCloudKey, *, max_gain: int = 9,
-            allow_unaudited_params: bool = False) -> 'SignedIntegerEvaluator':
+            allow_unaudited_params: bool = False) -> SignedIntegerEvaluator:
         """
         Creates a signed-bit integer evaluator bound to this context and cloud key.
         Requires an NVIDIA GPU.
@@ -459,8 +470,6 @@ class Context:
         """
         self._check_evaluation()
         _require_key(cloud_key, 'bootstrap_key', 'VeylCloudKey')
-        from .integer import SignedIntegerEvaluator
-
         evaluator = SignedIntegerEvaluator(
             self.thread, cloud_key, max_gain=max_gain, memory_pool=self.memory_pool,
             allow_unaudited_params=allow_unaudited_params)
@@ -486,7 +495,7 @@ class Context:
                 self._nvidia_backend_tokens.add(retain_nvidia_tgsw_backend(
                     tgsw.params, self.thread.device_id, int(tgsw.storage.data.ptr)))
 
-    def load_ciphertext(self, file_or_bytestring) -> LweSampleArray:
+    def load_ciphertext(self, file_or_bytestring: Source) -> LweSampleArray:
         """
         Load a ciphertext (a :py:class:`LweSampleArray` object) serialized with
         :py:meth:`LweSampleArray.dump` or :py:meth:`LweSampleArray.dumps`
@@ -500,7 +509,7 @@ class Context:
         with _thread_device(self.thread):
             return LweSampleArray.load(open_source(file_or_bytestring), self.thread)
 
-    def load_integer(self, file_or_bytestring) -> 'BitArray':
+    def load_integer(self, file_or_bytestring: Source) -> BitArray:
         """
         Load encrypted integers or bits (a :py:class:`~veyl_tfhe.integer.BitArray` object)
         serialized with :py:meth:`BitArray.dump <veyl_tfhe.integer.BitArray.dump>` or
@@ -510,11 +519,9 @@ class Context:
         :returns: a :py:class:`~veyl_tfhe.integer.BitArray` object
         """
         self._check_open()
-        from .integer import BitArray
-
         return BitArray.load(open_source(file_or_bytestring), self.thread)
 
-    def load_secret_key(self, file_or_bytestring) -> VeylSecretKey:
+    def load_secret_key(self, file_or_bytestring: Source) -> VeylSecretKey:
         """
         Load a secret key (a :py:class:`VeylSecretKey` object) serialized with
         :py:meth:`VeylSecretKey.dump` or :py:meth:`VeylSecretKey.dumps`
@@ -528,7 +535,7 @@ class Context:
         with _thread_device(self.thread):
             return VeylSecretKey.load(open_source(file_or_bytestring), self.thread)
 
-    def load_cloud_key(self, file_or_bytestring) -> VeylCloudKey:
+    def load_cloud_key(self, file_or_bytestring: Source) -> VeylCloudKey:
         """
         Load a cloud key (a :py:class:`VeylCloudKey` object) serialized with
         :py:meth:`VeylCloudKey.dump` or :py:meth:`VeylCloudKey.dumps`
@@ -545,7 +552,7 @@ class Context:
         self._retain_nvidia_backend(cloud_key)
         return cloud_key
 
-    def wait_current_stream(self):
+    def wait_current_stream(self) -> None:
         """
         Wait for the work submitted to the current CUDA stream, and let the host thread sleep.
         Other waits, such as the one in :py:meth:`decrypt`, keep a CPU core busy but return sooner.
@@ -554,7 +561,7 @@ class Context:
         self._check_open()
         self.thread.wait_current_stream()
 
-    def get_memory_pool_statistics(self):
+    def get_memory_pool_statistics(self) -> dict[str, Any] | None:
         """
         Return GPU memory pool statistics.
 
@@ -566,7 +573,7 @@ class Context:
             return self.memory_pool.get_statistics()
         return None
 
-    def print_memory_pool_statistics(self):
+    def print_memory_pool_statistics(self) -> None:
         """
         Print GPU memory pool statistics to stdout, or report that pooling is disabled.
         """
@@ -578,12 +585,12 @@ class Context:
 
     def plan_cuda_fullstack(
             self,
-            tlwe_polynomial_degree: int = None,
+            tlwe_polynomial_degree: int | None = None,
             *,
             batch_size: int = 1,
             memory_fraction: float = 0.8,
             reserved_memory_mb: int = 256,
-            parameters: VeylParameters = None):
+            parameters: VeylParameters | None = None) -> CudaFullStackPlan:
         """
         Estimate whether a full CUDA key set and gate workspace for the given ring
         degree can fit on the current NVIDIA device, and recommend a safe batch size.
@@ -607,9 +614,9 @@ class Context:
     def supported_cuda_fullstack_ring_degrees(
             self,
             *,
-            candidate_degrees=None,
+            candidate_degrees: Iterable[int] | None = None,
             memory_fraction: float = 0.8,
-            reserved_memory_mb: int = 256):
+            reserved_memory_mb: int = 256) -> tuple[CudaFullStackPlan, ...]:
         """
         Estimate research parameter memory fit for candidate CUDA ring degrees.
         These plans do not describe the default security profile.
@@ -648,7 +655,9 @@ class VirtualMachine:
     broadcasting rules. They return a new ciphertext, or write to ``dest`` and return it.
     """
 
-    def __init__(self, thread, cloud_key: VeylCloudKey, memory_pool=None):
+    def __init__(
+            self, thread: Thread, cloud_key: VeylCloudKey,
+            memory_pool: GPUMemoryPool | None = None):
         "__init__()"
 
         self.thread = thread
@@ -661,7 +670,7 @@ class VirtualMachine:
     def _check_open(self):
         _check_context_open(self._context, self.thread)
 
-    def empty_ciphertext(self, shape):
+    def empty_ciphertext(self, shape: tuple[int, ...]) -> LweSampleArray:
         """
         Returns an uninitialized ciphertext (an :py:class:`~veyl_tfhe.LweSampleArray` object).
 
@@ -671,7 +680,7 @@ class VirtualMachine:
         with _thread_device(self.thread):
             return empty_ciphertext(self.thread, self.params, shape, memory_pool=self.memory_pool)
 
-    def load_ciphertext(self, file) -> LweSampleArray:
+    def load_ciphertext(self, file: Source) -> LweSampleArray:
         """
         Load a ciphertext (a :py:class:`~veyl_tfhe.LweSampleArray` object) serialized with
         :py:meth:`LweSampleArray.dump <veyl_tfhe.LweSampleArray.dump>` into the context memory space.
@@ -685,7 +694,7 @@ class VirtualMachine:
         with _thread_device(self.thread):
             return LweSampleArray.load(open_source(file), self.thread)
 
-    def _gate(self, name, *args, dest: LweSampleArray=None) -> LweSampleArray:
+    def _gate(self, name, *args, dest: LweSampleArray | None = None) -> LweSampleArray:
         self._check_open()
         if name != 'gate_constant':
             _check_gate_inputs(args)
@@ -753,7 +762,7 @@ class VirtualMachine:
         """Return a copy of ``a``. Needs no bootstrap."""
         return self._gate('gate_copy', a, dest=dest)
 
-    def gate_constant(self, vals, *, dest: LweSampleArray | None = None) -> LweSampleArray:
+    def gate_constant(self, vals: Bits, *, dest: LweSampleArray | None = None) -> LweSampleArray:
         """Wrap public booleans as a ciphertext that anyone can read. Needs no bootstrap."""
         return self._gate('gate_constant', vals, dest=dest)
 

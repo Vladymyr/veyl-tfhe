@@ -1,14 +1,19 @@
 import contextlib
 import io
 from numbers import Number
+from typing import Any, Literal
 
 import numpy
+from numpy.typing import NDArray
 
 from ._serialization import dump_object, load_object
+from ._typing import Bits, ReadableFile, Thread, WritableFile
 from .cpu_client import CpuThread
 from .numeric_functions import phase_to_t32
 from .parameter_tuning import recommended_decomposition_parameters, SECURITY_PROFILES
 from .lwe import LweParams, LweKey, LweSampleArray, lwe_encrypt, lwe_decrypt, LweKeyswitchKey
+from .memory_management import GPUMemoryPool
+from .random_numbers import DeterministicRNG, SecureRNG
 from .tgsw import TGswParams, TGswKey
 from .tlwe import TLweParams
 from .bootstrap import BootstrapKey
@@ -45,17 +50,17 @@ class VeylParameters:
 
     def __init__(
             self,
-            transform_type='NTT',
-            tlwe_mask_size=None,
-            tlwe_polynomial_degree=None,
-            bootstrap_decomp_length=None,
-            bootstrap_log2_base=None,
-            keyswitch_decomp_length=None,
+            transform_type: Literal['NTT', 'FFT'] = 'NTT',
+            tlwe_mask_size: int | None = None,
+            tlwe_polynomial_degree: int | None = None,
+            bootstrap_decomp_length: int | None = None,
+            bootstrap_log2_base: int | None = None,
+            keyswitch_decomp_length: int | None = None,
             *,
-            security_profile='balanced-128',
-            lwe_dimension=None,
-            lwe_noise_stddev=None,
-            tlwe_noise_stddev=None):
+            security_profile: str | None = 'balanced-128',
+            lwe_dimension: int | None = None,
+            lwe_noise_stddev: float | None = None,
+            tlwe_noise_stddev: float | None = None):
 
         values = dict(
             lwe_dimension=lwe_dimension, tlwe_mask_size=tlwe_mask_size,
@@ -164,7 +169,7 @@ class VeylParameters:
     def __hash__(self):
         return hash((self.__class__, self._effective_values()))
 
-    def __eq__(self, other: 'VeylParameters'):
+    def __eq__(self, other: object) -> bool:
         return (
             self.__class__ == other.__class__
             and self._effective_values() == other._effective_values())
@@ -232,7 +237,9 @@ class VeylSecretKey:
         return f"VeylSecretKey({_describe(self.params)})"
 
     @classmethod
-    def from_rng(cls, thr, params: VeylParameters, rng):
+    def from_rng(
+            cls, thr: Thread, params: VeylParameters,
+            rng: SecureRNG | DeterministicRNG) -> 'VeylSecretKey':
         """
         Generate a new secret key.
 
@@ -244,14 +251,14 @@ class VeylSecretKey:
         lwe_key = LweKey.from_rng(thr, params.in_out_params, rng)
         return cls(params, lwe_key)
 
-    def dump(self, file_obj):
+    def dump(self, file_obj: WritableFile) -> None:
         """
         Serialize into the given ``file_obj``, a writeable file-like object.
         """
         dump_object(self.params, file_obj)
         self.lwe_key.dump(file_obj)
 
-    def dumps(self):
+    def dumps(self) -> bytes:
         """
         Serialize into a bytestring.
         """
@@ -260,7 +267,7 @@ class VeylSecretKey:
         return file_obj.getvalue()
 
     @classmethod
-    def load(cls, file_obj, thr):
+    def load(cls, file_obj: ReadableFile, thr: Thread) -> 'VeylSecretKey':
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the thread ``thr`` to store arrays.
@@ -275,7 +282,7 @@ class VeylSecretKey:
         return cls(params, lwe_key)
 
     @classmethod
-    def loads(cls, s: bytes, thr):
+    def loads(cls, s: bytes, thr: Thread) -> 'VeylSecretKey':
         """
         Deserialize from the given bytestring
         using the thread ``thr`` to store arrays.
@@ -283,7 +290,7 @@ class VeylSecretKey:
         file_obj = io.BytesIO(s)
         return cls.load(file_obj, thr)
 
-    def __eq__(self, other: 'VeylSecretKey'):
+    def __eq__(self, other: object) -> bool:
         return (
             self.__class__ == other.__class__
             and self.params == other.params
@@ -312,7 +319,8 @@ class VeylCloudKey:
 
     @classmethod
     def from_rng(
-            cls, thr, params: VeylParameters, rng, secret_key: VeylSecretKey):
+            cls, thr: Thread, params: VeylParameters,
+            rng: SecureRNG | DeterministicRNG, secret_key: VeylSecretKey) -> 'VeylCloudKey':
         """
         Generate a new cloud key based on the given secret key.
 
@@ -332,7 +340,7 @@ class VeylCloudKey:
             secret_key.lwe_key, tgsw_key)
         return cls(params, bk, ks)
 
-    def dump(self, file_obj):
+    def dump(self, file_obj: WritableFile) -> None:
         """
         Serialize into the given ``file_obj``, a writeable file-like object.
         """
@@ -340,7 +348,7 @@ class VeylCloudKey:
         self.bootstrap_key.dump(file_obj)
         self.keyswitch_key.dump(file_obj)
 
-    def dumps(self):
+    def dumps(self) -> bytes:
         """
         Serialize into a bytestring.
         """
@@ -349,7 +357,7 @@ class VeylCloudKey:
         return file_obj.getvalue()
 
     @classmethod
-    def load(cls, file_obj, thr):
+    def load(cls, file_obj: ReadableFile, thr: Thread) -> 'VeylCloudKey':
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the thread ``thr`` to store arrays.
@@ -369,7 +377,7 @@ class VeylCloudKey:
         return cls(params, bootstrap_key, keyswitch_key)
 
     @classmethod
-    def loads(cls, s: bytes, thr):
+    def loads(cls, s: bytes, thr: Thread) -> 'VeylCloudKey':
         """
         Deserialize from the given bytestring
         using the thread ``thr`` to store arrays.
@@ -377,7 +385,7 @@ class VeylCloudKey:
         file_obj = io.BytesIO(s)
         return cls.load(file_obj, thr)
 
-    def __eq__(self, other: 'VeylCloudKey'):
+    def __eq__(self, other: object) -> bool:
         return (
             self.__class__ == other.__class__
             and self.params == other.params
@@ -392,7 +400,9 @@ def _check_context_open(context, thread):
         raise RuntimeError("Thread is closed")
 
 
-def make_key_pair(thr, rng, **params):
+def make_key_pair(
+        thr: Thread, rng: SecureRNG | DeterministicRNG,
+        **params: Any) -> tuple[VeylSecretKey, VeylCloudKey]:
     """
     Creates a pair of :py:class:`VeylSecretKey` and :py:class:`VeylCloudKey`
     corresponding to :py:class:`~veyl_tfhe.VeylParameters` created with keywords ``params``.
@@ -444,7 +454,9 @@ def _plaintext_bits(vals):
     return bits.astype(numpy.bool_)
 
 
-def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):
+def encrypt(
+        thr: Thread, rng: SecureRNG | DeterministicRNG, key: VeylSecretKey, message: Bits,
+        memory_pool: GPUMemoryPool | None = None) -> LweSampleArray:
     """
     Encrypts a message.
 
@@ -463,7 +475,8 @@ def encrypt(thr, rng, key: VeylSecretKey, message, memory_pool=None):
     return result
 
 
-def decrypt(thr, key: VeylSecretKey, ciphertext: LweSampleArray):
+def decrypt(
+        thr: Thread, key: VeylSecretKey, ciphertext: LweSampleArray) -> NDArray[numpy.bool_]:
     """
     Decrypts a message.
 
@@ -477,7 +490,9 @@ def decrypt(thr, key: VeylSecretKey, ciphertext: LweSampleArray):
     return t32_to_bool(mus)
 
 
-def empty_ciphertext(thr, params: VeylParameters, shape, memory_pool=None):
+def empty_ciphertext(
+        thr: Thread, params: VeylParameters, shape: tuple[int, ...],
+        memory_pool: GPUMemoryPool | None = None) -> LweSampleArray:
     """
     Creates an uninitialized :py:class:`LweSampleArray` with the shape ``shape``.
     """

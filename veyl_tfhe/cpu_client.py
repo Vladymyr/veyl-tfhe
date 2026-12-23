@@ -1,6 +1,9 @@
 """Key generation, encryption and decryption in main memory, without CUDA."""
 
+from __future__ import annotations
+
 from functools import lru_cache
+from typing import Any
 
 import numpy
 
@@ -15,22 +18,22 @@ class CpuThread:
 
     nvidia_backend = False
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._closed = False
 
-    def array(self, shape, dtype):
+    def array(self, shape: tuple[int, ...], dtype: Any) -> numpy.ndarray:
         return numpy.empty(shape, dtype=dtype)
 
-    def to_device(self, array):
+    def to_device(self, array: Any) -> numpy.ndarray:
         return numpy.asarray(array)
 
-    def synchronize(self):
+    def synchronize(self) -> None:
         pass
 
-    def wait_current_stream(self):
+    def wait_current_stream(self) -> None:
         pass
 
-    def close(self):
+    def close(self) -> None:
         self._closed = True
 
 

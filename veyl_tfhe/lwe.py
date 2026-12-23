@@ -5,6 +5,7 @@ LWE (Learning With Errors) functions.
 import io
 import logging
 from dataclasses import dataclass
+from typing import Any, NoReturn, Sequence
 
 import numpy
 
@@ -15,8 +16,9 @@ from ._keygen import (
     seeded_keyswitch_enabled,
 )
 from ._serialization import dump_object, load_array, load_object
+from ._typing import ReadableFile, Thread, WritableFile
 from .lwe_cpu import _validate_keyswitch_decomp
-from .memory_management import record_pooled_sample_use, track_pooled_use
+from .memory_management import GPUMemoryPool, record_pooled_sample_use, track_pooled_use
 from .utils import array_module, arrays_equal, check_same_memory, host_array
 from .numeric_functions import (
     Torus32,
@@ -310,7 +312,7 @@ def _raise_noise_count(dest, *sources):
 class _Ciphertext:
     """Prevent implicit truth tests and NumPy's fallback to an object scalar."""
 
-    def __bool__(self):
+    def __bool__(self) -> NoReturn:
         raise TypeError(
             "Encrypted data has no truth value. Use integer.select or an encrypted gate. "
             "For a None check, use 'is not None'.")
@@ -355,7 +357,7 @@ class LweSampleArray(_Ciphertext):
         The shape of the encrypted plaintext message.
     """
 
-    def __init__(self, params: LweParams, a, b, current_variances):
+    def __init__(self, params: LweParams, a: Any, b: Any, current_variances: Any):
         """__init__()""" # hide the signature from Sphinx
         self.params = params
         self.a = a
@@ -384,7 +386,9 @@ class LweSampleArray(_Ciphertext):
         return f"LweSampleArray(shape={self.shape}, lwe_dimension={self.params.size}, device={device!r})"
 
     @classmethod
-    def empty(cls, thr, params: LweParams, shape, memory_pool=None):
+    def empty(
+            cls, thr: Thread, params: LweParams, shape: tuple[int, ...],
+            memory_pool: GPUMemoryPool | None = None) -> 'LweSampleArray':
         if memory_pool is not None:
             batch_len = int(numpy.prod(shape, dtype=numpy.int64))
             acquired = []
@@ -423,10 +427,10 @@ class LweSampleArray(_Ciphertext):
             return cls(params, a, b, current_variances)
 
     @property
-    def shape(self):
+    def shape(self) -> tuple[int, ...]:
         return self.shape_info.shape
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: Any) -> 'LweSampleArray':
         """
         Returns a view over the ciphertext (still a :py:class:`LweSampleArray` object).
         The indexing works in the same way as if it was a regular ``numpy`` array
@@ -467,7 +471,7 @@ class LweSampleArray(_Ciphertext):
                 else:
                     record_pooled_sample_use(self)
 
-    def __setitem__(self, index, value):
+    def __setitem__(self, index: Any, value: 'LweSampleArray') -> None:
         if not isinstance(value, LweSampleArray):
             raise ValueError("Only assignment of ciphertexts is supported")
         _check_lwe_params(self.params, value)
@@ -479,7 +483,7 @@ class LweSampleArray(_Ciphertext):
             self.current_variances[index] = value.current_variances
         _raise_noise_count(self, value)
 
-    def copy(self):
+    def copy(self) -> 'LweSampleArray':
         """
         Returns a copy of the ciphertext.
         """
@@ -487,7 +491,7 @@ class LweSampleArray(_Ciphertext):
             return _keep_noise_count(LweSampleArray(
                 self.params, self.a.copy(), self.b.copy(), self.current_variances.copy()), self)
 
-    def roll(self, shift, axis=-1):
+    def roll(self, shift: int, axis: int = -1) -> None:
         """
         Cyclically shifts encrypted bits of the ciphertext **inplace**
         by ``shift`` positions to the right along ``axis``.
@@ -508,7 +512,7 @@ class LweSampleArray(_Ciphertext):
             for array in (self.a, self.b, self.current_variances):
                 array[...] = array_module(array).roll(array, shift, axis=axis)
 
-    def dump(self, file_obj):
+    def dump(self, file_obj: WritableFile) -> None:
         """
         Serialize into the given ``file_obj``, a writeable file-like object.
         """
@@ -516,7 +520,7 @@ class LweSampleArray(_Ciphertext):
         for array in (self.a, self.b, self.current_variances):
             dump_object(host_array(array), file_obj)
 
-    def dumps(self):
+    def dumps(self) -> bytes:
         """
         Serialize into a bytestring.
         """
@@ -525,7 +529,7 @@ class LweSampleArray(_Ciphertext):
         return file_obj.getvalue()
 
     @classmethod
-    def load(cls, file_obj, thr):
+    def load(cls, file_obj: ReadableFile, thr: Thread) -> 'LweSampleArray':
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the thread ``thr`` to store arrays.
@@ -539,7 +543,7 @@ class LweSampleArray(_Ciphertext):
         return cls(params, *map(thr.to_device, arrays))
 
     @classmethod
-    def loads(cls, s, thr):
+    def loads(cls, s: bytes, thr: Thread) -> 'LweSampleArray':
         """
         Deserialize from the given bytestring
         using the thread ``thr`` to store arrays.
@@ -553,7 +557,7 @@ class LweSampleArray(_Ciphertext):
         return _restore_ciphertext, (
             self.params, self.a.get(), self.b.get(), self.current_variances.get())
 
-    def __eq__(self, other: 'LweSampleArray'):
+    def __eq__(self, other: object) -> bool:
         return (
             self.__class__ == other.__class__
             and self.params == other.params
@@ -937,7 +941,9 @@ def lwe_sub_mul_to(thr, result: LweSampleArray, p: int, source: LweSampleArray):
     _lwe_linear_direct(thr, result, source, -p, True)
 
 
-def concatenate(lwe_sample_arrays, axis=0, out=None):
+def concatenate(
+        lwe_sample_arrays: Sequence[LweSampleArray], axis: int = 0,
+        out: LweSampleArray | None = None) -> LweSampleArray:
     """
     Concatenates several ciphertext arrays along ``axis``.
     """

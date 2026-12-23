@@ -388,7 +388,7 @@ def release_nvidia_tgsw_backend(token):
     _run_cleanup_jobs(_take_backend_cleanup({token}))
 
 
-def nvidia_cache_diagnostics():
+def nvidia_cache_diagnostics() -> dict[str, int]:
     """Return a point-in-time snapshot of the active NVIDIA backend registry."""
     with _NVIDIA_BACKEND_LOCK:
         backends = tuple(_NVIDIA_BACKENDS.values())
@@ -409,7 +409,7 @@ def nvidia_cache_diagnostics():
         }
 
 
-def clear_nvidia_caches(*, free_cupy_pool: bool = True):
+def clear_nvidia_caches(*, free_cupy_pool: bool = True) -> None:
     """Synchronize affected devices, close unowned backends, and optionally free CuPy blocks.
 
     Host-quiescent maintenance operation: finish all host submissions and
