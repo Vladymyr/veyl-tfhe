@@ -14,6 +14,7 @@ import weakref
 import numpy
 
 from .._env import env_flag_enabled, env_flag_strict_on, env_int, env_mode_with_fallback
+from .._keygen import BOOTSTRAP_LOAD_CHUNK_BYTES, keygen_chunk_size, keygen_scratch
 from .._serialization import dump_object, load_array, load_object
 from ._workspace import monolithic_variant, workspace_cache_budget_bytes
 from .config import RingConfig
@@ -6196,7 +6197,35 @@ class NvidiaTGswNTT:
         return cupy.asarray(coeffs, dtype=cupy.uint64, order='C')
 
     @_with_device
-    def transform_samples(self, samples, *, return_device: bool = False):
+    def transform_rows(self, row_count: int, load_rows):
+        """Transform a whole bootstrap key in chunks.
+
+        ``load_rows(start, stop)`` returns the int32 torus coefficients of these rows,
+        of shape ``(stop - start, k + 1, l, k + 1, N)``, on the current device. It runs
+        under ``keygen_scratch``, so the arrays that it allocates must not be kept.
+        """
+        tlwe_params = self.params.tlwe_params
+        polynomials = tlwe_params.mask_size + 1
+        shape = (row_count, polynomials, self.params.decomp_length,
+                 polynomials, tlwe_params.polynomial_degree)
+        chunk_size = keygen_chunk_size(
+            row_count, 4 * _product(shape[1:]), BOOTSTRAP_LOAD_CHUNK_BYTES)
+        # The finished key belongs to the caller's allocator.
+        storage = cupy.empty(shape, dtype=cupy.uint64)
+        ntt_field = None
+        with keygen_scratch(cupy):
+            for start in range(0, row_count, chunk_size):
+                stop = min(start + chunk_size, row_count)
+                # The environment can change between chunks. The first one selects the field.
+                ntt_field = self.transform_samples(
+                    load_rows(start, stop), return_device=True,
+                    ntt_field=ntt_field, out=storage[start:stop]).ntt_field
+        return NvidiaTransformedTGswSampleArray(
+            self.params, storage, self.ring, ntt_field=ntt_field, owned=True)
+
+    @_with_device
+    def transform_samples(
+            self, samples, *, return_device: bool = False, ntt_field: str | None = None, out=None):
         self._require_open()
         tlwe_params = self.params.tlwe_params
         mask_size = tlwe_params.mask_size
@@ -6209,8 +6238,11 @@ class NvidiaTGswNTT:
         expected_suffix = (mask_size + 1, decomp_length, mask_size + 1, polynomial_degree)
         if samples_arr.shape[-4:] != expected_suffix:
             raise ValueError(f"Expected sample suffix {expected_suffix}, got {samples_arr.shape[-4:]}")
+        if out is not None and out.shape != samples_arr.shape:
+            raise ValueError(f"Expected samples of shape {out.shape}, got {samples_arr.shape}")
 
-        ntt_field = requested_ntt2048_field(polynomial_degree)
+        if ntt_field is None:
+            ntt_field = requested_ntt2048_field(polynomial_degree)
         if ntt_field != NTT2048_FIELD_GOLDILOCKS:
             supported = (self._monolithic_blind_rotate_variant == '2048'
                          and getattr(self, '_grouped_2048_crt28_available', False)
@@ -6242,7 +6274,7 @@ class NvidiaTGswNTT:
             else:
                 samples_i32 = cupy.ascontiguousarray(cupy.asarray(samples_arr), dtype=cupy.int32)
             total_polys = int(samples_i32.size) // polynomial_degree
-            transformed_dev = cupy.empty(samples_arr.shape, dtype=cupy.uint64)
+            transformed_dev = cupy.empty(samples_arr.shape, dtype=cupy.uint64) if out is None else out
             stream = cupy.cuda.get_current_stream()
             stream_ptr = int(stream.ptr)
             failed = False
@@ -6280,7 +6312,8 @@ class NvidiaTGswNTT:
         failed = False
         try:
             transformed = self.ntt.forward(
-                samples_arr.reshape(-1, polynomial_degree), return_device=return_device)
+                samples_arr.reshape(-1, polynomial_degree), return_device=return_device,
+                out=None if out is None else out.reshape(-1, polynomial_degree))
         except BaseException:
             failed = True
             raise

@@ -2075,7 +2075,7 @@ def test_key_transform_fences_cover_automatic_backend_retirement(monkeypatch, ba
         b._external_product_kernel = SimpleNamespace(transform_tgsw_2048_crt28='crt28_fn')
         b._shared_ntt_2048_crt28_tables = SimpleNamespace(forward_twiddles=dev_arr(16))
         b.ntt = SimpleNamespace(
-            forward=lambda coeffs, return_device=False: dev_arr(coeffs.shape), _tables=dev_arr(16))
+            forward=lambda coeffs, return_device=False, out=None: dev_arr(coeffs.shape), _tables=dev_arr(16))
         b._current_stream_key = lambda: owner
         return b
 

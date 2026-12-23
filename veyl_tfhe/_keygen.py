@@ -7,6 +7,7 @@ import os
 SEEDED_KEYSWITCH_ENV = "VEYL_SEEDED_KEYSWITCH"
 KEYSWITCH_CHUNK_BYTES = 16 * 1024**2
 BOOTSTRAP_CHUNK_BYTES = 64 * 1024**2
+BOOTSTRAP_LOAD_CHUNK_BYTES = 4 * 1024**2
 
 
 def keygen_chunk_size(rows, row_bytes, budget_bytes):

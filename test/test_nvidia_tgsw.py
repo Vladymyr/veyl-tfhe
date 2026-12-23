@@ -151,6 +151,87 @@ def test_nvidia_tgsw_transform_preserves_input_backend(monkeypatch, return_devic
     numpy.testing.assert_array_equal(actual, reference)
 
 
+@pytest.mark.parametrize('degree,mask_size,field', [
+    (64, 1, None), (1024, 1, None), (1024, 2, None), (2048, 1, 'crt28'), (2048, 1, 'goldilocks'),
+    (2048, 1, None), (2048, 2, None), (4096, 1, None), (8192, 1, None),
+])
+def test_transform_rows_uses_one_field_and_matches_the_whole_key(monkeypatch, degree, mask_size, field):
+    if field is None:
+        monkeypatch.delenv('VEYL_NVIDIA_NTT2048_FIELD', raising=False)
+    else:
+        monkeypatch.setenv('VEYL_NVIDIA_NTT2048_FIELD', field)
+    params = VeylParameters(
+        security_profile=None, tlwe_polynomial_degree=degree, tlwe_mask_size=mask_size).tgsw_params
+    polynomials = mask_size + 1
+    samples = numpy.random.default_rng(degree).integers(
+        -2**31, 2**31, (5, polynomials, params.decomp_length, polynomials, degree), numpy.int32)
+    samples[..., :2] = -2**31, 2**31 - 1
+    monkeypatch.setattr('veyl_tfhe.nvidia.tgsw.BOOTSTRAP_LOAD_CHUNK_BYTES', 2 * samples[0].nbytes)
+    backend = NvidiaTGswNTT(params)
+    try:
+        expected = backend.transform_samples(samples, return_device=True)
+        rows = []
+
+        def load_rows(start, stop):
+            if rows:
+                other = 'crt28' if expected.ntt_field == 'goldilocks' else 'goldilocks'
+                monkeypatch.setenv('VEYL_NVIDIA_NTT2048_FIELD', other)
+            rows.append((start, stop))
+            return cupy.asarray(samples[start:stop])
+
+        actual = backend.transform_rows(5, load_rows)
+        assert rows == [(0, 2), (2, 4), (4, 5)]
+        assert actual == expected
+        with pytest.raises(ValueError, match='Expected samples of shape'):
+            backend.transform_rows(2, lambda start, stop: cupy.asarray(samples[:3]))
+    finally:
+        backend.close()
+
+
+def test_transform_rows_cleans_up_after_an_error():
+    params = VeylParameters(security_profile=None).tgsw_params
+    pool = cupy.get_default_memory_pool()
+    allocator = cupy.cuda.get_allocator()
+    backend = NvidiaTGswNTT(params)
+    row = (2, params.decomp_length, 2, params.tlwe_params.polynomial_degree)
+    rows = 3 * 4 * 1024**2 // (4 * numpy.prod(row))
+
+    def load_rows(start, stop):
+        if start:
+            raise EOFError("no more rows")
+        return cupy.ones((stop - start,) + row, numpy.int32)
+
+    try:
+        used = pool.used_bytes()
+        with pytest.raises(EOFError):
+            backend.transform_rows(rows, load_rows)
+        assert cupy.cuda.get_allocator() == allocator and pool.used_bytes() == used
+        assert backend.transform_rows(1, load_rows) == backend.transform_samples(
+            numpy.ones((1,) + row, numpy.int32), return_device=True)
+    finally:
+        backend.close()
+
+
+@pytest.mark.parametrize('own_pool', [False, True])
+def test_loading_a_cpu_key_keeps_no_coefficients(monkeypatch, own_pool):
+    import veyl_tfhe
+
+    chunk_bytes = 2 * 4 * 8 * 1024
+    monkeypatch.setattr(
+        'veyl_tfhe.nvidia.tgsw.BOOTSTRAP_LOAD_CHUNK_BYTES', chunk_bytes, raising=False)
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        data = ctx.make_key_pair(security_profile=None, lwe_dimension=21)[1].dumps()
+    pool = cupy.cuda.MemoryPool() if own_pool else cupy.get_default_memory_pool()
+    with veyl_tfhe.Context() as ctx, cupy.cuda.using_allocator(pool.malloc):
+        first = ctx.load_cloud_key(data)
+        pool.free_all_blocks()
+        idle = pool.free_bytes()
+        cloud_key = ctx.load_cloud_key(data)
+        # A pool of the user also serves the chunks and keeps one of them.
+        assert pool.free_bytes() <= idle + own_pool * chunk_bytes
+        assert cloud_key == first
+
+
 def test_nvidia_tgsw_blind_rotate_1024_matches_manual_and_coop(monkeypatch):
     monkeypatch.setenv('VEYL_NVIDIA_FUSED_1024', '0')
     params = VeylParameters(transform_type='NTT', security_profile=None).tgsw_params

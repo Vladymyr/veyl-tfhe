@@ -180,8 +180,12 @@ class BootstrapKey:
         """Return the key in the form that ``thr`` uses."""
         if isinstance(thr, CpuThread) or not isinstance(self.tgsw, TGswSampleArray):
             return self
-        return BootstrapKey(self.in_out_params, nvidia_transform_tgsw_samples(
-            self.tgsw, device_id=thr.device_id, return_device=True))
+        import cupy
+
+        coeffs = self.tgsw.storage
+        with _borrow_nvidia_tgsw_backend(self.tgsw.params, thr.device_id) as backend:
+            return BootstrapKey(self.in_out_params, backend.transform_rows(
+                len(coeffs), lambda start, stop: cupy.asarray(coeffs[start:stop])))
 
     def __eq__(self, other: 'BootstrapKey'):
         return (
