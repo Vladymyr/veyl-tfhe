@@ -1,5 +1,8 @@
 """Wrong user code. Each marked line must have an error, and no other line. CI does not run it."""
+import numpy as np
+
 import veyl_tfhe
+from veyl_tfhe import integer
 
 ctx = veyl_tfhe.Context()
 secret_key, cloud_key = ctx.make_key_pair()
@@ -16,3 +19,25 @@ ctx.load_ciphertext("bits.bin")  # type: ignore
 bits.dump("bits.bin")  # type: ignore
 veyl_tfhe.VeylParameters(transform_type="DFT")  # type: ignore
 veyl_tfhe.gate_an  # type: ignore
+
+ev = ctx.make_integer_evaluator(cloud_key)
+x = ctx.encrypt_integer(secret_key, [1, 2], bit_width=8)
+flag = integer.lt(ev, x, 2)
+integer.add(ev, 1, 2)  # type: ignore
+integer.add(ev, x, "5")  # type: ignore
+integer.add_uint(ev, x, 1.5)  # type: ignore
+integer.mul(ev, x, [1.5])  # type: ignore
+integer.mul(ev, x, np.linspace(0, 1, 3))  # type: ignore
+integer.sub(ev, x, np.arange(2) > 0)  # type: ignore
+integer.add(x, x, ev)  # type: ignore
+integer.lt(ev, x, x, mode="fast")  # type: ignore
+integer.mul_uint(ev, x, x, mode="tree")  # type: ignore
+integer.select(ev, flag, 1, 0)  # type: ignore
+integer.bitwise_and(ev, 1, 2)  # type: ignore
+integer.bitwise_gate(ev, "and", 1, 2)  # type: ignore
+integer.sum_of(ev, [1, 2])  # type: ignore
+integer.shift_left(ev, x, x)  # type: ignore
+x.dump("x.bin")  # type: ignore
+integer.divide(ev, x, x)  # type: ignore
+integer.lookup(ev, [1.5], x)  # type: ignore
+ev.batch().run([x])  # type: ignore

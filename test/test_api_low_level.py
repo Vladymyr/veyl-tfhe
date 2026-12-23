@@ -158,6 +158,7 @@ def test_version_comes_from_the_installed_package(monkeypatch):
 
 def test_annotations_are_complete_and_need_no_cuda():
     owners = [getattr(veyl_tfhe, name) for name in veyl_tfhe.__all__] + [VirtualMachine]
+    owners += [getattr(veyl_tfhe.integer, name) for name in veyl_tfhe.integer.__all__]
     functions = [owner for owner in owners if inspect.isfunction(owner)]
     for owner in filter(inspect.isclass, owners):
         members = [x.fget if isinstance(x, property) else inspect.unwrap(x) for x in vars(owner).values()]

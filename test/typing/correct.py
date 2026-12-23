@@ -1,6 +1,6 @@
 """Correct user programs. A type checker must accept every line. CI does not run them."""
 import gzip
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -55,3 +55,52 @@ def integers(ctx: veyl_tfhe.Context) -> None:
     first: integer.BitArray = joined[0]
     numbers: np.ndarray[Any, Any] = ctx.decrypt_integer(secret_key, first)
     print(evaluator, signed, numbers, prices.bit_width)
+
+
+def operations(
+        evaluator: integer.SignedIntegerEvaluator, x: integer.BitArray,
+        y: integer.BitArray) -> None:
+    results = [
+        integer.add(evaluator, x, y), integer.add(evaluator, x, 5), integer.sub(evaluator, 255, x),
+        integer.mul(evaluator, x, np.arange(3)), integer.mul(evaluator, a=2, b=x, full=True),
+        integer.add_uint(evaluator, x, [[1, 2], [3, 4]]), integer.minimum(evaluator, x, np.uint8(4)),
+        integer.lt(evaluator, 100, x, mode="ripple", output_encoding="boolean"),
+        integer.eq_uint(evaluator, x, np.array([1, 2])),
+        integer.max_uint(evaluator, b=x, a=[1, 2]),
+        integer.negative(evaluator, x), integer.absolute(evaluator, x),
+        integer.bitwise_and(evaluator, x, 0x0F), integer.bitwise_not(evaluator, x),
+        integer.bitwise_gate(evaluator, "xor", 1, x),
+        integer.cast(evaluator, x, 16, signed=True), integer.shift_left(evaluator, x, 2),
+        integer.constant(evaluator, [-1], 8, signed=True), integer.constant_uint(evaluator, 5, 8)]
+    joined = integer.concatenate([x, y])
+    total: integer.BitArray = integer.sum_of(evaluator, joined)
+    score = integer.weighted_sum(evaluator, [x, y], [3, -1], offset=7)
+    over = integer.lt(evaluator, 100, x)
+    flags = integer.bitwise_and(evaluator, over, np.array([True, False]))
+    flags = integer.bitwise_or(evaluator, flags, [True, False])
+    capped = integer.select(evaluator, over, if_true=100, if_false=x)
+    chosen = integer.select(evaluator, flags, True, over)
+    count = integer.count_ones(evaluator, [over, flags])
+    waves: int = evaluator.stats["pbs_calls"] + len(evaluator.stats_snapshot()["waves"])
+    print(results, total, score, capped, chosen, count, waves, integer.any_of(evaluator, over))
+    quotient, remainder = integer.divide(evaluator, x, 10)
+    print(quotient, remainder, integer.floor_divide(evaluator, x, 3),
+          integer.lookup(evaluator, [5, -1], x), integer.lookup(evaluator, np.arange(4), x))
+    batch = evaluator.batch()
+    price = integer.add(batch, x, y)
+    price, low = batch.run(price, integer.lt(batch, price, 100))
+    print(price.bit_width, low)
+
+
+def on_the_cpu() -> None:
+    model = integer.PlaintextSignedEvaluator()
+    x = model.encrypt_integer([1, 2], 8, signed=True)
+    operation: Callable[..., integer.BitArray] = integer.add
+    values: np.ndarray[Any, Any] = model.decrypt_integer(operation(model, integer.add(model, x, 1), x))
+    print(values.tolist())
+
+
+def with_context(
+        ctx: veyl_tfhe.Context, cloud_key: veyl_tfhe.VeylCloudKey, x: integer.BitArray) -> None:
+    ev = ctx.make_integer_evaluator(cloud_key)
+    print(ctx.load_integer(integer.add(ev, x, x).dumps()))
