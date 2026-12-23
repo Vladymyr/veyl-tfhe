@@ -8,6 +8,9 @@ import numpy
 from numpy.typing import NDArray
 
 
+Shape = tuple[int, ...]
+
+
 _Integer = Union[int, numpy.integer[Any], NDArray[numpy.integer[Any]]]
 _Number = Union[
     complex, numpy.bool_, numpy.number[Any], NDArray[Union[numpy.bool_, numpy.number[Any]]]]
@@ -29,7 +32,7 @@ class Thread(Protocol):
 
     nvidia_backend: bool
 
-    def array(self, shape: tuple[int, ...], dtype: Any) -> Any: ...
+    def array(self, shape: Shape, dtype: Any) -> Any: ...
     def to_device(self, array: Any) -> Any: ...
     def synchronize(self) -> None: ...
     def wait_current_stream(self) -> None: ...

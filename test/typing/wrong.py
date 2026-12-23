@@ -41,3 +41,13 @@ x.dump("x.bin")  # type: ignore
 integer.divide(ev, x, x)  # type: ignore
 integer.lookup(ev, [1.5], x)  # type: ignore
 ev.batch().run([x])  # type: ignore
+
+packed_key = ctx.make_cloud_key(secret_key, compact=True)
+ctx.make_virtual_machine(packed_key)  # type: ignore
+packed_bits = ctx.encrypt(secret_key, [True], compact=True)
+ctx.decrypt(secret_key, packed_bits)  # type: ignore
+packed_bits.shape = (2,)  # type: ignore
+ctx.encrypt(secret_key, [True], True)  # type: ignore
+packed_ints = ctx.encrypt_integer(secret_key, [1], 4, compact=True)
+ctx.decrypt_integer(secret_key, packed_ints)  # type: ignore
+packed_ints.expand(ctx, max_bytes="512")  # type: ignore

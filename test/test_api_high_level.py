@@ -200,3 +200,28 @@ def test_broadcast_to_dest(context_and_key_pair, monkeypatch, shape, lanes):
             ctx.decrypt(secret_key, dest), numpy.full(shape, expected), err_msg=name)
     with pytest.raises(ValueError, match='destination shape'):
         vm.gate_not(vm.empty_ciphertext((2,)), dest=vm.empty_ciphertext((1,)))
+
+
+@pytest.mark.parametrize('profile', ['balanced-128', 'conservative-128', 'integer-128'])
+def test_compact_evaluation(profile):
+    from veyl_tfhe import integer
+
+    with veyl_tfhe.Context() as ctx:
+        key, transport = ctx.make_key_pair(security_profile=profile, compact=True)
+        cloud = transport.expand(ctx)
+        vm = ctx.make_virtual_machine(cloud)
+        bits = numpy.array([True, False, False, True])
+        fresh = ctx.encrypt(key, bits, compact=True)
+        x = fresh.expand(ctx)
+        y = vm.load_ciphertext(fresh.dumps())
+        vm.gate_nand(x, y, dest=x)
+        numpy.testing.assert_array_equal(ctx.decrypt(key, x), ~bits)
+        result = vm.gate_mux(y, x, y)
+        numpy.testing.assert_array_equal(ctx.decrypt(key, result), numpy.zeros_like(bits))
+        numpy.testing.assert_array_equal(ctx.decrypt(key, fresh.expand(ctx)), bits)
+        opts = dict(allow_unaudited_params=profile != 'integer-128')
+        ev = ctx.make_integer_evaluator(cloud, **opts)
+        values = ctx.encrypt_integer(key, [-2, 1], 4, signed=True, compact=True, **opts)
+        a = ctx.load_integer(values.dumps())
+        total = integer.add(ev, a, values.expand(ctx))
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(key, total), [-4, 2])

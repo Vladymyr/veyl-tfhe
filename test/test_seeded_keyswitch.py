@@ -16,9 +16,9 @@ from veyl_tfhe.tgsw import TGswKey, TGswParams
 from veyl_tfhe.tlwe import TLweKey, TLweParams
 
 
-def openssl_mask(seed, j, level, size, counter=0):
+def openssl_mask(seed, j, level, size, counter=0, domain=b'KSK1'):
     # OpenSSL accepts the complete little-endian ChaCha state words 12..15 as IV.
-    iv = struct.pack('<I4sII', counter, b'KSK1', j, level)
+    iv = struct.pack('<I4sII', counter, domain, j, level)
     binary = shutil.which('openssl')
     if binary is None:
         pytest.skip('OpenSSL CLI required for independent ChaCha20 reference')
@@ -132,3 +132,42 @@ def test_seeded_cloud_key_load_and_gate(monkeypatch):
         a = ctx.encrypt(sk, bits)
         result = ctx.make_virtual_machine(loaded).gate_nand(a, a)
         numpy.testing.assert_array_equal(ctx.decrypt(sk, result), ~bits)
+
+
+@pytest.mark.parametrize('domain,parts,vector', [
+    (b'KSK1', 14, '68d588f6dfb93064800a65d99c5c1d9b'),
+    (b'BSK1', 6, 'b832cbdf89f2c702b815491bf2c9e1bf'),
+    (b'LWE1', 1, 'e6cb1610588be985b009717151eac97e')])
+def test_mask_coordinates(domain, parts, vector):
+    from veyl_tfhe import _seeded
+    raw = bytes(range(32))
+    seed = numpy.frombuffer(raw, '<u4').astype('>u4')
+    tag = int.from_bytes(domain, 'little')
+    assert _seeded.expand(seed, tag, 2 * parts, 1, parts, 4).astype('<i4').tobytes().hex() == vector
+    if domain == b'BSK1':
+        parts = 2**32 - 1
+    last = parts * 2**32 - 1
+    masks = _seeded.expand(seed, tag, last - 1, 2, parts, 17)
+    for row, mask in enumerate(masks, last - 1):
+        assert mask.astype('<i4').tobytes() == openssl_mask(raw, *divmod(row, parts), 68, domain=domain)
+    for args in [(-1, 1, parts, 1), (last, 2, parts, 1), (0, 1, 0, 1),
+                 (0, 1, 2**32, 1), (0, 0, parts, 0), (0, 1, parts, 2**32 - 15)]:
+        with pytest.raises(ValueError):
+            _seeded.expand(seed, tag, *args)
+    assert _seeded.expand(seed, tag, last + 1, 0, parts, 17).shape == (0, 17)
+
+
+@pytest.mark.gpu
+def test_mask_cuda_stride_and_last_item():
+    import cupy
+    from veyl_tfhe import _seeded
+    seed = numpy.arange(8, dtype=numpy.uint32)
+    for domain, parts in [(_seeded.KEYSWITCH, 14), (_seeded.BOOTSTRAP, 6), (_seeded.CIPHERTEXT, 1)]:
+        out = cupy.full((3, 19), -1, cupy.int32)
+        first = parts * 2**32 - 3
+        _seeded.expand_cuda(out, cupy.asarray(seed), domain, first, parts, 17, 19)
+        numpy.testing.assert_array_equal(out.get()[:, :17], _seeded.expand(seed, domain, first, 3, parts, 17))
+        assert (out.get()[:, 17:] == -1).all()
+        for stride in [0, 16, 20, 2**64]:
+            with pytest.raises(ValueError):
+                _seeded.expand_cuda(out, cupy.asarray(seed), domain, first, parts, 17, stride)

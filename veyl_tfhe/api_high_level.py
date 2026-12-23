@@ -1,20 +1,21 @@
 import sys
+from dataclasses import dataclass, field
 from threading import Lock
-from typing import Any, Iterable, Sequence, overload
+from typing import TYPE_CHECKING, Any, Iterable, Literal, Sequence, overload
 
 import numpy
 from numpy.typing import NDArray
 
 from .cuda_env import thread_device as _thread_device
 from .cpu_client import CpuThread
-from ._serialization import open_source
-from ._typing import Bits, Integers, Source, Thread
+from ._serialization import DEFAULT_MAX_BYTES, open_source
+from ._typing import Bits, Integers, Shape, Source, Thread, WritableFile
 from .integer import BitArray, SignedIntegerEvaluator
 from .lwe import LweSampleArray
 from .api_low_level import (
     VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
     _require_key, encrypt, decrypt, empty_ciphertext)
-from . import gates, integer, lwe
+from . import _compact, gates, integer, lwe
 from .nvidia.planner import CudaFullStackPlan
 from .random_numbers import DeterministicRNG, SecureRNG
 from .memory_management import GPUMemoryPool
@@ -156,6 +157,59 @@ def find_devices(
     if len(device_ids) == 0:
         raise ValueError("No devices found satisfying the given search criteria")
     return device_ids
+
+
+@dataclass(frozen=True, slots=True)
+class _Transport:
+    _data: bytes = field(repr=False)
+
+    def dump(self, file_obj: WritableFile) -> None:
+        """Write the complete snapshot to a binary stream."""
+        file_obj.write(self._data)
+
+    def dumps(self) -> bytes:
+        """Return the original immutable bytes."""
+        return self._data
+
+    if not TYPE_CHECKING:  # Type checkers accept every name of a class that has __getattr__.
+        def __getattr__(self, name):
+            if name.startswith('_'):  # optional protocols of Python and its tools
+                raise AttributeError(name)
+            raise TypeError(
+                f"{type(self).__name__} is only for transport and has no {name!r}; "
+                "call expand(context) first")
+
+
+@dataclass(frozen=True, slots=True)
+class CompactCloudKey(_Transport):
+    """An immutable cloud key for transport."""
+
+    def expand(self, context: 'Context', *, max_bytes: int = DEFAULT_MAX_BYTES) -> VeylCloudKey:
+        """Load the key into the given context."""
+        return context.load_cloud_key(self._data, max_bytes=max_bytes)
+
+
+@dataclass(frozen=True, slots=True)
+class CompactCiphertext(_Transport):
+    """Fresh encrypted bits for transport. Shape matches the plaintext."""
+
+    shape: Shape
+
+    def expand(self, context: 'Context', *, max_bytes: int = DEFAULT_MAX_BYTES) -> LweSampleArray:
+        """Return ordinary writable encrypted bits."""
+        return context.load_ciphertext(self._data, max_bytes=max_bytes)
+
+
+@dataclass(frozen=True, slots=True)
+class CompactInteger(_Transport):
+    """Fresh encrypted integers for transport. The last axis of ``shape`` holds the bits."""
+
+    shape: Shape
+    signed: bool
+
+    def expand(self, context: 'Context', *, max_bytes: int = DEFAULT_MAX_BYTES) -> BitArray:
+        """Return an ordinary encrypted integer array."""
+        return context.load_integer(self._data, max_bytes=max_bytes)
 
 
 class Context:
@@ -339,48 +393,102 @@ class Context:
         with _thread_device(self.thread):
             return VeylSecretKey.from_rng(self.thread, veyl_params, self.rng)
 
-    def make_cloud_key(self, secret_key: VeylSecretKey) -> VeylCloudKey:
+    @overload
+    def make_cloud_key(
+            self, secret_key: VeylSecretKey, *,
+            compact: Literal[False] = False) -> VeylCloudKey: ...
+    @overload
+    def make_cloud_key(
+            self, secret_key: VeylSecretKey, *,
+            compact: Literal[True]) -> CompactCloudKey: ...
+    @overload
+    def make_cloud_key(
+            self, secret_key: VeylSecretKey, *,
+            compact: bool) -> VeylCloudKey | CompactCloudKey: ...
+    def make_cloud_key(
+            self, secret_key: VeylSecretKey, *,
+            compact: bool = False) -> VeylCloudKey | CompactCloudKey:
         """
         Creates a cloud key matching the given secret key. A key created with ``api='CPU'``
         must be saved and then loaded by the evaluator with :py:meth:`load_cloud_key`.
 
         The low-level analogue: :py:meth:`VeylCloudKey.from_rng`.
 
-        :returns: a :py:class:`VeylCloudKey` object.
+        :returns: a :py:class:`VeylCloudKey` or, with ``compact=True``, a :py:class:`CompactCloudKey`.
         """
         self._check_open()
         with _thread_device(self.thread):
+            if compact:
+                _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
+                return CompactCloudKey(_compact.cloud_bytes(self.rng, secret_key))
             cloud_key = VeylCloudKey.from_rng(
                 self.thread, secret_key.params, self.rng, secret_key)
         self._retain_nvidia_backend(cloud_key)
         return cloud_key
 
+    @overload
     def make_key_pair(
             self, *, security_profile: str | None = 'balanced-128',
-            **params: Any) -> tuple[VeylSecretKey, VeylCloudKey]:
+            compact: Literal[False] = False, **params: Any) -> tuple[VeylSecretKey, VeylCloudKey]: ...
+    @overload
+    def make_key_pair(
+            self, *, security_profile: str | None = 'balanced-128',
+            compact: Literal[True], **params: Any) -> tuple[VeylSecretKey, CompactCloudKey]: ...
+    @overload
+    def make_key_pair(
+            self, *, security_profile: str | None = 'balanced-128',
+            compact: bool, **params: Any) -> tuple[VeylSecretKey, VeylCloudKey | CompactCloudKey]: ...
+    def make_key_pair(
+            self, *, security_profile: str | None = 'balanced-128',
+            compact: bool = False, **params: Any) -> tuple[VeylSecretKey, VeylCloudKey | CompactCloudKey]:
         """
         Creates a pair of a secret key and a matching cloud key. The parameters are
         those of :py:meth:`make_secret_key`.
 
         The low-level analogue: :py:func:`make_key_pair`.
 
-        :returns: a tuple of a :py:class:`VeylSecretKey` and a :py:class:`VeylCloudKey` objects.
+        :returns: the secret key and a :py:class:`VeylCloudKey`. With ``compact=True``
+            the second item is a :py:class:`CompactCloudKey`.
         """
         self._check_open()
+        if compact:
+            _compact.require_secure(self.rng)
+            pid = _compact.getpid()
         secret_key = self.make_secret_key(security_profile=security_profile, **params)
-        cloud_key = self.make_cloud_key(secret_key)
+        cloud_key = self.make_cloud_key(secret_key, compact=compact)
+        if compact:
+            _compact.check_process(pid)
         return secret_key, cloud_key
 
-    def encrypt(self, secret_key: VeylSecretKey, message: Bits) -> LweSampleArray:
+    @overload
+    def encrypt(
+            self, secret_key: VeylSecretKey, message: Bits, *,
+            compact: Literal[False] = False) -> LweSampleArray: ...
+    @overload
+    def encrypt(
+            self, secret_key: VeylSecretKey, message: Bits, *,
+            compact: Literal[True]) -> CompactCiphertext: ...
+    @overload
+    def encrypt(
+            self, secret_key: VeylSecretKey, message: Bits, *,
+            compact: bool) -> LweSampleArray | CompactCiphertext: ...
+    def encrypt(
+            self, secret_key: VeylSecretKey, message: Bits, *,
+            compact: bool = False) -> LweSampleArray | CompactCiphertext:
         """
         Encrypts a message (a list or a ``numpy`` array treated as an array of booleans).
 
         The low-level analogue: :py:func:`encrypt`.
 
-        :returns: an :py:class:`LweSampleArray` object with the same `shape` as the given array.
+        :returns: an :py:class:`LweSampleArray` or, with ``compact=True``, a
+            :py:class:`CompactCiphertext` with the shape of the input.
         """
         self._check_open()
         with _thread_device(self.thread):
+            if compact:
+                _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
+                encoded = integer.encode_bits_t32(message, 'boolean')
+                return CompactCiphertext(_compact.input_bytes(self.rng, secret_key, encoded), encoded.shape)
             return encrypt(self.thread, self.rng, secret_key, message)
 
     def decrypt(
@@ -404,9 +512,25 @@ class Context:
         with _thread_device(self.thread):
             return decrypt(self.thread, secret_key, ciphertext)
 
+    @overload
     def encrypt_integer(
             self, secret_key: VeylSecretKey, values: Integers, bit_width: int, *,
-            signed: bool = False, allow_unaudited_params: bool = False) -> BitArray:
+            signed: bool = False, allow_unaudited_params: bool = False,
+            compact: Literal[False] = False) -> BitArray: ...
+    @overload
+    def encrypt_integer(
+            self, secret_key: VeylSecretKey, values: Integers, bit_width: int, *,
+            signed: bool = False, allow_unaudited_params: bool = False,
+            compact: Literal[True]) -> CompactInteger: ...
+    @overload
+    def encrypt_integer(
+            self, secret_key: VeylSecretKey, values: Integers, bit_width: int, *,
+            signed: bool = False, allow_unaudited_params: bool = False,
+            compact: bool) -> BitArray | CompactInteger: ...
+    def encrypt_integer(
+            self, secret_key: VeylSecretKey, values: Integers, bit_width: int, *,
+            signed: bool = False, allow_unaudited_params: bool = False,
+            compact: bool = False) -> BitArray | CompactInteger:
         """
         Encrypts integers from ``0`` to ``2**bit_width - 1``, or from ``-2**(bit_width - 1)``
         to ``2**(bit_width - 1) - 1`` with ``signed=True``.
@@ -415,12 +539,18 @@ class Context:
 
         The low-level analogue: :py:func:`~veyl_tfhe.integer.encrypt_integer`.
 
-        :returns: a :py:class:`~veyl_tfhe.integer.BitArray` object with the batch shape of ``values``.
+        :returns: a :py:class:`~veyl_tfhe.integer.BitArray` or, with ``compact=True``,
+            a :py:class:`CompactInteger` with a final axis of length ``bit_width``.
         """
         self._check_open()
         _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
         if not allow_unaudited_params:
             integer._check_integer_params(secret_key.params)
+        if compact:
+            bits = integer._split_integers(values, bit_width, signed)
+            with _thread_device(self.thread):
+                data = _compact.input_bytes(self.rng, secret_key, integer.encode_bits_t32(bits), signed=signed)
+            return CompactInteger(data, bits.shape, bool(signed))
         return integer.encrypt_integer(
             self.thread, self.rng, secret_key, values, bit_width, signed=signed)
 
@@ -495,7 +625,7 @@ class Context:
                 self._nvidia_backend_tokens.add(retain_nvidia_tgsw_backend(
                     tgsw.params, self.thread.device_id, int(tgsw.storage.data.ptr)))
 
-    def load_ciphertext(self, file_or_bytestring: Source) -> LweSampleArray:
+    def load_ciphertext(self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> LweSampleArray:
         """
         Load a ciphertext (a :py:class:`LweSampleArray` object) serialized with
         :py:meth:`LweSampleArray.dump` or :py:meth:`LweSampleArray.dumps`
@@ -503,23 +633,27 @@ class Context:
 
         The low-level analogues: :py:meth:`LweSampleArray.load` and :py:meth:`LweSampleArray.loads`.
 
+        :param max_bytes: limit for a file made with ``compact=True``, for its data and for the
+            expanded arrays. It has no effect on full files.
         :returns: an :py:class:`LweSampleArray` object
         """
         self._check_open()
         with _thread_device(self.thread):
-            return LweSampleArray.load(open_source(file_or_bytestring), self.thread)
+            return LweSampleArray.load(open_source(file_or_bytestring), self.thread, max_bytes=max_bytes)
 
-    def load_integer(self, file_or_bytestring: Source) -> BitArray:
+    def load_integer(self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> BitArray:
         """
         Load encrypted integers or bits (a :py:class:`~veyl_tfhe.integer.BitArray` object)
         serialized with :py:meth:`BitArray.dump <veyl_tfhe.integer.BitArray.dump>` or
         :py:meth:`BitArray.dumps <veyl_tfhe.integer.BitArray.dumps>`
         into the context memory space.
 
+        :param max_bytes: limit for a file made with ``compact=True``, for its data and for the
+            expanded arrays. It has no effect on full files.
         :returns: a :py:class:`~veyl_tfhe.integer.BitArray` object
         """
         self._check_open()
-        return BitArray.load(open_source(file_or_bytestring), self.thread)
+        return BitArray.load(open_source(file_or_bytestring), self.thread, max_bytes=max_bytes)
 
     def load_secret_key(self, file_or_bytestring: Source) -> VeylSecretKey:
         """
@@ -535,7 +669,7 @@ class Context:
         with _thread_device(self.thread):
             return VeylSecretKey.load(open_source(file_or_bytestring), self.thread)
 
-    def load_cloud_key(self, file_or_bytestring: Source) -> VeylCloudKey:
+    def load_cloud_key(self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> VeylCloudKey:
         """
         Load a cloud key (a :py:class:`VeylCloudKey` object) serialized with
         :py:meth:`VeylCloudKey.dump` or :py:meth:`VeylCloudKey.dumps`
@@ -544,11 +678,13 @@ class Context:
 
         The low-level analogues: :py:meth:`VeylCloudKey.load` and :py:meth:`VeylCloudKey.loads`.
 
+        :param max_bytes: limit for a file made with ``compact=True``, for its data and for the
+            expanded arrays. It has no effect on full files.
         :returns: a :py:class:`VeylCloudKey` object
         """
         self._check_open()
         with _thread_device(self.thread):
-            cloud_key = VeylCloudKey.load(open_source(file_or_bytestring), self.thread)
+            cloud_key = VeylCloudKey.load(open_source(file_or_bytestring), self.thread, max_bytes=max_bytes)
         self._retain_nvidia_backend(cloud_key)
         return cloud_key
 
@@ -680,7 +816,7 @@ class VirtualMachine:
         with _thread_device(self.thread):
             return empty_ciphertext(self.thread, self.params, shape, memory_pool=self.memory_pool)
 
-    def load_ciphertext(self, file: Source) -> LweSampleArray:
+    def load_ciphertext(self, file: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> LweSampleArray:
         """
         Load a ciphertext (a :py:class:`~veyl_tfhe.LweSampleArray` object) serialized with
         :py:meth:`LweSampleArray.dump <veyl_tfhe.LweSampleArray.dump>` into the context memory space.
@@ -688,11 +824,13 @@ class VirtualMachine:
 
         The low-level analogue: :py:meth:`LweSampleArray.load <veyl_tfhe.LweSampleArray.load>`.
 
+        :param max_bytes: limit for a file made with ``compact=True``, for its data and for the
+            expanded arrays. It has no effect on full files.
         :returns: an :py:class:`~veyl_tfhe.LweSampleArray` object
         """
         self._check_open()
         with _thread_device(self.thread):
-            return LweSampleArray.load(open_source(file), self.thread)
+            return LweSampleArray.load(open_source(file), self.thread, max_bytes=max_bytes)
 
     def _gate(self, name, *args, dest: LweSampleArray | None = None) -> LweSampleArray:
         self._check_open()

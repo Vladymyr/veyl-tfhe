@@ -178,3 +178,18 @@ print(client.decrypt(secret_key, client.load_integer(alarm_bytes)))  # True
 The server can read the limit `200` and the number of readings. Read
 [file handling and evaluator trust](security.md#serialized-data) before you
 exchange files with other parties.
+
+## Send a compact key and fresh inputs
+
+With version 0.8.0 or later at both ends, add `compact=True` to
+`client.make_key_pair` and `client.encrypt_integer` in the client and server
+recipe. The same option works with `make_cloud_key` and `encrypt`. Use the
+default `SecureRNG` and review the [public seed assumption](security.md#compact-files-and-public-masks).
+
+Send the result of `dumps()` as before. The server loads the bytes with the
+same methods. For local use, `readings.expand(client)` returns an ordinary
+encrypted array. Keep the original bytes for retransmission. Saving the
+expanded object writes a full file. For a trusted larger file, use
+`server.load_cloud_key(cloud_key_bytes, max_bytes=4 * 1024**3)` to raise the
+compact budgets from 2 GiB to 4 GiB. With the default, one file can hold about
+8000 32-bit integers on a CPU and twice as many on a GPU.

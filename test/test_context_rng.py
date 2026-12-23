@@ -159,3 +159,57 @@ def test_secret_key_and_encryption_use_secure_random_values():
     assert (first.a != second.a).mean() > 0.999
     noise = (phases - numpy.where(message, 2**29, -2**29)) / 2**32
     assert noise.std() == pytest.approx(params.min_noise, rel=0.15)
+
+
+@pytest.mark.parametrize('rng', [veyl_tfhe.DeterministicRNG(9), type('Custom', (veyl_tfhe.SecureRNG,), {})()])
+def test_compact_rejects_nonstandard_rng(rng):
+    with veyl_tfhe.Context(api='CPU', rng=rng) as ctx:
+        key = ctx.make_secret_key(security_profile='integer-128')
+        for func, args in [(ctx.make_key_pair, ()), (ctx.make_cloud_key, (key,)),
+                           (ctx.encrypt, (key, 1)), (ctx.encrypt_integer, (key, 1, 4))]:
+            with pytest.raises(ValueError, match='SecureRNG'):
+                func(*args, compact=True)
+
+
+def test_compact_independent_draws_retry_and_process_change(monkeypatch):
+    from veyl_tfhe import _compact
+
+    calls = []
+
+    def source(size):
+        calls.append(size)
+        return bytes([len(calls)]) * size
+
+    monkeypatch.setattr(random_numbers, 'urandom', source)
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        key, cloud = ctx.make_key_pair(
+            security_profile=None, lwe_dimension=20, tlwe_polynomial_degree=64,
+            keyswitch_decomp_length=6, compact=True)
+        assert calls.count(32) == 2
+        for index, size in enumerate(calls, 1):
+            if size == 32:
+                assert bytes([index]) * size in cloud.dumps()
+        calls.clear()
+        bits = ctx.encrypt(key, [1, 0], compact=True)
+        numbers = ctx.encrypt_integer(key, 1, 3, allow_unaudited_params=True, compact=True)
+        assert calls == [32, 8, 8, 32, 16, 16]
+        assert bytes([1]) * 32 in bits.dumps() and bytes([4]) * 32 in numbers.dumps()
+        assert bits.expand(ctx) == bits.expand(ctx)
+        assert len(calls) == 6
+
+        def fail(size):
+            if size != 32:
+                raise OSError("no entropy")
+            return source(size)
+
+        monkeypatch.setattr(random_numbers, 'urandom', fail)
+        with pytest.raises(OSError, match='entropy'):
+            ctx.encrypt(key, [1, 0], compact=True)
+        monkeypatch.setattr(random_numbers, 'urandom', source)
+        monkeypatch.setattr(_compact, 'getpid', iter([1, 2, 2, 2]).__next__)
+        with pytest.raises(RuntimeError, match='Process changed'):
+            ctx.encrypt(key, [1, 0], compact=True)
+        retry = ctx.encrypt(key, [1, 0], compact=True)
+        assert calls[6:] == [32, 32, 8, 8, 32, 8, 8]
+        assert bytes([11]) * 32 in retry.dumps()
+        assert not any(bytes([i]) * 32 in retry.dumps() for i in (7, 8))

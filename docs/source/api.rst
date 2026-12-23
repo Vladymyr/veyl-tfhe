@@ -29,6 +29,27 @@ High-level API
 .. autoclass:: veyl_tfhe.nvidia.planner.CudaFullStackPlan
 
 
+Compact transport
+~~~~~~~~~~~~~~~~~
+
+Pass ``compact=True`` to `Context.make_key_pair`, `Context.make_cloud_key`,
+`Context.encrypt` or `Context.encrypt_integer`. The secret key always keeps
+its usual type. Creation uses the CPU and requires `SecureRNG`. Call
+``expand(context)`` before evaluation, or send the bytes to the usual load
+method. The optional ``max_bytes`` argument to expansion and loading defaults
+to 2 GiB for each compact input, host and device budget. See the public
+seed assumption in ``docs/security.md``.
+
+.. autoclass:: CompactCloudKey
+    :members: dump, dumps, expand
+
+.. autoclass:: CompactCiphertext
+    :members: dump, dumps, expand
+
+.. autoclass:: CompactInteger
+    :members: dump, dumps, expand
+
+
 Parameters and keys
 ~~~~~~~~~~~~~~~~~~~
 

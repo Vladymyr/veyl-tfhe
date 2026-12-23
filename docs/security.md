@@ -148,7 +148,7 @@ python benchmarks/check_noise.py --integer --security-profile integer-128 --keys
 
 ## Serialized data
 
-Files use the Python [`pickle`](https://docs.python.org/3/library/pickle.html)
+File headers and full records use the Python [`pickle`](https://docs.python.org/3/library/pickle.html)
 format. The `load` and `loads` methods accept only parameters, NumPy arrays and
 plain values. They read records first, then build arrays and parameter objects
 from checked values. A crafted file could crash the process or disrupt later
@@ -157,7 +157,7 @@ with those versions. Never substitute `pickle.load` for the library loaders.
 It can run code from the file.
 
 Authenticate the source before loading files. Loading does not prove who made
-a file or that a ciphertext is valid. The loaders do not limit memory use.
+a file or that a ciphertext is valid. Full files have no expansion budget.
 If you accept files from clients, limit file sizes and isolate loading in a
 process with memory and time limits.
 
@@ -186,8 +186,8 @@ Leave secret keys and sensitive data out of reports.
 `Context(api='CPU')` uses the same parameters, `SecureRNG` and noise as the GPU.
 Only the polynomial product differs: a floating-point FFT on 16-bit halves of the
 coefficients, rounded to the exact integer result. For a fixed random stream, the
-tests compare its keys and ciphertexts with the GPU bit by bit. Seeded key-switch
-keys can only be created on a GPU. The secret key is never written to the cloud
+tests compare its keys and ciphertexts with the GPU bit by bit. The older on-demand seeded
+key-switch mode still requires a GPU for key generation. The secret key is never written to the cloud
 key file. Neither implementation was reviewed for timing or other side channels.
 
 Across processes, keep the secret key on the client and send
@@ -195,8 +195,68 @@ only the cloud key and ciphertexts to the evaluator. Stored objects embed their
 parameters; regenerate unsupported cloud key formats from a compatible secret
 key, and generate a new key pair and re-encrypt inputs when switching profiles.
 
-Opt-in seeded key switching stores a public 256-bit ChaCha20 seed (eight
-`uint32` words) and one torus body per input coefficient and level, sampling
-body noise separately. Mask expansion relies on ChaCha20 pseudorandomness, which
-the Lattice Estimator does not validate. See
-[device memory measurements](performance-history.md#device-memory).
+## Compact files and public masks
+
+A compact file exposes its type, parameters, shape, integer metadata, bodies
+and public seeds. Anyone can reconstruct all the masks. Full files also
+expose masks and bodies. The seed gives observers a linkable identifier
+and tells them how the masks were generated.
+
+**Additional assumption.** We assume the samples remain suitable with the
+seed disclosed, including samples in evaluation keys. The joint distribution
+of seed and masks differs from independent uniform masks. The usual
+pseudorandomness argument for a secret stream key does not establish this
+assumption. Neither the parameter estimates nor successful decryption tests
+prove it. The [evaluator trust rules](#what-the-evaluator-and-others-can-learn)
+still apply. Keep secret keys, private sampling state and noise confidential.
+There is no new guarantee of circuit privacy or side-channel resistance.
+
+### Version 1 mask expansion
+
+Use the 20-round [ChaCha20 block function](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.3).
+Read the 32-byte seed as eight little-endian uint32 words. State words 12
+through 15 hold the block counter, domain, item and part, in that order.
+Each row starts at counter zero. Take successive blocks of 16 words modulo
+`2**32` and discard unused words at the end of the row. All indices start at
+zero. Body words use little-endian int32 in C order.
+
+| Domain | Item | Part | Words per row |
+| --- | --- | --- | --- |
+| KSK1 `0x314b534b` | Extracted coefficient | Level | LWE dimension |
+| BSK1 `0x314b5342` | Input bit index | Gadget row times level count plus level | Mask count times degree, polynomial order |
+| LWE1 `0x3145574c` | Flattened bit index in C order | 0 | LWE dimension |
+
+This keeps the [on-demand key-switch layout](performance-history.md#device-memory).
+Coordinates depend only on row order. For a mask-row gadget increment `D`,
+the ordinary row has mask `A + D` and body `A*s + e`. With mask `A' = A + D`,
+the same body is `A'*s + e - D*s` in the negacyclic ring. Subtract the
+scaled secret polynomial for that row. Add the body-row term at coefficient
+zero. This preserves the phase. Translation preserves the distribution for
+independent uniform masks conditional on the secrets. Seeded masks need the
+additional assumption above.
+
+### Seed lifetime and file handling
+
+Compact creation requires `SecureRNG`. Each operation requests independent
+OS randomness for public seeds, secret bits and errors. A cloud key uses
+two seeds, one for each half. A batch of bits or integers uses one. Domains
+separate coordinates, but never share seeds across objects, batches,
+profiles or key generations. A public seed must never generate private
+values or another seed. With `q` independent draws the collision probability
+is at most `q*(q-1)/2**257`. There is no global uniqueness check.
+
+Start generation after a fork. Never copy pending seeds or resume partial
+work in another process. Discard partial state on failure or process change.
+Ensure restored clones have independent OS entropy. Retry with fresh draws,
+or retransmit the identical completed bytes. Expansion only reconstructs
+that object. Editing, slicing and evaluation use ordinary arrays. Saving
+a loaded object writes full data. A file cannot tell you which RNG produced it.
+
+Authenticate files and check the expected shape separately. Markers,
+dimensions and the restricted reader cannot establish origin, freshness or
+correct computation. The default 2 GiB limit applies separately to compact
+input, estimated host arrays and estimated device arrays. Available GPU
+memory can lower the device limit. The estimates include expansion scratch
+and deferred CPU key-switch masks. They cannot bound the Python unpickler,
+allocator caches, concurrent use or total process memory. Isolate external
+file processing in a resource-limited process.

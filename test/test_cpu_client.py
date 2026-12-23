@@ -1,7 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
+import copy
 from decimal import Decimal
 from fractions import Fraction
 import io
 import pickle
+import threading
+import time
 import tracemalloc
 
 import numpy
@@ -9,6 +13,8 @@ import pytest
 
 import veyl_tfhe
 from veyl_tfhe import integer
+from veyl_tfhe.api_high_level import _check_gate_inputs
+from veyl_tfhe.api_low_level import _require_key
 from veyl_tfhe.bootstrap import _BOOTSTRAP_KEY_FORMAT_MARKER, BootstrapKey
 from veyl_tfhe.cpu_client import binary_key_multiplier
 from veyl_tfhe.lwe import LweKey, LweKeyswitchKey
@@ -375,3 +381,186 @@ def test_cpu_objects_must_be_loaded_on_the_gpu(context):
             gpu.make_virtual_machine(cloud_key)
         with pytest.raises(ValueError, match='same context'):
             gpu.encrypt(secret_key, [True])
+
+
+@pytest.mark.parametrize('k', [1, 2])
+def test_compact_cloud_phases_and_resave(k, monkeypatch):
+    from veyl_tfhe import _compact
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        secret = ctx.make_secret_key(tlwe_mask_size=k, **_SMALL)
+        secret.lwe_key.key[:] = numpy.arange(20) % 2
+        ring = TGswKey.from_rng(ctx.thread, secret.params.tgsw_params, ctx.rng)
+        monkeypatch.setattr(TGswKey, 'from_rng', lambda *args: ring)
+        monkeypatch.setattr(_compact, '_rand_gaussian_torus32',
+                            lambda rng, mu, sigma, shape: numpy.full(shape, -17, numpy.int32))
+        raw = _compact.cloud_bytes(ctx.rng, secret)
+        cloud = ctx.load_cloud_key(raw)
+        assert cloud.params == secret.params
+        rows = cloud.bootstrap_key.tgsw.storage
+        key = ring.tlwe_key.key.coeffs
+        for bit, row, level in numpy.ndindex(rows.shape[:3]):
+            sample = rows[bit, row, level]
+            phase = sample[k].copy()
+            for i in range(k):
+                phase -= _exact_product(sample[i], key[i])
+            expected = numpy.full(64, -17, numpy.int32)
+            power = ring.params.base_powers[level] * secret.lwe_key.key[bit]
+            if row == k:
+                expected[0:1] += power
+            else:
+                expected -= key[row] * power
+            numpy.testing.assert_array_equal(phase, expected)
+        switch = cloud.keyswitch_key.lwe
+        phases = switch.b - switch.a @ secret.lwe_key.key
+        powers = (1 << numpy.arange(31, 25, -1)).astype(numpy.int32)
+        numpy.testing.assert_array_equal(phases, key.reshape(-1, 1) * powers - 17)
+        switch.a.fill(0)
+        switch.current_variances.fill(0)
+        rows.fill(0)
+        assert ctx.load_cloud_key(cloud.dumps()) == cloud
+        assert len(raw) < len(cloud.dumps())
+        assert ctx.load_cloud_key(raw) != cloud
+
+
+@pytest.mark.parametrize('shape', [(), (0,), (2, 0), (2, 3)])
+def test_compact_inputs(shape):
+    from veyl_tfhe import _compact
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        key = ctx.make_secret_key(**_SMALL)
+        values = numpy.ones(shape, bool)
+        raw = _compact.input_bytes(ctx.rng, key, integer.encode_bits_t32(values, 'boolean'))
+        restored = ctx.load_ciphertext(raw)
+        numpy.testing.assert_array_equal(ctx.decrypt(key, restored), values)
+        assert restored.a.flags.c_contiguous
+        assert restored.a.flags.writeable and restored.b.flags.writeable
+        for signed in (False, True):
+            numbers = values.astype(int) * (-3 if signed else 5)
+            bits = integer._split_integers(numbers, 4, signed)
+            raw = _compact.input_bytes(ctx.rng, key, integer.encode_bits_t32(bits), signed=signed)
+            restored = ctx.load_integer(raw)
+            assert restored.shape == shape + (4,)
+            assert restored.signed is signed
+            numpy.testing.assert_array_equal(ctx.decrypt_integer(key, restored), numbers)
+
+
+def test_compact_transport_is_an_immutable_snapshot():
+    from copy import copy
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        key, cloud = ctx.make_key_pair(compact=True, **_SMALL)
+        bits = ctx.encrypt(key, [1, 0], compact=True)
+        numbers = ctx.encrypt_integer(key, [-2, 1], 3, signed=True, allow_unaudited_params=True, compact=True)
+        assert bits.shape == (2,) and numbers.shape == (2, 3)
+        for obj, loader in [(cloud, ctx.load_cloud_key), (bits, ctx.load_ciphertext),
+                            (numbers, ctx.load_integer)]:
+            data = obj.dumps()
+            other = copy(obj)
+            with pytest.raises(AttributeError):
+                other._data = b''
+            stream = io.BytesIO()
+            other.dump(stream)
+            assert stream.getvalue() == data
+            with pytest.raises(ValueError, match='budget'):
+                loader(data, max_bytes=1)
+            with pytest.raises(ValueError, match='budget'):
+                obj.expand(ctx, max_bytes=1)
+            with pytest.raises(ValueError, match='payload'):
+                loader(data[:-1])
+            assert loader(data).dumps() == obj.expand(ctx).dumps()
+        expanded = bits.expand(ctx)
+        veyl_tfhe.concatenate([expanded[1:], expanded[:1]], out=expanded)
+        numpy.testing.assert_array_equal(ctx.decrypt(key, expanded), [False, True])
+        expanded.b.view()[:] = 0
+        expanded.roll(1)
+        expanded[0] = expanded[1]
+        assert ctx.load_ciphertext(expanded.dumps()) == expanded
+        numpy.testing.assert_array_equal(ctx.decrypt(key, bits.expand(ctx)), [True, False])
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(key, numbers.expand(ctx)), [-2, 1])
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('field,k', [('goldilocks', 2), ('crt28', 1)])
+def test_compact_gpu_chunks_match_cpu(monkeypatch, field, k):
+    import cupy
+    from veyl_tfhe.nvidia import tgsw
+
+    monkeypatch.setenv('VEYL_NVIDIA_NTT2048_FIELD', field)
+    with veyl_tfhe.Context(api='CPU') as cpu, veyl_tfhe.Context() as gpu:
+        key, compact = cpu.make_key_pair(
+            security_profile=None, lwe_dimension=5, tlwe_polynomial_degree=2048,
+            tlwe_mask_size=k, bootstrap_decomp_length=2, bootstrap_log2_base=10, compact=True)
+        full = compact.expand(cpu)
+        row_bytes = full.bootstrap_key.tgsw.storage[0].nbytes
+        monkeypatch.setattr(tgsw, 'BOOTSTRAP_LOAD_CHUNK_BYTES', 2 * row_bytes)
+        pool = cupy.cuda.MemoryPool()
+        with cupy.cuda.using_allocator(pool.malloc):
+            loaded = compact.expand(gpu)
+            assert loaded == gpu.load_cloud_key(full.dumps())
+            assert loaded.bootstrap_key.tgsw.ntt_field == field
+            loaded.keyswitch_key.lwe.a.fill(0)
+            loaded.keyswitch_key.lwe.current_variances.fill(0)
+            assert loaded == gpu.load_cloud_key(loaded.dumps())
+            for values in (True, [], [[1, 0], [1, 1]]):
+                bits = cpu.encrypt(key, values, compact=True)
+                assert bits.expand(gpu) == gpu.load_ciphertext(bits.expand(cpu).dumps())
+
+
+def test_compact_objects_name_expand():
+    context = veyl_tfhe.Context(api='CPU')
+    secret_key, cloud_key = context.make_key_pair(compact=True, **_SMALL)
+    bits = context.encrypt(secret_key, [True], compact=True)
+    numbers = context.encrypt_integer(secret_key, [-1], 8, signed=True, allow_unaudited_params=True, compact=True)
+    assert numbers.signed and numbers.shape == (1, 8)
+    for call in (lambda: context.decrypt(secret_key, bits), lambda: context.decrypt_integer(secret_key, numbers),
+                 lambda: context.load_ciphertext(bits), lambda: context.load_cloud_key(cloud_key),
+                 lambda: _require_key(cloud_key, 'bootstrap_key', 'VeylCloudKey'),
+                 lambda: _check_gate_inputs([bits]), lambda: veyl_tfhe.concatenate([bits, bits])):
+        with pytest.raises(TypeError, match=r'call expand\(context\) first'):
+            call()
+    for item in (cloud_key, bits, numbers):
+        assert copy.deepcopy(item) == pickle.loads(pickle.dumps(item)) == item
+
+
+def test_deferred_switch_key_is_expanded_once(monkeypatch):
+    from veyl_tfhe import _compact
+
+    context = veyl_tfhe.Context(api='CPU')
+    _, compact = context.make_key_pair(compact=True, **_SMALL)
+    cloud_key = compact.expand(context)
+    assert len(repr(cloud_key._keyswitch_key)) < 200
+    same = pickle.loads(pickle.dumps(cloud_key))
+    calls, start, real = [], threading.Barrier(4), _compact.DeferredSwitch.expand
+
+    def expand(self):
+        calls.append(1)
+        time.sleep(0.05)
+        return real(self)
+
+    monkeypatch.setattr(_compact.DeferredSwitch, 'expand', expand)
+
+    def read(_):
+        start.wait(10)
+        return cloud_key.keyswitch_key
+
+    with ThreadPoolExecutor(4) as pool:
+        keys = list(pool.map(read, range(4)))
+    assert len(calls) == 1 and all(key is keys[0] for key in keys)
+    assert same == cloud_key
+
+
+@pytest.mark.gpu
+def test_compact_budget_counts_idle_pool_memory():
+    cupy = pytest.importorskip('cupy')
+    from veyl_tfhe import _compact
+
+    with veyl_tfhe.Context(enable_memory_pool=False):
+        pool = cupy.get_default_memory_pool()
+        pool.free_all_blocks()
+        with cupy.cuda.using_allocator(pool.malloc):
+            free = cupy.cuda.runtime.memGetInfo()[0]
+            block = cupy.empty(free // 2, numpy.uint8)
+            with pytest.raises(ValueError, match='are free'):
+                _compact.check_budget((1, 1, free * 3 // 4), free)
+            del block
+            assert cupy.cuda.runtime.memGetInfo()[0] < free * 3 // 4
+            _compact.check_budget((1, 1, free * 3 // 4), free)
+        pool.free_all_blocks()

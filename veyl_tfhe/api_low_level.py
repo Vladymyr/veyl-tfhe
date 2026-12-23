@@ -1,12 +1,13 @@
 import contextlib
 import io
 from numbers import Number
+from threading import Lock
 from typing import Any, Literal
 
 import numpy
 from numpy.typing import NDArray
 
-from ._serialization import dump_object, load_object
+from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, dump_object, load_object
 from ._typing import Bits, ReadableFile, Thread, WritableFile
 from .cpu_client import CpuThread
 from .numeric_functions import phase_to_t32
@@ -176,7 +177,10 @@ class VeylParameters:
 
 
 def _load_parameters(file_obj):
-    params = load_object(file_obj)
+    return _canonical_parameters(load_object(file_obj))
+
+
+def _canonical_parameters(params):
     if not isinstance(params, VeylParameters):
         raise ValueError(f"Expected VeylParameters for a key, got {type(params).__name__}")
     try:
@@ -297,6 +301,10 @@ class VeylSecretKey:
             and self.lwe_key == other.lwe_key)
 
 
+# One lock for all keys keeps them copyable.
+_EXPAND_LOCK = Lock()
+
+
 class VeylCloudKey:
     """
     A cloud key for the FHE scheme.
@@ -313,6 +321,21 @@ class VeylCloudKey:
         self.params = params
         self.bootstrap_key = bootstrap_key
         self.keyswitch_key = keyswitch_key
+
+    @property
+    def keyswitch_key(self) -> LweKeyswitchKey:
+        from ._compact import DeferredSwitch
+        key = self._keyswitch_key
+        if isinstance(key, DeferredSwitch):
+            with _EXPAND_LOCK:
+                key = self._keyswitch_key
+                if isinstance(key, DeferredSwitch):
+                    key = self._keyswitch_key = key.expand()
+        return key
+
+    @keyswitch_key.setter
+    def keyswitch_key(self, value: LweKeyswitchKey) -> None:
+        self._keyswitch_key = value
 
     def __repr__(self):
         return f"VeylCloudKey({_describe(self.params)})"
@@ -357,12 +380,12 @@ class VeylCloudKey:
         return file_obj.getvalue()
 
     @classmethod
-    def load(cls, file_obj: ReadableFile, thr: Thread) -> 'VeylCloudKey':
+    def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'VeylCloudKey':
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the thread ``thr`` to store arrays.
         """
-        params = _load_parameters(file_obj)
+        header = load_object(file_obj, limit=HEADER_BYTES)
         device_id = getattr(thr, 'device_id', None)
         if device_id is None:
             device = contextlib.nullcontext()
@@ -370,6 +393,10 @@ class VeylCloudKey:
             import cupy
             device = cupy.cuda.Device(device_id)
         with device:  # allocate both halves on the thread's device, not the current one
+            if type(header) is tuple:
+                from ._compact import load_cloud
+                return load_cloud(header, file_obj, thr, max_bytes)
+            params = _canonical_parameters(header)
             bootstrap_key = BootstrapKey.load(file_obj, thr)
             keyswitch_key = LweKeyswitchKey.load(file_obj, thr)
             _check_cloud_key(params, bootstrap_key, keyswitch_key)
@@ -377,13 +404,13 @@ class VeylCloudKey:
         return cls(params, bootstrap_key, keyswitch_key)
 
     @classmethod
-    def loads(cls, s: bytes, thr: Thread) -> 'VeylCloudKey':
+    def loads(cls, s: bytes, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'VeylCloudKey':
         """
         Deserialize from the given bytestring
         using the thread ``thr`` to store arrays.
         """
         file_obj = io.BytesIO(s)
-        return cls.load(file_obj, thr)
+        return cls.load(file_obj, thr, max_bytes=max_bytes)
 
     def __eq__(self, other: object) -> bool:
         return (

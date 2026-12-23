@@ -15,7 +15,8 @@ from ._keygen import (
     KEYSWITCH_CHUNK_BYTES, keygen_chunk_size, keygen_scratch, keyswitch_chunk_row_bytes,
     seeded_keyswitch_enabled,
 )
-from ._serialization import dump_object, load_array, load_object
+from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, dump_object, load_array, load_object
+from .cuda_env import thread_device
 from ._typing import ReadableFile, Thread, WritableFile
 from .lwe_cpu import _validate_keyswitch_decomp
 from .memory_management import GPUMemoryPool, record_pooled_sample_use, track_pooled_use
@@ -529,12 +530,18 @@ class LweSampleArray(_Ciphertext):
         return file_obj.getvalue()
 
     @classmethod
-    def load(cls, file_obj: ReadableFile, thr: Thread) -> 'LweSampleArray':
+    def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'LweSampleArray':
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the thread ``thr`` to store arrays.
         """
-        return cls._load_arrays(file_obj, thr, load_object(file_obj))
+        header = load_object(file_obj, limit=HEADER_BYTES)
+        if type(header) is tuple and header and type(header[0]) is str:
+            from ._compact import _BITS, load_input
+            if header[0] == _BITS:
+                with thread_device(thr):
+                    return load_input(header, file_obj, thr, max_bytes)
+        return cls._load_arrays(file_obj, thr, header)
 
     @classmethod
     def _load_arrays(cls, file_obj, thr, params):
@@ -543,13 +550,13 @@ class LweSampleArray(_Ciphertext):
         return cls(params, *map(thr.to_device, arrays))
 
     @classmethod
-    def loads(cls, s: bytes, thr: Thread) -> 'LweSampleArray':
+    def loads(cls, s: bytes, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'LweSampleArray':
         """
         Deserialize from the given bytestring
         using the thread ``thr`` to store arrays.
         """
         file_obj = io.BytesIO(s)
-        return cls.load(file_obj, thr)
+        return cls.load(file_obj, thr, max_bytes=max_bytes)
 
     def __reduce__(self):
         if isinstance(self.a, numpy.ndarray):

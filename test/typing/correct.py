@@ -104,3 +104,15 @@ def with_context(
         ctx: veyl_tfhe.Context, cloud_key: veyl_tfhe.VeylCloudKey, x: integer.BitArray) -> None:
     ev = ctx.make_integer_evaluator(cloud_key)
     print(ctx.load_integer(integer.add(ev, x, x).dumps()))
+
+
+def compact_files(ctx: veyl_tfhe.Context) -> None:
+    key, cloud = ctx.make_key_pair(security_profile="integer-128", compact=True)
+    again: veyl_tfhe.CompactCloudKey = ctx.make_cloud_key(key, compact=True)
+    ctx.make_virtual_machine(cloud.expand(ctx))
+    bits: veyl_tfhe.CompactCiphertext = ctx.encrypt(key, [True], compact=True)
+    values: veyl_tfhe.CompactInteger = ctx.encrypt_integer(key, [-2], 4, signed=True, compact=True)
+    ctx.decrypt(key, bits.expand(ctx))
+    ctx.decrypt_integer(key, values.expand(ctx, max_bytes=1024**3))
+    ctx.load_cloud_key(again.dumps(), max_bytes=1024**3)
+    print(bits.shape, values.shape)

@@ -17,6 +17,8 @@ import numpy
 
 _MAX_VALUES = 500  # The parameters of a cloud key have about 60 values.
 _MAX_DEPTH = 32  # Stop cycles before reaching Python's recursion limit.
+HEADER_BYTES = 64 * 1024
+DEFAULT_MAX_BYTES = 2 << 30
 _PIECE_BYTES = 256 * 1024
 
 
@@ -158,8 +160,10 @@ class _TGswParams(_Parameters):
         # TGswParams computes powers of these values.
         powers = values['base_powers']
         if (values['decomp_length'] * values['bs_log2_base'] > 32
-                or powers.dtype != numpy.int32 or powers.shape != (values['decomp_length'],)):
+                or powers.dtype.kind != 'i' or powers.dtype.itemsize != 4
+                or powers.shape != (values['decomp_length'],)):
             raise ValueError("Invalid TGswParams in a key or ciphertext file")
+        values['base_powers'] = powers.astype(numpy.int32, copy=False)
         # Keep the stored powers for the cloud key consistency check.
         params = super().construct(cls, values)
         params._set_offset()
@@ -194,11 +198,25 @@ for _core in ('numpy.core', 'numpy._core'):  # NumPy 1 and NumPy 2
 class _Reader:
     """Reads in pieces, so that a false size in the file cannot reserve memory."""
 
-    def __init__(self, file_obj):
+    def __init__(self, file_obj, limit=None):
         self._read = file_obj.read
-        self.readline = file_obj.readline
+        self._remaining = limit
+        if limit is None:
+            self.readline = file_obj.readline
+
+    def readline(self):
+        line = bytearray()
+        while True:
+            char = self.read(1)
+            line += char
+            if char in (b'', b'\n'):
+                return bytes(line)
 
     def read(self, size):
+        if self._remaining is not None:
+            if size < 0 or size > self._remaining:
+                raise ValueError("File header exceeds the byte limit")
+            self._remaining -= size
         data = self._read(min(size, _PIECE_BYTES))
         if len(data) == size or not data:
             return data
@@ -292,9 +310,9 @@ def dump_object(value, file_obj):
         pickle.dump(value, file_obj)
 
 
-def load_object(file_obj):
+def load_object(file_obj, *, limit=None):
     """Read the next object. Only parameters, arrays and plain Python values are allowed."""
-    unpickler = _Unpickler(_Reader(file_obj))
+    unpickler = _Unpickler(_Reader(file_obj, limit))
     try:
         return _build(unpickler.load())
     except (AttributeError, LookupError, OverflowError, TypeError, struct.error) as error:

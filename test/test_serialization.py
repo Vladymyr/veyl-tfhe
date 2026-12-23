@@ -389,3 +389,92 @@ def test_swapped_files(context_and_key_pair):
             (context.load_secret_key, ciphertext.dumps())]:
         with pytest.raises(ValueError):
             load(data)
+
+
+def test_compact_budget_boundaries(monkeypatch):
+    from veyl_tfhe import _compact
+    from veyl_tfhe.cpu_client import CpuThread
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("allocated or transferred before checking the compact size")
+
+    cpu = CpuThread()
+    params = VeylParameters()
+    monkeypatch.setattr(numpy, 'empty', unexpected)
+    monkeypatch.setattr(cpu, 'to_device', unexpected)
+    for gpu in (False, True):
+        for sizes in (_compact.cloud_sizes(params, gpu), _compact.input_sizes((2, 3), 17, gpu)):
+            limit = max(sizes)
+            _compact.check_budget(sizes, limit, available=limit)
+            with pytest.raises(ValueError, match='budget'):
+                _compact.check_budget(sizes, limit - 1, available=limit)
+            if gpu:
+                with pytest.raises(ValueError, match='device'):
+                    _compact.check_budget(sizes, limit, available=sizes[2] - 1)
+    with pytest.raises(ValueError, match='budget'):
+        _compact.check_budget(_compact.input_sizes((2,), 2**31 - 1, False), 2 << 30)
+    for shape in [(2**31,), (2**30, 8), (True,), (-1,), (0, 2**30, 2**30)]:
+        with pytest.raises(ValueError):
+            _compact.input_sizes(shape, 992, False)
+
+
+def test_compact_header_checks_precede_payload_and_transfer(monkeypatch):
+    from veyl_tfhe import _compact, _seeded
+    from veyl_tfhe.integer import BitArray, _BIT_ARRAY_TAG
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("read, allocated or transferred before checking compact metadata")
+
+    thr = SimpleNamespace(nvidia_backend=True, to_device=unexpected)
+    params = VeylParameters()
+    bs, ks = _compact._cloud_shapes(params)
+    tag = _compact._CLOUD
+    bits = _compact._BITS
+    lwe = params.in_out_params
+    monkeypatch.setattr(_compact, '_read', unexpected)
+    monkeypatch.setattr(_seeded, 'expand_cuda', unexpected)
+    monkeypatch.setattr(numpy, 'empty', unexpected)
+    for header in [(tag, 1, params, bs), (tag, True, params, bs, ks), (tag, 1., params, bs, ks),
+                   (tag, 1, params, bs[:-1], ks), (tag, 1, params, bs, (ks[0], ks[1] + 1))]:
+        with pytest.raises(ValueError):
+            VeylCloudKey.load(_stream(header), thr)
+    with pytest.raises(ValueError, match='budget'):
+        VeylCloudKey.load(_stream((tag, 1, params, bs, ks)), thr, max_bytes=1024)
+    for change in [lambda p: p.tgsw_params.base_powers.fill(0),
+                   lambda p: setattr(p.tgsw_params.tlwe_params.extracted_lweparams, 'size', 1),
+                   lambda p: setattr(p.tgsw_params.tlwe_params, 'transform_type', 'FFT')]:
+        changed = VeylParameters()
+        change(changed)
+        with pytest.raises(ValueError):
+            VeylCloudKey.load(_stream((tag, 1, changed, bs, ks)), thr)
+    for header in [(bits, 1, lwe, (2,), 0), (bits, 1.0, lwe, (2,)), (bits, 1, lwe, (True,)),
+                   (bits, 1, LweParams(2, 0., 1.), (1,)), (bits, 1, LweParams(2, .5, .4), (1,))]:
+        with pytest.raises(ValueError):
+            LweSampleArray.load(_stream(header), thr)
+    with pytest.raises(ValueError, match='budget'):
+        LweSampleArray.load(_stream((bits, 1, LweParams(2**31 - 1, .01, .1), (2,))), thr)
+    for fields in [('boolean', 1, 4), ('signed', 2, 4), ('signed', 1, 65), ('signed', 1, 3)]:
+        header = (_BIT_ARRAY_TAG, 2, *fields, False, 'seeded')
+        with pytest.raises(ValueError):
+            BitArray.load(_stream(header, (_compact._INTEGER, 1, lwe, (4,))), thr)
+
+
+def test_compact_little_endian_and_stream_boundaries():
+    from veyl_tfhe import _compact
+
+    words = numpy.arange(8, dtype='>u4')
+    bodies = numpy.array([1, -2, 2**31 - 1], dtype='>i4')
+    stream = io.BytesIO()
+    _compact._write(stream, words, bodies)
+    assert stream.getvalue() == struct.pack('<8I3i', *words, *bodies)
+    with Context(api='CPU') as ctx:
+        key, cloud = ctx.make_key_pair(
+            security_profile=None, lwe_dimension=17, tlwe_polynomial_degree=64, compact=True)
+        stream = io.BytesIO(cloud.dumps())
+        tag, version, params, bs, ks = load_object(stream)
+        params.tgsw_params.base_powers = params.tgsw_params.base_powers.astype('>i4')
+        first = pickle.dumps((tag, version, params, bs, ks)) + stream.read()
+        second = ctx.encrypt(key, [True], compact=True)
+        source = _Stream(first + second.dumps(), limit=7)
+        assert ctx.load_cloud_key(source) == cloud.expand(ctx)
+        assert ctx.load_ciphertext(source) == second.expand(ctx)

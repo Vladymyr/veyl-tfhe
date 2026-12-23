@@ -207,7 +207,7 @@ When the NVIDIA backend loads, `veyl_tfhe/cuda_env.py` reads `CUDA_PATH`, then `
 | `VEYL_NVIDIA_COOP_2048` | On when eligible; `0`: disable two-block degree-2048 dispatch; internal batch cap is 8 | Once per blind rotation |
 | `VEYL_NVIDIA_FUSED_LARGE_NTT` | On; `0`: per-stage NTT kernels at degrees 4096 and 8192 | Per call |
 | `VEYL_NVIDIA_COOP_LARGE` | On; `0`: two-kernel fused path at small batches for degrees 4096 and 8192 | Per call |
-| `VEYL_SEEDED_KEYSWITCH` | `1` creates an experimental ChaCha20-seeded key-switch key on an NVIDIA GPU. The default creates the expanded key. The loader selects the representation stored in the file. | Key generation and memory planning |
+| `VEYL_SEEDED_KEYSWITCH` | `1` creates an experimental ChaCha20-seeded key-switch key on an NVIDIA GPU. The default creates the expanded key. The loader selects the representation stored in the file. No effect on files made with `compact=True`. | Key generation and memory planning |
 | `VEYL_NVIDIA_KEYSWITCH_BATCH_TILED` | On; `0`: flat key switch instead of the batch-tiled kernels | Per call |
 | `VEYL_MONOLITHIC_CHUNK_SIZE` | `4` at degree 1024, `16` at 2048, else `1`; positive integer override | Import |
 | `VEYL_WORKSPACE_CACHE_MB` | Retention budget defaults to total VRAM / 64, clamped to 64-512 MiB. A nonnegative integer sets the budget in MiB | Backend creation and lane planning |

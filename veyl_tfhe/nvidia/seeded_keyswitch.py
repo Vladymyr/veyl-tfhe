@@ -9,45 +9,10 @@ ensure_cuda_path()
 import cupy
 import numpy
 
+from .._seeded import _CHACHA20_SOURCE
 from .naf import NAF_SOURCE
 from .primitives import _prepare_input, _prepare_output
 
-
-_CHACHA20_SOURCE = r"""
-typedef unsigned int u32;
-__device__ __forceinline__ u32 rotl(u32 x, int bits) {
-    return (x << bits) | (x >> (32 - bits));
-}
-
-__device__ __forceinline__ void qr(u32 &a, u32 &b, u32 &c, u32 &d) {
-    a += b; d = rotl(d ^ a, 16);
-    c += d; b = rotl(b ^ c, 12);
-    a += b; d = rotl(d ^ a, 8);
-    c += d; b = rotl(b ^ c, 7);
-}
-
-// RFC 8439 block. Nonce words identify the domain, input coefficient and level.
-// The counter identifies a block of 16 consecutive output mask coefficients.
-__device__ __forceinline__ void mask_block(
-        u32 x[16], const u32 *seed, u32 counter, u32 j, u32 level) {
-    u32 initial[16] = {0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
-                       seed[0], seed[1], seed[2], seed[3],
-                       seed[4], seed[5], seed[6], seed[7],
-                       counter, 0x314b534b, j, level};
-    #pragma unroll
-    for (int w = 0; w < 16; ++w) x[w] = initial[w];
-    #pragma unroll
-    for (int i = 0; i < 10; ++i) {
-        qr(x[0],x[4],x[8],x[12]); qr(x[1],x[5],x[9],x[13]);
-        qr(x[2],x[6],x[10],x[14]); qr(x[3],x[7],x[11],x[15]);
-        qr(x[0],x[5],x[10],x[15]); qr(x[1],x[6],x[11],x[12]);
-        qr(x[2],x[7],x[8],x[13]); qr(x[3],x[4],x[9],x[14]);
-    }
-    #pragma unroll
-    for (int w = 0; w < 16; ++w) x[w] += initial[w];
-}
-
-"""
 
 _SOURCE = NAF_SOURCE + _CHACHA20_SOURCE + r"""
 extern "C" __global__ void build_bodies(

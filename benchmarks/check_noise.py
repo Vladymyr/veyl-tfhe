@@ -59,9 +59,10 @@ def parameter_summary(params):
                 keyswitch_decomp_length=params.ks_decomp_length)
 
 
-def make_key_pair(ctx, params):
+def make_key_pair(ctx, params, *, compact=False):
     secret = veyl_tfhe.VeylSecretKey.from_rng(ctx.thread, params, ctx.rng)
-    return secret, ctx.make_cloud_key(secret)
+    key = ctx.make_cloud_key(secret, compact=compact)
+    return secret, key.expand(ctx) if compact else key
 
 
 def phase_errors(secret_key, ciphertext, expected):
@@ -74,7 +75,7 @@ def phase_errors(secret_key, ciphertext, expected):
 
 
 def check_degree(degree, keys, batch_size, depth, security_profile=None, gates=('nand',), *,
-                 parameters=None):
+                 parameters=None, compact=False):
     params = parameters if parameters is not None else veyl_tfhe.VeylParameters(
         **parameter_kwargs(degree, security_profile))
     records = []
@@ -84,15 +85,17 @@ def check_degree(degree, keys, batch_size, depth, security_profile=None, gates=(
                 parameters=params, batch_size=batch_size, reserved_memory_mb=512)
             if not plan.can_build_keys or not plan.fits_requested_batch:
                 raise RuntimeError(f'Memory plan rejected degree {degree}')
-            secret_key, cloud_key = make_key_pair(ctx, params)
+            secret_key, cloud_key = make_key_pair(ctx, params, compact=compact)
             vm = ctx.make_virtual_machine(cloud_key)
             rng = numpy.random.default_rng(2026 + key_index)
             lhs = rng.integers(0, 2, batch_size).astype(numpy.bool_)
             rhs = rng.integers(0, 2, batch_size).astype(numpy.bool_)
             lhs[:4] = [False, False, True, True]
             rhs[:4] = [False, True, False, True]
-            initial = ctx.encrypt(secret_key, lhs)
-            other = ctx.encrypt(secret_key, rhs)
+            initial = ctx.encrypt(secret_key, lhs, compact=compact)
+            other = ctx.encrypt(secret_key, rhs, compact=compact)
+            if compact:
+                initial, other = initial.expand(ctx), other.expand(ctx)
             for gate in gates:
                 current, expected = initial, lhs
                 for step in range(depth):
@@ -662,6 +665,9 @@ def _integer_report(params, settings, parts):
 def _parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        '--compact', action='store_true',
+        help='expand compact cloud keys and inputs before checking Boolean gates')
+    parser.add_argument(
         '--integer', action='store_true',
         help='check signed-bit integer phase error and end-to-end circuits (requires integer-128)')
     parser.add_argument(
@@ -706,6 +712,8 @@ def _parse_args(argv=None):
         help='output JSON report path (default: artifacts/noise.json; artifacts/integer-128-noise.json with --integer)')
     args = parser.parse_args(argv)
     if args.integer:
+        if args.compact:
+            parser.error('--compact is available for Boolean checks only')
         if args.lwe_dimension is not None or args.lwe_noise_stddev is not None:
             parser.error('--integer cannot be combined with LWE overrides')
         if args.security_profile is None:
@@ -770,9 +778,11 @@ def main(argv=None):
         'note': 'Samples within each circuit share keys and inputs. This is empirical evidence, not a failure-probability bound.',
         'results': [],
     }
+    if args.compact:
+        report['compact'] = True
     for degree, params in zip(args.degrees, parameters):
         result = check_degree(degree, args.keys, args.batch_size, args.depth,
-                              args.security_profile, args.gates, parameters=params)
+                              args.security_profile, args.gates, parameters=params, compact=args.compact)
         report['results'].append(result)
         print(f'degree={degree} checked={args.keys * args.depth * args.batch_size * len(args.gates)} failures=0')
     args.output.parent.mkdir(parents=True, exist_ok=True)

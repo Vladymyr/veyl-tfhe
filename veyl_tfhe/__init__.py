@@ -36,6 +36,7 @@ from .random_numbers import DeterministicRNG, SecureRNG
 from .tgsw import clear_nvidia_caches, nvidia_cache_diagnostics
 
 from .api_high_level import (
+    CompactCiphertext, CompactCloudKey, CompactInteger,
     concatenate,
     find_devices,
     Context,
@@ -44,6 +45,9 @@ from .api_high_level import (
 from . import integer
 
 __all__ = [
+    'CompactCiphertext',
+    'CompactCloudKey',
+    'CompactInteger',
     'Context',
     'CpuThread',
     'DeterministicRNG',

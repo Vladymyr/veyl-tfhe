@@ -42,7 +42,7 @@ import operator
 import numpy
 from numpy.typing import NDArray
 
-from ._serialization import dump_object, load_object
+from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, dump_object, load_object
 from ._typing import Bits, Integers, ReadableFile, Thread, WritableFile
 from .api_low_level import (
     VeylCloudKey, VeylParameters, VeylSecretKey, _check_context_open, _plaintext_bits,
@@ -378,12 +378,22 @@ class BitArray(_Ciphertext):
         return file_obj.getvalue()
 
     @classmethod
-    def load(cls, file_obj: ReadableFile, thr: Thread) -> 'BitArray':
+    def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'BitArray':
         """Deserialize from a binary file object into the memory of the thread ``thr``."""
-        encoding, l1_norm, bit_width, signed = _parse_header(load_object(file_obj))
+        header = load_object(file_obj, limit=HEADER_BYTES)
+        encoding, l1_norm, bit_width, signed, storage = _parse_header(header)
         with _thread_device(thr):
+            if storage == 'seeded':
+                from ._compact import load_input
+                try:
+                    record = load_object(file_obj, limit=HEADER_BYTES)
+                except EOFError:
+                    raise ValueError("Missing ciphertext in seeded storage") from None
+                data = load_input(record, file_obj, thr, max_bytes, bit_width=bit_width)
+                return cls(data, encoding, l1_norm=l1_norm, bit_width=bit_width, signed=signed)
             # Check the shape in main memory before a transfer to the GPU.
-            result = cls(LweSampleArray.load(file_obj, CpuThread()), encoding,
+            params = load_object(file_obj, limit=HEADER_BYTES)
+            result = cls(LweSampleArray._load_arrays(file_obj, CpuThread(), params), encoding,
                          l1_norm=l1_norm, bit_width=bit_width, signed=signed)
             host = result.data
             result.data = LweSampleArray(
@@ -391,19 +401,19 @@ class BitArray(_Ciphertext):
         return result
 
     @classmethod
-    def loads(cls, data: bytes, thr: Thread) -> 'BitArray':
+    def loads(cls, data: bytes, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'BitArray':
         """Deserialize from a bytestring into the memory of the thread ``thr``."""
-        return cls.load(io.BytesIO(data), thr)
+        return cls.load(io.BytesIO(data), thr, max_bytes=max_bytes)
 
 
-def _parse_header(header) -> tuple[str, int, int | None, bool]:
-    """Return ``(encoding, l1_norm, bit_width, signed)`` of a checked file header.
+def _parse_header(header) -> tuple[str, int, int | None, bool, str]:
+    """Return ``(encoding, l1_norm, bit_width, signed, storage)`` of a checked file header.
 
     Format 1 is ``(tag, 1, encoding, l1_norm, bit_width)`` for unsigned integers and bits.
-    Format 2 is ``(tag, 2, encoding, l1_norm, bit_width, signed, storage)``. Only signed
-    integers use it with the storage ``'full'``, so equal data has one format.
+    Format 2 is ``(tag, 2, encoding, l1_norm, bit_width, signed, storage)``. It covers signed
+    integers and compact storage of fresh integers.
     """
-    if type(header) is not tuple or header[:1] != (_BIT_ARRAY_TAG,):
+    if type(header) is not tuple or not header or type(header[0]) is not str or header[0] != _BIT_ARRAY_TAG:
         raise ValueError(
             "Expected data written by BitArray.dump; Context.load_ciphertext loads "
             "ciphertexts of single bits")
@@ -419,10 +429,11 @@ def _parse_header(header) -> tuple[str, int, int | None, bool]:
             or type(storage) is not str or storage not in ('full', 'seeded')):
         raise ValueError(f"Invalid encrypted integer header {header!r}")
     if storage == 'seeded':
-        raise ValueError("This version cannot load encrypted integers in seeded storage")
-    if version == 2 and not signed:
+        if encoding != 'signed' or l1_norm != 1 or bit_width is None or bit_width > 64:
+            raise ValueError("Invalid fresh integer metadata in seeded storage")
+    elif version == 2 and not signed:
         raise ValueError(f"Invalid encrypted integer header {header!r}: format 2 needs signed integers")
-    return encoding, l1_norm, bit_width, signed
+    return encoding, l1_norm, bit_width, signed, storage
 
 
 @dataclass
