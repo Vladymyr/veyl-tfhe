@@ -8,10 +8,7 @@ from .api_low_level import (
     VeylCloudKey,
     )
 
-from .lwe import (
-    LweSampleArray,
-    concatenate,
-    )
+from .lwe import LweSampleArray
 
 from .gates import (
     gate_nand,
@@ -37,6 +34,7 @@ from .random_numbers import DeterministicRNG, SecureRNG
 from .tgsw import clear_nvidia_caches, nvidia_cache_diagnostics
 
 from .api_high_level import (
+    concatenate,
     find_devices,
     Context,
     )

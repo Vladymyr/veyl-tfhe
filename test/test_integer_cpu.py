@@ -1,5 +1,7 @@
 """CPU unit and exhaustive 8-bit functional tests for veyl_tfhe.integer."""
 
+import io
+import itertools
 import pickle
 from types import SimpleNamespace
 
@@ -7,6 +9,7 @@ import numpy
 import pytest
 
 import veyl_tfhe
+from veyl_tfhe import integer
 from veyl_tfhe.api_low_level import VeylParameters
 from veyl_tfhe.experimental.multibit import cpu_pbs_lut_reference
 from veyl_tfhe.integer import (
@@ -835,3 +838,230 @@ def test_bit_array_rejects_other_data():
                    ('veyl-tfhe-bit-array', 1, 'signed', 1, 4)):
         with pytest.raises(ValueError):
             BitArray.loads(pickle.dumps(header) + ciphertext.dumps(), thread)
+
+
+def test_header_formats():
+    ciphertext, thread = _host_ciphertext((3, 4)), HostThread()
+    for signed, header in (
+            (False, ('veyl-tfhe-bit-array', 1, 'boolean', 2, 4)),
+            (True, ('veyl-tfhe-bit-array', 2, 'boolean', 2, 4, True, 'full'))):
+        data = BitArray(ciphertext, 'boolean', l1_norm=2, bit_width=4, signed=signed)
+        saved = data.dumps()
+        assert pickle.load(io.BytesIO(saved)) == header
+        assert BitArray.loads(saved, thread) == data
+
+
+@pytest.mark.parametrize('fields, message', [
+    ((True, 'signed', 1, 4), 'format'), ((1.0, 'signed', 1, 4), 'format'), ((3, 'signed', 1, 4), 'format'),
+    ((1, 'signed', 1, 4, True, 'full'), 'format'), ((2, 'signed', 1, 4, True), 'format'), ((), 'format'),
+    ((1, 'signed', True, 4), 'header'), ((1, 'signed', 1, 4.0), 'header'), ((1, 'signed', 1, 0), 'header'),
+    ((1, None, 1, 4), 'header'), ((2, 'signed', 1, 4, 1, 'full'), 'header'),
+    ((2, 'signed', 1, None, True, 'full'), 'header'), ((2, 'signed', 1, 65, True, 'full'), 'header'),
+    ((2, 'signed', 1, 4, True, 'other'), 'header'), ((2, 'signed', 1, 4, False, 'full'), 'format 2 needs signed'),
+    ((2, 'signed', 1, 4, True, 'seeded'), 'seeded storage'), ((2, 'signed', 1, 4, False, 'seeded'), 'seeded storage')])
+def test_invalid_headers_fail_before_the_arrays(fields, message):
+    # Nothing follows the header, so reading an array would fail with another error.
+    with pytest.raises(ValueError, match=message):
+        BitArray.loads(pickle.dumps(('veyl-tfhe-bit-array', *fields)), HostThread())
+
+
+def test_shape_is_checked_before_the_transfer():
+    data = pickle.dumps(('veyl-tfhe-bit-array', 1, 'signed', 1, 4)) + _host_ciphertext((3,)).dumps()
+    with pytest.raises(ValueError, match='does not match'):
+        BitArray.loads(data, SimpleNamespace())  # has no to_device
+
+
+def _wrap(values, width):
+    """Reduce to signed integers of ``width`` bits."""
+    half = 1 << (width - 1)
+    return [(int(v) + half) % (2 * half) - half for v in values]
+
+
+def _check_signed_pairs(ev, a, b, x, y, width, **kw):
+    pairs = list(zip(map(int, x), map(int, y)))
+    flag = [(p ^ q) & 1 == 1 for p, q in pairs]
+    results = [
+        (integer.add, [p + q for p, q in pairs]), (integer.sub, [p - q for p, q in pairs]),
+        (integer.mul, [p * q for p, q in pairs]), (integer.minimum, [min(p, q) for p, q in pairs]),
+        (integer.maximum, [max(p, q) for p, q in pairs]),
+        (lambda ev, a, b, **kw: select(ev, ev.encrypt_bits(flag), a, b, **kw),
+         [p if c else q for c, (p, q) in zip(flag, pairs)]),
+        (lambda ev, a, b, **kw: bitwise_and3(ev, a, b, a, **kw), [p & q for p, q in pairs])]
+    gates = {'xor': lambda p, q: p ^ q, 'true': lambda p, q: -1, 'a': lambda p, q: p, 'not_b': lambda p, q: ~q}
+    results += [(lambda ev, a, b, gate=gate, **kw: bitwise_gate(ev, gate, a, b, **kw),
+                 [f(p, q) for p, q in pairs]) for gate, f in gates.items()]
+    for op, expected in results:
+        result = op(ev, a, b, **kw)
+        assert (result.signed, result.bit_width) == (True, width)
+        assert ev.decrypt_integer(result).tolist() == _wrap(expected, width)
+    if 2 * width <= 64:
+        result = integer.mul(ev, a, b, full=True, **kw)
+        assert (result.signed, result.bit_width) == (True, 2 * width)
+        assert ev.decrypt_integer(result).tolist() == [p * q for p, q in pairs]
+    for mode in ('ripple', 'tree'):
+        for op, expected in ((integer.lt, [p < q for p, q in pairs]), (integer.le, [p <= q for p, q in pairs]),
+                             (lambda ev, a, b, mode, **kw: integer.eq(ev, a, b, **kw), [p == q for p, q in pairs])):
+            result = op(ev, a, b, mode=mode, **kw)
+            assert not result.signed and ev.decrypt_bits(result).tolist() == expected
+
+
+@pytest.mark.parametrize('width', [1, 2, 3, 4])
+@pytest.mark.parametrize('a_enc, b_enc, out_enc', [
+    ('signed', 'signed', 'signed'), ('boolean', 'signed', 'boolean'), ('boolean', 'boolean', 'signed')])
+def test_signed_exhaustive(width, a_enc, b_enc, out_enc):
+    ev, values = PlaintextSignedEvaluator(), range(-1 << (width - 1), 1 << (width - 1))
+    x, y = zip(*itertools.product(values, values))
+    a = ev.encrypt_integer(x, width, signed=True, encoding=a_enc)
+    b = ev.encrypt_integer(y, width, signed=True, encoding=b_enc)
+    if a_enc == b_enc == 'boolean':
+        a.l1_norm = b.l1_norm = 2
+    _check_signed_pairs(ev, a, b, x, y, width, output_encoding=out_enc)
+    for k in values:
+        a = ev.encrypt_integer(values, width, signed=True, encoding=a_enc)
+        _check_signed_pairs(ev, a, k, values, [k] * len(values), width, output_encoding=out_enc)
+        _check_signed_pairs(ev, k, a, [k] * len(values), values, width, output_encoding=out_enc)
+
+
+@pytest.mark.parametrize('width', [8, 16, 32, 64])
+def test_signed_limits(width):
+    ev, low = PlaintextSignedEvaluator(), -1 << (width - 1)
+    edges = [low, low + 1, -1, 0, 1, -low - 1]
+    x, y = zip(*itertools.product(edges, edges))
+    a, b = (ev.encrypt_integer(v, width, signed=True) for v in (x, y))
+    assert ev.decrypt_integer(a).dtype == numpy.int64
+    _check_signed_pairs(ev, a, b, x, y, width)
+
+
+@pytest.mark.parametrize('signed', [False, True])
+@pytest.mark.parametrize('encoding, out_enc', [('signed', 'signed'), ('boolean', 'signed'), ('signed', 'boolean')])
+def test_one_operand(signed, encoding, out_enc):
+    ev = PlaintextSignedEvaluator()
+    for width in (1, 4, 64):
+        low = -1 << (width - 1) if signed else 0
+        high = low + (1 << width) - 1
+        values = list(range(low, high + 1)) if width < 64 else [low, high, 0, 1, high // 3]
+        x = ev.encrypt_integer(values, width, signed=signed, encoding=encoding)
+
+        def check(result, expected, width=width, signed=signed, encoding=out_enc):
+            assert (result.bit_width, result.signed, result.encoding) == (width, signed, encoding)
+            expected = _wrap(expected, width) if signed else [v % (1 << width) for v in expected]
+            assert ev.decrypt_integer(result).tolist() == expected
+
+        check(integer.negative(ev, x, output_encoding=out_enc), [-v for v in values])
+        check(integer.absolute(ev, x, output_encoding=out_enc), [abs(v) for v in values], signed=False)
+        check(integer.mul(ev, x, x, output_encoding=out_enc), [v * v for v in values])
+        if width < 64:
+            check(integer.mul(ev, x, x, full=True, output_encoding=out_enc), [v * v for v in values], 2 * width)
+        check(bitwise_not(ev, x, output_encoding=out_enc), [~v for v in values])
+        check(to_encoding(ev, x, out_enc), values)
+        check(ev.copy_bit(x)[::-1], values[::-1], encoding=encoding)
+        ev.reset_stats()
+        x.l1_norm = 2
+        for new_width, new_signed in itertools.product((1, 3, 5, 64, None), (False, True, None)):
+            result = integer.cast(ev, x, new_width, new_signed)
+            check(result, values, new_width or width, signed if new_signed is None else new_signed, encoding)
+            assert result.l1_norm == 2
+        for n in (0, 1, width - 1, width, width + 1, 2**70 + 1):
+            check(integer.shift_left(ev, x, n), [v << min(n, 64) for v in values], encoding=encoding)
+            check(integer.shift_right(ev, x, n), [v >> n for v in values], encoding=encoding)
+            r, raw = n % width, [v % (1 << width) for v in values]
+            check(integer.rotate_left(ev, x, n), [v << r | v >> (width - r) for v in raw], encoding=encoding)
+            check(integer.rotate_right(ev, x, n), [v >> r | v << (width - r) for v in raw], encoding=encoding)
+        assert ev.stats['waves'] == []
+
+
+def test_signed_circuits_have_the_unsigned_size():
+    ev = PlaintextSignedEvaluator()
+    for op in (lambda x, y: integer.add(ev, x, y), lambda x, y: integer.lt(ev, x, y),
+               lambda x, y: integer.lt(ev, x, 100), lambda x, y: integer.minimum(ev, x, y),
+               lambda x, y: integer.mul(ev, x, y), lambda x, y: integer.mul(ev, x, 8, full=True)):
+        waves = []
+        for signed in (False, True):
+            x = ev.encrypt_integer([1, 2], 8, signed=signed)
+            ev.reset_stats()
+            op(x, ev.copy_bit(x))
+            waves.append(ev.stats['waves'])
+        assert waves[0] == waves[1]
+
+
+def test_signed_type_errors():
+    ev = PlaintextSignedEvaluator()
+    signed, unsigned = ev.encrypt_integer([-3, 2], 4, signed=True), ev.encrypt_integer([3, 2], 4)
+    for op in (add_uint, sub_uint, mul_uint, lt_uint, le_uint, eq_uint, min_uint, max_uint):
+        for args in ((signed, signed), (signed, 1), (0, signed), (unsigned, signed)):
+            with pytest.raises(ValueError, match='takes unsigned integers'):
+                op(ev, *args)
+    with pytest.raises(ValueError, match='decrypt_integer'):
+        ev.decrypt_uint(signed)
+    with pytest.raises(ValueError, match='decrypt_integer'):
+        integer.decrypt_signed_uint(None, None, signed)
+
+    bit = ev.encrypt_bits([True, False])
+    binary = [integer.add, integer.sub, integer.mul, integer.lt, integer.le, integer.eq,
+              integer.minimum, integer.maximum, lambda ev, a, b: select(ev, bit, a, b),
+              lambda ev, a, b: bitwise_gate(ev, 'false', a, b), lambda ev, a, b: bitwise_or3(ev, 0, a, b)]
+    for op in binary:
+        for args in ((signed, unsigned), (unsigned, integer.cast(ev, signed, 8))):
+            with pytest.raises(ValueError, match='use cast'):
+                op(ev, *args)
+        for value in (8, -9, 1.0, True, [1, 2.5]):
+            with pytest.raises(ValueError):
+                op(ev, signed, value)
+        with pytest.raises(ValueError):
+            op(ev, unsigned, -1)
+    for op in binary[:8]:
+        with pytest.raises(TypeError, match='BitArray'):
+            op(ev, 1, 2)
+    with pytest.raises(ValueError, match='64-bit'):
+        integer.mul(ev, *[ev.encrypt_integer([-1], 33, signed=True)] * 2, full=True)
+
+    for op in (integer.shift_left, integer.shift_right, integer.rotate_left, integer.rotate_right):
+        for amount in (1.0, True, -1, [1], unsigned):
+            with pytest.raises(ValueError, match='shift amount'):
+                op(ev, signed, amount)
+        with pytest.raises(TypeError, match='BitArray of integers'):
+            op(ev, bit, 1)
+    for kwargs in ({'bit_width': True}, {'bit_width': 65}, {'bit_width': 0}, {'signed': 1}, {'signed': 'signed'}):
+        with pytest.raises(ValueError):
+            integer.cast(ev, signed, **kwargs)
+    with pytest.raises(ValueError, match='bit_width'):
+        BitArray(bit.data, 'signed', signed=True)
+    for values, width in (([8], 4), ([-9], 4), ([2**63], 64), ([-2**63 - 1], 64), ([True], 4), ([0.5], 4)):
+        with pytest.raises(ValueError):
+            integer.constant(ev, values, width, signed=True)
+    assert ev.decrypt_integer(integer.constant(ev, [-2**63, 5], 64, signed=True)).tolist() == [-2**63, 5]
+
+
+def test_concatenate():
+    ev = PlaintextSignedEvaluator()
+    x = numpy.arange(-6, 6).reshape(3, 4)
+    a = ev.encrypt_integer(x, 4, signed=True)
+    noisy = a[::-1]
+    noisy.l1_norm = 2
+    for axis in (0, 1, -1, -2):
+        joined = veyl_tfhe.concatenate([a, noisy, a[:0] if axis % 2 == 0 else a[:, :0]], axis=axis)
+        numpy.testing.assert_array_equal(
+            ev.decrypt_integer(joined), numpy.concatenate([x, x[::-1]], axis=axis))
+        assert (joined.signed, joined.bit_width, joined.l1_norm) == (True, 4, 2)
+    joined = integer.concatenate([a])
+    assert not numpy.shares_memory(joined.data, a.data)
+    bits = integer.concatenate([ev.encrypt_bits([True]), ev.encrypt_bits([False])])
+    assert ev.decrypt_bits(bits).tolist() == [True, False]
+
+    for other in (integer.cast(ev, a, signed=False), integer.cast(ev, a, 5), to_encoding(ev, a, 'boolean'),
+                  a[:, :2], a[0]):
+        with pytest.raises(ValueError):
+            integer.concatenate([a, other])
+    for arrays in ([], a, [a, None], [_host_ciphertext((3, 4)), a], [a, _host_ciphertext((3, 4))]):
+        with pytest.raises(TypeError, match='sequence of BitArray'):
+            integer.concatenate(arrays)
+    with pytest.raises(TypeError, match='plaintext phases'):
+        integer.concatenate([a, BitArray(_host_ciphertext((3, 4, 4)), 'signed', bit_width=4, signed=True)])
+    for axis in (True, numpy.False_, None, 0.0):
+        with pytest.raises(TypeError):
+            integer.concatenate([a, a], axis=axis)
+    for arrays, axis in (([a], 2), ([a], -3), ([a[0, 0]], 0)):
+        with pytest.raises(ValueError, match='axis'):
+            integer.concatenate(arrays, axis=axis)
+    with pytest.raises(ValueError, match='out'):
+        veyl_tfhe.concatenate([a, a], out=a)

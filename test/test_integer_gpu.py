@@ -279,6 +279,52 @@ def test_gpu_select_min_max_and_public_operands(integer_context_and_keys):
     check(max_uint(ev, restored, 0), (x + y) % 256)
 
 
+def test_gpu_signed_integers(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    x, y = numpy.array([[-128, -1, 127], [5, -77, 0]]), numpy.array([-128, 100, -1])
+    a, b = (ctx.encrypt_integer(sk, v, 8, signed=True) for v in (x, y))
+
+    def wrap(v):
+        return (v + 128) % 256 - 128
+
+    def check(result, expected, signed=True):
+        assert result.signed is signed
+        decrypt = ctx.decrypt if result.bit_width is None else ctx.decrypt_integer
+        numpy.testing.assert_array_equal(decrypt(sk, result), expected)
+
+    check(integer_mod.add(ev, a, b), wrap(x + y))
+    check(integer_mod.sub(ev, -3, a, output_encoding='boolean'), wrap(-3 - x))
+    check(integer_mod.mul(ev, a, b, full=True), x * y)
+    check(integer_mod.mul(ev, a, -100, full=True), x * -100)
+    check(integer_mod.mul(ev, a, a, full=True), x * x)
+    for mode in ('ripple', 'tree'):
+        check(integer_mod.lt(ev, a, b, mode=mode), x < y, signed=False)
+    check(integer_mod.le(ev, a, -1), x <= -1, signed=False)
+    check(integer_mod.maximum(ev, a, b), numpy.maximum(x, y))
+    check(integer_mod.minimum(ev, a, 0), numpy.minimum(x, 0))
+    check(integer_mod.absolute(ev, a), abs(x), signed=False)
+    check(bitwise_gate(ev, 'xor', a, b), x ^ y)
+
+
+def test_gpu_free_integer_operations(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    x = numpy.array([[-128, -1, 127], [5, -77, 0]])
+    a = ctx.encrypt_integer(sk, x, 8, signed=True)
+    for result, expected in [
+            (integer_mod.cast(ev, a, 64), x), (integer_mod.cast(ev, a, signed=False), x % 256),
+            (integer_mod.shift_right(ev, a, 3), x >> 3), (integer_mod.shift_left(ev, a, 9), 0 * x),
+            (integer_mod.shift_left(ev, a, 1), (2 * x + 128) % 256 - 128),
+            (integer_mod.rotate_left(ev, integer_mod.cast(ev, a, signed=False), 4),
+             x % 16 * 16 + x % 256 // 16),
+            (integer_mod.constant(ev, x, 8, signed=True), x),
+            (integer_mod.concatenate([a[1:], ev.copy_bit(a), a[:0]], axis=0), numpy.r_[x[1:], x]),
+            (integer_mod.concatenate([a, a[:, :1]], axis=-1), numpy.c_[x, x[:, :1]])]:
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, result), expected)
+    assert ev.stats['waves'] == []
+
+
 def test_closed_context_rejects_evaluator(integer_context_and_keys):
     ctx, sk, ck = integer_context_and_keys
     with veyl_tfhe.Context(thread=ctx.thread) as other:

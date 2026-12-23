@@ -11,7 +11,7 @@ from .lwe import LweSampleArray
 from .api_low_level import (
     VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
     _require_key, encrypt, decrypt, empty_ciphertext)
-from . import gates
+from . import gates, lwe
 from .random_numbers import SecureRNG
 from .memory_management import GPUMemoryPool
 from .gates import get_shape, result_shape
@@ -22,6 +22,20 @@ from .tgsw import (
 
 if TYPE_CHECKING:
     from .integer import BitArray, SignedIntegerEvaluator
+
+
+def concatenate(lwe_sample_arrays, axis=0, out=None):
+    """
+    Concatenates several ciphertext arrays along ``axis``. For encrypted integers
+    (:py:class:`~veyl_tfhe.integer.BitArray`), ``axis`` is a batch axis and ``out`` is not supported.
+    """
+    from . import integer
+
+    if any(isinstance(x, integer.BitArray) for x in (*lwe_sample_arrays, out)):
+        if out is not None:
+            raise ValueError("concatenate does not support out for encrypted integers")
+        return integer.concatenate(lwe_sample_arrays, axis)
+    return lwe.concatenate(lwe_sample_arrays, axis, out)
 
 
 class NvidiaDeviceID:
@@ -379,40 +393,42 @@ class Context:
 
     def encrypt_integer(
             self, secret_key: VeylSecretKey, values, bit_width: int, *,
-            allow_unaudited_params: bool = False) -> 'BitArray':
+            signed: bool = False, allow_unaudited_params: bool = False) -> 'BitArray':
         """
-        Encrypts unsigned integers from ``0`` to ``2**bit_width - 1``.
+        Encrypts integers from ``0`` to ``2**bit_width - 1``, or from ``-2**(bit_width - 1)``
+        to ``2**(bit_width - 1) - 1`` with ``signed=True``.
         The secret key must use ``security_profile='integer-128'`` unless
         ``allow_unaudited_params`` is set.
 
-        The low-level analogue: :py:func:`~veyl_tfhe.integer.encrypt_signed_uint`.
+        The low-level analogue: :py:func:`~veyl_tfhe.integer.encrypt_integer`.
 
         :returns: a :py:class:`~veyl_tfhe.integer.BitArray` object with the batch shape of ``values``.
         """
         self._check_open()
         _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
-        from .integer import _check_integer_params, encrypt_signed_uint
+        from .integer import _check_integer_params, encrypt_integer
 
         if not allow_unaudited_params:
             _check_integer_params(secret_key.params)
-        return encrypt_signed_uint(self.thread, self.rng, secret_key, values, bit_width)
+        return encrypt_integer(self.thread, self.rng, secret_key, values, bit_width, signed=signed)
 
     def decrypt_integer(self, secret_key: VeylSecretKey, ciphertext: 'BitArray') -> numpy.ndarray:
         """
-        Decrypts unsigned integers.
+        Decrypts integers. The ciphertext records whether they are signed.
 
-        The low-level analogue: :py:func:`~veyl_tfhe.integer.decrypt_signed_uint`.
+        The low-level analogue: :py:func:`~veyl_tfhe.integer.decrypt_integer`.
 
-        :returns: a ``numpy.ndarray`` of integers with the batch shape of ``ciphertext``.
+        :returns: a ``numpy.ndarray`` of integers with the batch shape of ``ciphertext``,
+            of the type ``numpy.int64`` for signed integers.
         """
         self._check_open()
         _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
-        from .integer import decrypt_signed_uint
+        from .integer import decrypt_integer
 
         if getattr(ciphertext, 'bit_width', None) is None:
             raise ValueError(
                 f"Expected encrypted integers, got {ciphertext!r}; use decrypt for encrypted bits")
-        return decrypt_signed_uint(self.thread, secret_key, ciphertext)
+        return decrypt_integer(self.thread, secret_key, ciphertext)
 
     def make_virtual_machine(self, cloud_key: VeylCloudKey) -> 'VirtualMachine':
         """

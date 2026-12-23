@@ -164,6 +164,31 @@ def test_encrypted_integers(context):
         integer.decrypt_signed_uint(context.thread, secret_key, loaded), values)
 
 
+@pytest.mark.parametrize('api', ['CPU', pytest.param('NVIDIA', marks=pytest.mark.gpu)])
+def test_signed_integers(api):
+    with veyl_tfhe.Context(rng=veyl_tfhe.DeterministicRNG(5), api=api) as ctx:
+        secret_key = ctx.make_secret_key(security_profile='integer-128')
+        for width in (1, 8, 64):
+            low = -1 << (width - 1)
+            values = [low, -1, 0, -low - 1]
+            for encrypted in (
+                    ctx.encrypt_integer(secret_key, values, width, signed=True),
+                    integer.encrypt_integer(ctx.thread, ctx.rng, secret_key, values, width,
+                                            signed=True, encoding='boolean')):
+                loaded = ctx.load_integer(encrypted.dumps())
+                assert loaded == encrypted and loaded.signed
+                joined = veyl_tfhe.concatenate([loaded[2:], loaded[:2], loaded[:0]])
+                for decrypted in (ctx.decrypt_integer(secret_key, joined),
+                                  integer.decrypt_integer(ctx.thread, secret_key, joined)):
+                    assert decrypted.dtype == numpy.int64
+                    assert decrypted.tolist() == values[2:] + values[:2]
+        assert 'bit_width=64, signed=True' in repr(joined)
+        with pytest.raises(ValueError, match=r'\[-2\*\*7, 2\*\*7\)'):
+            ctx.encrypt_integer(secret_key, [128], 8, signed=True)
+        with pytest.raises(ValueError, match='signed must be'):
+            ctx.encrypt_integer(secret_key, [1], 8, signed=1)
+
+
 def test_cloud_key_file(context):
     _, cloud_key = context.make_key_pair(**_SMALL)
     data = cloud_key.dumps()

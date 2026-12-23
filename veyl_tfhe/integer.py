@@ -27,7 +27,8 @@ the configured noise budget before bootstrapping.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import dataclass, replace
 from enum import Enum
 from functools import lru_cache
 import io
@@ -36,6 +37,7 @@ import threading
 from typing import Sequence
 
 import math
+import operator
 
 import numpy
 
@@ -44,10 +46,12 @@ from .api_low_level import (
     VeylCloudKey, VeylParameters, VeylSecretKey, _check_context_open, _plaintext_bits,
     _validate_plaintext, empty_ciphertext)
 from .bootstrap import bootstrap_lut
+from .cpu_client import CpuThread
 from .cuda_env import thread_device as _thread_device
 from .lwe import (
     LweSampleArray,
     _Ciphertext,
+    concatenate as lwe_concatenate,
     _check_lwe_params,
     _planner,
     lwe_add_mul_to,
@@ -73,7 +77,7 @@ SIGNED_THETA: int = round(_Q / 12)                 # 357913941 (~+1/12)
 # Forms that scale a signed bit by 3 reach 3 * SIGNED_THETA = 2^30 - 1, one unit short of 1/4.
 MIXED_QUARTER_RADIUS: float = (QUARTER_T32 - 1) / _Q
 DEFAULT_MAX_SIGNED_GAIN: int = 9
-_BIT_ARRAY_FORMAT = ('veyl-tfhe-bit-array', 1)
+_BIT_ARRAY_TAG = 'veyl-tfhe-bit-array'
 
 
 class Encoding(str, Enum):
@@ -126,16 +130,26 @@ def decode_bits_t32(phases) -> numpy.ndarray:
     return numpy.asarray(phases, dtype=Torus32) > 0
 
 
-def split_uint_to_bits(values, bit_width: int) -> numpy.ndarray:
-    """Split unsigned integers into LSB-first boolean arrays of shape ``(..., bit_width)``.
-
-    Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``.
-    """
+def _check_width(bit_width) -> int:
     if isinstance(bit_width, bool) or not isinstance(bit_width, (int, numpy.integer)):
         raise ValueError(f"bit_width must be a positive integer, got {bit_width!r}")
-    width = int(bit_width)
-    if width < 1 or width > 64:
-        raise ValueError(f"bit_width must be in [1, 64], got {width}")
+    if not 1 <= bit_width <= 64:
+        raise ValueError(f"bit_width must be in [1, 64], got {bit_width}")
+    return int(bit_width)
+
+
+def _check_signed(signed) -> bool:
+    if not isinstance(signed, (bool, numpy.bool_)):
+        raise ValueError(f"signed must be True or False, got {signed!r}")
+    return bool(signed)
+
+
+def _split_integers(values, bit_width: int, signed: bool) -> numpy.ndarray:
+    """Split integers into LSB-first bits, in two's complement if ``signed``."""
+    width = _check_width(bit_width)
+    low, high = (-1 << (width - 1), 1 << (width - 1)) if _check_signed(signed) else (0, 1 << width)
+    limits_error = "values must be in " + (
+        f"[-2**{width - 1}, 2**{width - 1})" if signed else f"[0, 2**{width})")
     vals = numpy.asarray(values)
     if vals.dtype.kind in 'mM':  # NumPy converts some times to integers
         raise ValueError("values must be integers")
@@ -146,17 +160,25 @@ def split_uint_to_bits(values, bit_width: int) -> numpy.ndarray:
         if not all(isinstance(v, (int, numpy.integer))
                    and not isinstance(v, (bool, numpy.timedelta64)) for v in flat):
             raise ValueError("values must be integers")
-        if any(int(v) < 0 or int(v) >= (1 << width) for v in flat):
-            raise ValueError(f"values must be in [0, 2**{width})")
-        vals = numpy.asarray([int(v) for v in flat], dtype=numpy.uint64).reshape(exact.shape)
+        if any(not low <= int(v) < high for v in flat):
+            raise ValueError(limits_error)
+        vals = numpy.asarray([int(v) % (1 << 64) for v in flat], dtype=numpy.uint64).reshape(exact.shape)
     elif vals.size:
         limits = numpy.iinfo(vals.dtype)
-        if ((limits.min < 0 and int(vals.min()) < 0)
-                or (limits.max >= (1 << width) and int(vals.max()) >= (1 << width))):
-            raise ValueError(f"values must be in [0, 2**{width})")
+        if ((limits.min < low and int(vals.min()) < low)
+                or (limits.max >= high and int(vals.max()) >= high)):
+            raise ValueError(limits_error)
     vals64 = numpy.asarray(vals, dtype=numpy.uint64)
     shifts = numpy.arange(width, dtype=numpy.uint64)
     return (((vals64[..., None] >> shifts) & numpy.uint64(1)) != 0)
+
+
+def split_uint_to_bits(values, bit_width: int) -> numpy.ndarray:
+    """Split unsigned integers into LSB-first boolean arrays of shape ``(..., bit_width)``.
+
+    Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``.
+    """
+    return _split_integers(values, bit_width, False)
 
 
 def combine_bits_to_uint(bits, bit_width: int | None = None) -> numpy.ndarray:
@@ -177,6 +199,15 @@ def combine_bits_to_uint(bits, bit_width: int | None = None) -> numpy.ndarray:
         return (arr.astype(numpy.uint64) << shifts).sum(axis=-1, dtype=numpy.uint64)
     shifts = numpy.arange(width, dtype=numpy.int64)
     return (arr.astype(numpy.int64) << shifts).sum(axis=-1, dtype=numpy.int64)
+
+
+def _combine_integers(bits: numpy.ndarray, signed: bool) -> numpy.ndarray:
+    if not signed:
+        return combine_bits_to_uint(bits)
+    width = bits.shape[-1]
+    weights = numpy.int64(1) << numpy.arange(width, dtype=numpy.int64)
+    weights[-1] = -1 << (width - 1)
+    return (bits * weights).sum(axis=-1, dtype=numpy.int64)
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +258,8 @@ class BitArray(_Ciphertext):
 
     ``bit_width is None`` marks a scalar bit array of shape ``batch_shape``
     (e.g. a comparison result). A positive ``bit_width`` marks an LSB-first
-    unsigned integer of shape ``batch_shape + (bit_width,)``.
+    integer of shape ``batch_shape + (bit_width,)``. With ``signed`` it is in two's
+    complement. This is independent of ``encoding``, which describes single bits.
 
     ``l1_norm`` tracks the compositional L1 noise multiplier separately from
     ``LweSampleArray.current_variances`` (which only records key-switch noise).
@@ -237,6 +269,7 @@ class BitArray(_Ciphertext):
     encoding: Encoding
     l1_norm: int = 1
     bit_width: int | None = None
+    signed: bool = False
 
     def __post_init__(self):
         self.encoding = _as_encoding(self.encoding)
@@ -254,9 +287,13 @@ class BitArray(_Ciphertext):
             if len(self.shape) < 1 or self.shape[-1] != self.bit_width:
                 raise ValueError(
                     f"data shape {self.shape} does not match bit_width={self.bit_width}")
+        self.signed = _check_signed(self.signed)
+        if self.signed:
+            _check_width(self.bit_width)
 
     def __repr__(self):
-        return (f"BitArray(batch_shape={self.batch_shape}, bit_width={self.bit_width}, "
+        signed = "signed=True, " if self.signed else ""
+        return (f"BitArray(batch_shape={self.batch_shape}, bit_width={self.bit_width}, {signed}"
                 f"encoding={self.encoding.value!r}, l1_norm={self.l1_norm})")
 
     def __getitem__(self, index) -> 'BitArray':
@@ -266,7 +303,7 @@ class BitArray(_Ciphertext):
         data = self.data[index]
         if isinstance(self.data, numpy.ndarray):
             data = numpy.asarray(data)
-        return BitArray(data, self.encoding, l1_norm=self.l1_norm, bit_width=self.bit_width)
+        return replace(self, data=data)
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -291,7 +328,8 @@ class BitArray(_Ciphertext):
             ciphertext: LweSampleArray,
             *,
             l1_norm: int,
-            bit_width: int | None = None) -> 'BitArray':
+            bit_width: int | None = None,
+            signed: bool = False) -> 'BitArray':
         """Wrap an existing ``+/- 1/8`` Boolean ``LweSampleArray`` without copying.
 
         ``l1_norm`` states the input noise relative to one bootstrap output:
@@ -299,10 +337,13 @@ class BitArray(_Ciphertext):
         ``gate_mux`` outputs (two bootstraps before one key switch).
         Understating it can skip a required refresh in a carry chain.
         """
-        return cls(ciphertext, Encoding.BOOLEAN, l1_norm=l1_norm, bit_width=bit_width)
+        return cls(ciphertext, Encoding.BOOLEAN, l1_norm=l1_norm, bit_width=bit_width, signed=signed)
 
     def to_lwe(self) -> LweSampleArray:
         """Return the underlying ``LweSampleArray`` without changing the encoding.
+
+        It does not record ``bit_width``, ``signed`` or ``l1_norm``. Give them to
+        :py:meth:`from_boolean_ciphertext` to wrap it again.
 
         For Boolean gates, request ``output_encoding='boolean'`` on the integer
         operation first. Signed bits have a smaller amplitude.
@@ -312,10 +353,14 @@ class BitArray(_Ciphertext):
         return self.data
 
     def dump(self, file_obj):
-        """Serialize the ciphertext, encoding, bit width and noise count to a binary file object."""
+        """Serialize the ciphertext, encoding, type and noise count to a binary file object.
+
+        Versions before 0.8.0 cannot read signed integers.
+        """
         ciphertext = self.to_lwe()
-        pickle.dump(
-            _BIT_ARRAY_FORMAT + (self.encoding.value, self.l1_norm, self.bit_width), file_obj)
+        fields = (self.encoding.value, self.l1_norm, self.bit_width)
+        header = (_BIT_ARRAY_TAG, 2, *fields, True, 'full') if self.signed else (_BIT_ARRAY_TAG, 1, *fields)
+        pickle.dump(header, file_obj)
         ciphertext.dump(file_obj)
 
     def dumps(self) -> bytes:
@@ -327,22 +372,49 @@ class BitArray(_Ciphertext):
     @classmethod
     def load(cls, file_obj, thr) -> 'BitArray':
         """Deserialize from a binary file object into the memory of the thread ``thr``."""
-        header = load_object(file_obj)
-        if not isinstance(header, tuple) or header[:1] != _BIT_ARRAY_FORMAT[:1]:
-            raise ValueError(
-                "Expected data written by BitArray.dump; Context.load_ciphertext loads "
-                "ciphertexts of single bits")
-        if header[:2] != _BIT_ARRAY_FORMAT or len(header) != 5:
-            raise ValueError(f"Unsupported encrypted integer format {header!r}")
-        encoding, l1_norm, bit_width = header[2:]
+        encoding, l1_norm, bit_width, signed = _parse_header(load_object(file_obj))
         with _thread_device(thr):
-            ciphertext = LweSampleArray.load(file_obj, thr)
-        return cls(ciphertext, encoding, l1_norm=l1_norm, bit_width=bit_width)
+            # Check the shape in main memory before a transfer to the GPU.
+            result = cls(LweSampleArray.load(file_obj, CpuThread()), encoding,
+                         l1_norm=l1_norm, bit_width=bit_width, signed=signed)
+            host = result.data
+            result.data = LweSampleArray(
+                host.params, *map(thr.to_device, (host.a, host.b, host.current_variances)))
+        return result
 
     @classmethod
     def loads(cls, data: bytes, thr) -> 'BitArray':
         """Deserialize from a bytestring into the memory of the thread ``thr``."""
         return cls.load(io.BytesIO(data), thr)
+
+
+def _parse_header(header) -> tuple[str, int, int | None, bool]:
+    """Return ``(encoding, l1_norm, bit_width, signed)`` of a checked file header.
+
+    Format 1 is ``(tag, 1, encoding, l1_norm, bit_width)`` for unsigned integers and bits.
+    Format 2 is ``(tag, 2, encoding, l1_norm, bit_width, signed, storage)``. Only signed
+    integers use it with the storage ``'full'``, so equal data has one format.
+    """
+    if type(header) is not tuple or header[:1] != (_BIT_ARRAY_TAG,):
+        raise ValueError(
+            "Expected data written by BitArray.dump; Context.load_ciphertext loads "
+            "ciphertexts of single bits")
+    version = header[1] if len(header) > 1 else None
+    if type(version) is not int or (version, len(header)) not in ((1, 5), (2, 7)):
+        raise ValueError(f"Unsupported encrypted integer format {header!r}")
+    encoding, l1_norm, bit_width = header[2:5]
+    signed, storage = header[5:] if version == 2 else (False, 'full')
+    if (type(encoding) is not str or encoding not in ('boolean', 'signed')
+            or type(l1_norm) is not int or l1_norm < 0
+            or not (bit_width is None or type(bit_width) is int and bit_width >= 1)
+            or type(signed) is not bool or (signed and (bit_width is None or bit_width > 64))
+            or type(storage) is not str or storage not in ('full', 'seeded')):
+        raise ValueError(f"Invalid encrypted integer header {header!r}")
+    if storage == 'seeded':
+        raise ValueError("This version cannot load encrypted integers in seeded storage")
+    if version == 2 and not signed:
+        raise ValueError(f"Invalid encrypted integer header {header!r}: format 2 needs signed integers")
+    return encoding, l1_norm, bit_width, signed
 
 
 @dataclass
@@ -363,6 +435,11 @@ class _LinearExpr:
 # ---------------------------------------------------------------------------
 # GPU encrypt / decrypt helpers
 # ---------------------------------------------------------------------------
+
+
+def _require_unsigned(name: str, alternative: str, *operands):
+    if any(isinstance(x, BitArray) and x.signed for x in operands):
+        raise ValueError(f"{name} takes unsigned integers; use {alternative} for signed integers")
 
 
 def encrypt_signed_bits(
@@ -391,6 +468,34 @@ def decrypt_signed_bits(thr, secret_key: VeylSecretKey, bit_array: BitArray) -> 
     return decode_bits_t32(phases)
 
 
+def encrypt_integer(
+        thr,
+        rng,
+        secret_key: VeylSecretKey,
+        values,
+        bit_width: int,
+        *,
+        signed: bool = False,
+        encoding: Encoding | str = Encoding.SIGNED,
+        memory_pool=None) -> BitArray:
+    """Encrypt integers as LSB-first bits under ``encoding``.
+
+    Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``, or outside
+    ``[-2**(bit_width - 1), 2**(bit_width - 1))`` with ``signed=True``.
+    """
+    bits = encrypt_signed_bits(
+        thr, rng, secret_key, _split_integers(values, bit_width, signed),
+        encoding=encoding, memory_pool=memory_pool)
+    return replace(bits, bit_width=bit_width, signed=signed)
+
+
+def decrypt_integer(thr, secret_key: VeylSecretKey, ciphertext: BitArray) -> numpy.ndarray:
+    """Decrypt a :py:class:`BitArray` of integers. Signed integers give ``int64``."""
+    if ciphertext.bit_width is None:
+        raise ValueError("Expected encrypted integers; use decrypt_signed_bits for encrypted bits")
+    return _combine_integers(decrypt_signed_bits(thr, secret_key, ciphertext), ciphertext.signed)
+
+
 def encrypt_signed_uint(
         thr,
         rng,
@@ -404,15 +509,8 @@ def encrypt_signed_uint(
 
     Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``.
     """
-    enc = _as_encoding(encoding)
-    bits = split_uint_to_bits(values, bit_width)
-    encoded = encode_bits_t32(bits, enc)
-    with _thread_device(thr):
-        ct = empty_ciphertext(thr, secret_key.params, encoded.shape, memory_pool=memory_pool)
-        lwe_encrypt(
-            thr, rng, ct, thr.to_device(encoded),
-            secret_key.params.in_out_params.min_noise, secret_key.lwe_key)
-    return BitArray(ct, enc, l1_norm=1, bit_width=int(bit_width))
+    return encrypt_integer(
+        thr, rng, secret_key, values, bit_width, encoding=encoding, memory_pool=memory_pool)
 
 
 def decrypt_signed_uint(
@@ -421,6 +519,7 @@ def decrypt_signed_uint(
         ciphertext: BitArray,
         bit_width: int | None = None) -> numpy.ndarray:
     """Decrypt a :py:class:`BitArray` integer into unsigned NumPy integers."""
+    _require_unsigned('decrypt_signed_uint', 'decrypt_integer', ciphertext)
     width = ciphertext.bit_width if bit_width is None else bit_width
     if width is None:
         raise ValueError(
@@ -531,11 +630,23 @@ class PlaintextSignedEvaluator:
     def encrypt_uint(
             self, values, bit_width: int, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
         """Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``."""
-        enc = _as_encoding(encoding)
-        bits = split_uint_to_bits(values, bit_width)
-        return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=int(bit_width))
+        return self.encrypt_integer(values, bit_width, encoding=encoding)
+
+    def encrypt_integer(
+            self, values, bit_width: int, *, signed: bool = False,
+            encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+        """The analogue of :py:func:`encrypt_integer`."""
+        bits = self.encrypt_bits(_split_integers(values, bit_width, signed), encoding=encoding)
+        return replace(bits, bit_width=bit_width, signed=signed)
+
+    def decrypt_integer(self, arr: BitArray) -> numpy.ndarray:
+        """The analogue of :py:func:`decrypt_integer`."""
+        if arr.bit_width is None:
+            raise ValueError("Expected integers; use decrypt_bits for single bits")
+        return _combine_integers(self.decrypt_bits(arr), arr.signed)
 
     def decrypt_uint(self, arr: BitArray, bit_width: int | None = None) -> numpy.ndarray:
+        _require_unsigned('decrypt_uint', 'decrypt_integer', arr)
         width = arr.bit_width if bit_width is None else bit_width
         if width is None:
             raise ValueError("bit_width is required when decrypting an untyped BitArray")
@@ -549,7 +660,7 @@ class PlaintextSignedEvaluator:
             for k in range(arr.bit_width)
         ]
 
-    def pack_bits(self, bits: Sequence[BitArray]) -> BitArray:
+    def pack_bits(self, bits: Sequence[BitArray], *, signed: bool = False) -> BitArray:
         if not bits:
             raise ValueError("Cannot pack an empty sequence of bits")
         enc = bits[0].encoding
@@ -557,16 +668,16 @@ class PlaintextSignedEvaluator:
             raise ValueError("All bits packed into an integer must share one encoding")
         stacked = numpy.stack([b.data for b in bits], axis=-1)
         return BitArray(
-            stacked, enc, l1_norm=max(b.l1_norm for b in bits), bit_width=len(bits))
+            stacked, enc, l1_norm=max(b.l1_norm for b in bits), bit_width=len(bits), signed=signed)
 
     def copy_bit(self, arr: BitArray, shape: tuple[int, ...] | None = None) -> BitArray:
         """Copy ``arr``, broadcast to ``shape`` if given."""
         data = numpy.broadcast_to(arr.data, arr.shape if shape is None else shape).copy()
-        return BitArray(data, arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
+        return replace(arr, data=data)
 
     def negate_bit(self, arr: BitArray) -> BitArray:
         neg = (numpy.uint32(0) - arr.data.view(numpy.uint32)).view(Torus32)
-        return BitArray(neg, arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
+        return replace(arr, data=neg)
 
     def trivial_constant(
             self,
@@ -574,10 +685,11 @@ class PlaintextSignedEvaluator:
             shape: tuple[int, ...],
             *,
             encoding: Encoding | str = Encoding.SIGNED,
-            bit_width: int | None = None) -> BitArray:
+            bit_width: int | None = None,
+            signed: bool = False) -> BitArray:
         enc = _as_encoding(encoding)
         phases = numpy.full(shape, encode_bits_t32(value, enc), dtype=Torus32)
-        return BitArray(phases, enc, l1_norm=0, bit_width=bit_width)
+        return BitArray(phases, enc, l1_norm=0, bit_width=bit_width, signed=signed)
 
     def linear_comb(
             self,
@@ -833,7 +945,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
             for k in range(arr.bit_width)
         ]
 
-    def pack_bits(self, bits: Sequence[BitArray]) -> BitArray:
+    def pack_bits(self, bits: Sequence[BitArray], *, signed: bool = False) -> BitArray:
         if not bits:
             raise ValueError("Cannot pack an empty sequence of bits")
         enc = bits[0].encoding
@@ -843,7 +955,8 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         lwes = [self._ciphertext(b) for b in bits]
         with _thread_device(self.thr):
             ct = lwe_stack(lwes, axis=-1, xp=self._cupy)
-        return BitArray(ct, enc, l1_norm=max(b.l1_norm for b in bits), bit_width=len(bits))
+        return BitArray(
+            ct, enc, l1_norm=max(b.l1_norm for b in bits), bit_width=len(bits), signed=signed)
 
     def copy_bit(self, arr: BitArray, shape: tuple[int, ...] | None = None) -> BitArray:
         """Copy ``arr``, broadcast to ``shape`` if given."""
@@ -854,7 +967,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
                 self.thr, self.params, src.shape if shape is None else shape,
                 memory_pool=self.memory_pool)
             lwe_copy(self.thr, out, src)
-        return BitArray(out, arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
+        return replace(arr, data=out)
 
     def negate_bit(self, arr: BitArray) -> BitArray:
         self._check_open()
@@ -862,7 +975,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         with _thread_device(self.thr):
             out = empty_ciphertext(self.thr, self.params, src.shape, memory_pool=self.memory_pool)
             lwe_negate(self.thr, out, src)
-        return BitArray(out, arr.encoding, l1_norm=arr.l1_norm, bit_width=arr.bit_width)
+        return replace(arr, data=out)
 
     def trivial_constant(
             self,
@@ -870,7 +983,8 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
             shape: tuple[int, ...],
             *,
             encoding: Encoding | str = Encoding.SIGNED,
-            bit_width: int | None = None) -> BitArray:
+            bit_width: int | None = None,
+            signed: bool = False) -> BitArray:
         self._check_open()
         enc = _as_encoding(encoding)
         phases = encode_bits_t32(value, enc)
@@ -880,7 +994,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
                 lwe_noiseless_trivial(self.thr, out, self.thr.to_device(phases))
             else:
                 lwe_noiseless_trivial_constant(self.thr, out, phases[()])
-        return BitArray(out, enc, l1_norm=0, bit_width=bit_width)
+        return BitArray(out, enc, l1_norm=0, bit_width=bit_width, signed=signed)
 
     def linear_comb(
             self,
@@ -960,7 +1074,7 @@ def to_encoding(ev, arr: BitArray, encoding: Encoding | str) -> BitArray:
         return res
     bits = ev.unpack_bits(arr)
     items = [(ev.linear_comb([(1, b)], decision_radius=radius), lut) for b in bits]
-    return ev.pack_bits(ev.pbs_wave(items))
+    return ev.pack_bits(ev.pbs_wave(items), signed=arr.signed)
 
 
 def bitwise_not(ev, a: BitArray, *, output_encoding: Encoding | str | None = None) -> BitArray:
@@ -1041,22 +1155,32 @@ def _two_input_expr_and_lut(
     raise ValueError(f"Unsupported bootstrapped gate {gate!r}")
 
 
+def constant(
+        ev, values, bit_width: int, *, signed: bool = False,
+        encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Wrap public integers as noiseless ciphertexts. The evaluator can read them.
+
+    Raise ``ValueError`` for integers outside the range of the type, as :py:func:`encrypt_integer`.
+    """
+    _validate_plaintext(values)
+    bits = _split_integers(values, bit_width, signed)
+    return ev.trivial_constant(bits, bits.shape, encoding=encoding, bit_width=bit_width, signed=signed)
+
+
 def constant_uint(
         ev, values, bit_width: int, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Wrap public unsigned integers as noiseless ciphertexts. The evaluator can read them.
 
     Raise ``ValueError`` for integers outside ``[0, 2**bit_width)``.
     """
-    _validate_plaintext(values)
-    bits = split_uint_to_bits(values, bit_width)
-    return ev.trivial_constant(bits, bits.shape, encoding=encoding, bit_width=bit_width)
+    return constant(ev, values, bit_width, encoding=encoding)
 
 
-def _public_bits(value, bit_width: int | None) -> numpy.ndarray:
+def _public_bits(value, bit_width: int | None, signed: bool) -> numpy.ndarray:
     """Return the bits of public integers, or public booleans if ``bit_width`` is ``None``."""
     _validate_plaintext(value)
     if bit_width is not None:
-        return split_uint_to_bits(value, bit_width)
+        return _split_integers(value, bit_width, signed)
     bits = numpy.asarray(value)
     if bits.size and bits.dtype != numpy.bool_:
         raise ValueError("Public operands of single-bit arrays must be booleans")
@@ -1073,7 +1197,7 @@ def _single_public_operand(a, b):
     """
     for x, value, public_first in ((a, b, False), (b, a, True)):
         if isinstance(x, BitArray) and not isinstance(value, BitArray):
-            bits = _public_bits(value, x.bit_width)
+            bits = _public_bits(value, x.bit_width, x.signed)
             shape = bits.shape if x.bit_width is None else bits.shape[:-1]
             if math.prod(shape) == 1 and len(shape) <= len(x.batch_shape):
                 return x, bits.ravel().tolist(), public_first
@@ -1085,16 +1209,18 @@ def _align_operands(ev, *operands) -> tuple[BitArray, ...]:
     encrypted = [x for x in operands if isinstance(x, BitArray)]
     if not encrypted:
         raise TypeError("At least one operand must be a BitArray")
-    width, encoding = encrypted[0].bit_width, encrypted[0].encoding
+    width, encoding, signed = encrypted[0].bit_width, encrypted[0].encoding, encrypted[0].signed
     for x in encrypted:
+        if x.signed != signed and None not in (width, x.bit_width):
+            raise ValueError("Cannot mix signed and unsigned integers; use cast to convert one of them")
         if x.bit_width != width:
             raise ValueError(f"Mismatched bit_width: {width} vs {x.bit_width}")
 
     def convert(value):
         if isinstance(value, BitArray):
             return value
-        bits = _public_bits(value, width)
-        return ev.trivial_constant(bits, bits.shape, encoding=encoding, bit_width=width)
+        bits = _public_bits(value, width, signed)
+        return ev.trivial_constant(bits, bits.shape, encoding=encoding, bit_width=width, signed=signed)
 
     aligned = [convert(x) for x in operands]
     try:
@@ -1150,7 +1276,7 @@ def _bitwise_public(ev, gate, x, bits, public_first, out_enc) -> BitArray:
                      for v in (False, True))
         terms.append(zero if zero is one else (1 if one else -1, bit))
     results = _term_bits(ev, terms, x.batch_shape, out_enc)
-    return results[0] if x.bit_width is None else ev.pack_bits(results)
+    return results[0] if x.bit_width is None else ev.pack_bits(results, signed=x.signed)
 
 
 def bitwise_gate(
@@ -1186,9 +1312,11 @@ def bitwise_gate(
         out_enc = _as_encoding(output_encoding)
 
     if name == 'false':
-        return ev.trivial_constant(False, a.shape, encoding=out_enc, bit_width=a.bit_width)
+        return ev.trivial_constant(
+            False, a.shape, encoding=out_enc, bit_width=a.bit_width, signed=a.signed)
     if name == 'true':
-        return ev.trivial_constant(True, a.shape, encoding=out_enc, bit_width=a.bit_width)
+        return ev.trivial_constant(
+            True, a.shape, encoding=out_enc, bit_width=a.bit_width, signed=a.signed)
     if name == 'a':
         return ev.copy_bit(a) if a.encoding is out_enc else to_encoding(ev, a, out_enc)
     if name == 'not_a':
@@ -1206,7 +1334,7 @@ def bitwise_gate(
     a_bits = ev.unpack_bits(a)
     b_bits = ev.unpack_bits(b)
     wave_items = [_two_input_expr_and_lut(ev, name, ai, bi, out_enc) for ai, bi in zip(a_bits, b_bits)]
-    return ev.pack_bits(ev.pbs_wave(wave_items))
+    return ev.pack_bits(ev.pbs_wave(wave_items), signed=a.signed)
 
 
 def bitwise_and(ev, a: BitArray, b: BitArray, *, output_encoding=None) -> BitArray:
@@ -1273,7 +1401,7 @@ def _three_input_threshold(
     results = ev.pbs_wave([
         (ev.linear_comb([(1, ai), (1, bi), (1, ci)], constant_t32=const), lut)
         for ai, bi, ci in zip(*columns)])
-    return results[0] if a.bit_width is None else ev.pack_bits(results)
+    return results[0] if a.bit_width is None else ev.pack_bits(results, signed=a.signed)
 
 
 def bitwise_and3(
@@ -1295,7 +1423,7 @@ def bitwise_or3(
 # ---------------------------------------------------------------------------
 
 
-def _uint_operands(ev, a, b) -> tuple[BitArray, BitArray]:
+def _integer_operands(ev, a, b) -> tuple[BitArray, BitArray]:
     a, b = _align_operands(ev, a, b)
     if a.bit_width is None:
         raise ValueError("Integer operations require BitArray operands with bit_width >= 1")
@@ -1319,7 +1447,8 @@ def _ripple_operands(ev, a, b):
             if a.bit_width is None:
                 operands[i] = bits.pop(0)
             else:
-                operands[i], bits = ev.pack_bits(bits[:a.bit_width]), bits[a.bit_width:]
+                operands[i] = ev.pack_bits(bits[:a.bit_width], signed=a.signed)
+                bits = bits[a.bit_width:]
     return tuple(operands)
 
 
@@ -1331,13 +1460,13 @@ def _add_sub_core(
         subtract: bool,
         output_encoding: Encoding | str) -> BitArray:
     out_enc = _as_encoding(output_encoding)
-    a, b = _ripple_operands(ev, *_uint_operands(ev, a, b))
+    a, b = _ripple_operands(ev, *_integer_operands(ev, a, b))
     K = a.bit_width
     a_bits, b_bits = ev.unpack_bits(a), ev.unpack_bits(b)
     b_sign = -1 if subtract else 1
     if K == 1:
         expr, lut = _two_input_expr_and_lut(ev, 'xor', a_bits[0], b_bits[0], out_enc)
-        return ev.pack_bits(ev.pbs_wave([(expr, lut)]))
+        return ev.pack_bits(ev.pbs_wave([(expr, lut)]), signed=a.signed)
 
     out_bits: list[BitArray] = []
     if Encoding.BOOLEAN in (a.encoding, b.encoding):
@@ -1365,7 +1494,7 @@ def _add_sub_core(
             out_bits.append(result[0])
             if i < K - 1:
                 carry = result[1]
-        return ev.pack_bits(out_bits)
+        return ev.pack_bits(out_bits, signed=a.signed)
 
     # Pure signed-bit path: a + b (cin=-theta) or a + (~b) + 1 (cin=+theta).
     c0_const = SIGNED_THETA if subtract else -SIGNED_THETA
@@ -1383,7 +1512,25 @@ def _add_sub_core(
     t_last = ev.linear_comb([(1, a_bits[K - 1]), (b_sign, b_bits[K - 1]), (1, carry)])
     (r_last,) = ev.pbs_wave([(t_last, sum_lut)])
     out_bits.append(r_last)
-    return ev.pack_bits(out_bits)
+    return ev.pack_bits(out_bits, signed=a.signed)
+
+
+def add(ev, a, b, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Addition ``(a + b) mod 2^K`` of two signed or two unsigned integers.
+
+    A public operand takes the type of the ciphertext.
+    """
+    return _add_sub_core(ev, a, b, subtract=False, output_encoding=output_encoding)
+
+
+def sub(ev, a, b, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Subtraction ``(a - b) mod 2^K`` of two signed or two unsigned integers."""
+    return _add_sub_core(ev, a, b, subtract=True, output_encoding=output_encoding)
+
+
+def negative(ev, x: BitArray, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``-x mod 2^K`` with the type of ``x``. The smallest signed integer stays unchanged."""
+    return sub(ev, 0, x, output_encoding=output_encoding)
 
 
 def add_uint(
@@ -1393,7 +1540,8 @@ def add_uint(
         *,
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Modular unsigned addition ``(a + b) mod 2^K``."""
-    return _add_sub_core(ev, a, b, subtract=False, output_encoding=output_encoding)
+    _require_unsigned('add_uint', 'add', a, b)
+    return add(ev, a, b, output_encoding=output_encoding)
 
 
 def sub_uint(
@@ -1403,7 +1551,8 @@ def sub_uint(
         *,
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Modular unsigned subtraction ``(a - b) mod 2^K`` via ``a + (~b) + 1``."""
-    return _add_sub_core(ev, a, b, subtract=True, output_encoding=output_encoding)
+    _require_unsigned('sub_uint', 'sub', a, b)
+    return sub(ev, a, b, output_encoding=output_encoding)
 
 
 def _compare_should_use_tree(bit_width: int, lanes: int, mode: str, unit_signed: bool) -> bool:
@@ -1443,6 +1592,17 @@ def _majorities(ev, triples, lut):
     return [(1, next(outputs)) if known is None else known for known in results]
 
 
+def _ordered_bits(ev, a, b) -> tuple[list[BitArray], list[BitArray]]:
+    """Unpack the operands of an unsigned comparison.
+
+    The sign bit has a negative weight, so exchanging the sign bits gives the signed order.
+    """
+    a_bits, b_bits = ev.unpack_bits(a), ev.unpack_bits(b)
+    if a.signed:
+        a_bits[-1], b_bits[-1] = b_bits[-1], a_bits[-1]
+    return a_bits, b_bits
+
+
 def _compare_ripple(
         ev, a: BitArray, b: BitArray, *, inclusive: bool, out_enc: Encoding) -> BitArray:
     K = a.bit_width
@@ -1450,8 +1610,7 @@ def _compare_ripple(
     # Equal input amplitudes can use signed borrow. For mixed inputs a
     # Boolean borrow gives the same B+B+S majority used by addition.
     borrow_enc = Encoding.SIGNED if a.encoding is b.encoding else Encoding.BOOLEAN
-    a_bits = ev.unpack_bits(a)
-    b_bits = ev.unpack_bits(b)
+    a_bits, b_bits = _ordered_bits(ev, a, b)
     bit0_gate = 'orny' if inclusive else 'andny'
 
     if K == 1:
@@ -1500,15 +1659,17 @@ def _compare(ev, a, b, *, inclusive: bool, mode: str, output_encoding) -> BitArr
     public = _single_public_operand(a, b)
     if public is not None and _is_unit_signed(public[0]) and public[0].bit_width is not None:
         x, bits, public_first = public
-        pairs = [((1, bit), not value) if public_first else (value, (-1, bit))
-                 for bit, value in zip(ev.unpack_bits(x), bits)]
+        # Exchange the sign bits as in _ordered_bits.
+        order = [public_first] * (x.bit_width - 1) + [public_first != x.signed]
+        pairs = [((1, bit), not value) if first else (value, (-1, bit))
+                 for bit, value, first in zip(ev.unpack_bits(x), bits, order)]
         return _compare_tree(ev, inclusive, pairs, x.batch_shape, out_enc)
 
-    a, b = _uint_operands(ev, a, b)
+    a, b = _integer_operands(ev, a, b)
     unit_signed = _is_unit_signed(a) and _is_unit_signed(b)
     if not _compare_should_use_tree(a.bit_width, a.lanes, mode, unit_signed):
         return _compare_ripple(ev, a, b, inclusive=inclusive, out_enc=out_enc)
-    a_bits, b_bits = ev.unpack_bits(a), ev.unpack_bits(b)
+    a_bits, b_bits = _ordered_bits(ev, a, b)
     if unit_signed:
         # The borrow out of bit i is majority(b_i, NOT a_i, r).
         pairs = [((1, bi), (-1, ai)) for ai, bi in zip(a_bits, b_bits)]
@@ -1525,6 +1686,23 @@ def _compare(ev, a, b, *, inclusive: bool, mode: str, output_encoding) -> BitArr
     return _compare_tree(ev, r, list(zip(rest[::2], rest[1::2])), a.batch_shape, out_enc)
 
 
+def lt(
+        ev, a, b, *, mode: str = 'auto',
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``a < b`` for two signed or two unsigned integers, as a scalar :py:class:`BitArray`.
+
+    ``mode`` selects the circuit for two ciphertexts. A public scalar uses a smaller circuit.
+    """
+    return _compare(ev, a, b, inclusive=False, mode=mode, output_encoding=output_encoding)
+
+
+def le(
+        ev, a, b, *, mode: str = 'auto',
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``a <= b``. See :py:func:`lt`."""
+    return _compare(ev, a, b, inclusive=True, mode=mode, output_encoding=output_encoding)
+
+
 def lt_uint(
         ev,
         a: BitArray,
@@ -1536,7 +1714,8 @@ def lt_uint(
 
     ``mode`` selects the circuit for two ciphertexts. A public scalar uses a smaller circuit.
     """
-    return _compare(ev, a, b, inclusive=False, mode=mode, output_encoding=output_encoding)
+    _require_unsigned('lt_uint', 'lt', a, b)
+    return lt(ev, a, b, mode=mode, output_encoding=output_encoding)
 
 
 def le_uint(
@@ -1550,7 +1729,8 @@ def le_uint(
 
     See :py:func:`lt_uint`.
     """
-    return _compare(ev, a, b, inclusive=True, mode=mode, output_encoding=output_encoding)
+    _require_unsigned('le_uint', 'le', a, b)
+    return le(ev, a, b, mode=mode, output_encoding=output_encoding)
 
 
 def eq_uint(
@@ -1559,9 +1739,15 @@ def eq_uint(
         b: BitArray,
         *,
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
-    """Unsigned equality ``a == b`` via XNOR + 3-input AND3 reduction tree.
+    """Unsigned equality ``a == b``. See :py:func:`eq`."""
+    _require_unsigned('eq_uint', 'eq', a, b)
+    return eq(ev, a, b, output_encoding=output_encoding)
 
-    A public scalar needs no XNOR.
+
+def eq(ev, a, b, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``a == b`` for two signed or two unsigned integers, as a scalar :py:class:`BitArray`.
+
+    Uses XNOR and a tree of 3-input AND gates. A public scalar needs no XNOR.
     """
     out_enc = _as_encoding(output_encoding)
     public = _single_public_operand(a, b)
@@ -1571,7 +1757,7 @@ def eq_uint(
         if len(terms) == 1:
             return _term_bits(ev, terms, x.batch_shape, out_enc)[0]
     else:
-        a, b = _uint_operands(ev, a, b)
+        a, b = _integer_operands(ev, a, b)
         # Per-bit XNOR emitting SIGNED (zero conversion for any input encodings).
         enc = out_enc if a.bit_width == 1 else Encoding.SIGNED
         terms = [(1, bit) for bit in ev.pbs_wave([
@@ -1631,7 +1817,7 @@ def select(
         bits = ev.pbs_wave([
             _two_input_expr_and_lut(ev, gates[public_bit], bit, cond, out_enc)
             for bit, public_bit in zip(_bit_list(ev, x), public_bits)])
-        return bits[0] if x.bit_width is None else ev.pack_bits(bits)
+        return bits[0] if x.bit_width is None else ev.pack_bits(bits, signed=x.signed)
 
     cond, a, b = _broadcast_condition(ev, cond, *_align_operands(ev, if_true, if_false))
     a, b = _ripple_operands(ev, a, b)
@@ -1644,28 +1830,55 @@ def select(
     bits = ev.pbs_wave([
         (ev.linear_comb([(1, x), (1, y), (1, tie)]), lut)
         for x, y, tie in zip(a_bits, b_bits, ties)])
-    return bits[0] if a.bit_width is None else ev.pack_bits(bits)
+    return bits[0] if a.bit_width is None else ev.pack_bits(bits, signed=a.signed)
 
 
 def _select_smaller(ev, a, b, *, smallest, mode, output_encoding):
     if _single_public_operand(a, b) is None:
-        a, b = _ripple_operands(ev, *_uint_operands(ev, a, b))
+        a, b = _ripple_operands(ev, *_integer_operands(ev, a, b))
     chosen = (a, b) if smallest else (b, a)
-    return select(ev, lt_uint(ev, a, b, mode=mode), *chosen, output_encoding=output_encoding)
+    return select(ev, lt(ev, a, b, mode=mode), *chosen, output_encoding=output_encoding)
+
+
+def minimum(
+        ev, a, b, *, mode: str = 'auto',
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Elementwise minimum of two signed or two unsigned integers. ``mode`` is that of :py:func:`lt`."""
+    return _select_smaller(ev, a, b, smallest=True, mode=mode, output_encoding=output_encoding)
+
+
+def maximum(
+        ev, a, b, *, mode: str = 'auto',
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Elementwise maximum of two signed or two unsigned integers. ``mode`` is that of :py:func:`lt`."""
+    return _select_smaller(ev, a, b, smallest=False, mode=mode, output_encoding=output_encoding)
+
+
+def absolute(ev, x: BitArray, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``|x|`` as an unsigned integer of the same width, which also holds the largest magnitude."""
+    x = _encrypted_integer(x)
+    if not x.signed:
+        enc = _as_encoding(output_encoding)
+        return ev.copy_bit(x) if x.encoding is enc else to_encoding(ev, x, enc)
+    sign = ev.unpack_bits(x)[-1]
+    return replace(
+        select(ev, sign, negative(ev, x), x, output_encoding=output_encoding), signed=False)
 
 
 def min_uint(
         ev, a, b, *, mode: str = 'auto',
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Unsigned elementwise minimum. ``mode`` selects the :py:func:`lt_uint` circuit."""
-    return _select_smaller(ev, a, b, smallest=True, mode=mode, output_encoding=output_encoding)
+    _require_unsigned('min_uint', 'minimum', a, b)
+    return minimum(ev, a, b, mode=mode, output_encoding=output_encoding)
 
 
 def max_uint(
         ev, a, b, *, mode: str = 'auto',
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Unsigned elementwise maximum. ``mode`` selects the :py:func:`lt_uint` circuit."""
-    return _select_smaller(ev, a, b, smallest=False, mode=mode, output_encoding=output_encoding)
+    _require_unsigned('max_uint', 'maximum', a, b)
+    return maximum(ev, a, b, mode=mode, output_encoding=output_encoding)
 
 
 @lru_cache(maxsize=64)
@@ -1779,10 +1992,10 @@ def _dadda_waves(heights, first, lanes, sms, small):
     return moved if sum(map(steps, moved)) < sum(map(steps, waves)) else waves
 
 
-def _dadda_product(ev, sources, batch_shape, out_enc):
-    """Add the columns of ``sources``.
+def _dadda_product(ev, sources, batch_shape, out_enc, *, signed=False, invert_top=False):
+    """Add the columns of ``sources``. ``invert_top`` inverts the highest bit of the sum.
 
-    A source is a term, or a pair of encrypted bits for their AND.
+    A source is a term, or a two-input gate name with two encrypted bits.
     """
     heights = tuple(map(len, sources))
     _, result = _dadda_plan(heights)
@@ -1794,8 +2007,8 @@ def _dadda_product(ev, sources, batch_shape, out_enc):
         enc = out_enc if wire in final else Encoding.SIGNED
         if isinstance(source, bool):
             wires[wire] = ev.trivial_constant(source, batch_shape, encoding=enc)
-        elif isinstance(source[0], BitArray):
-            first[wire] = _two_input_expr_and_lut(ev, 'and', *source, enc)
+        elif isinstance(source[0], str):
+            first[wire] = _two_input_expr_and_lut(ev, *source, enc)
         elif source[1].encoding is not enc or source[1].l1_norm > 1:
             first[wire] = _refresh_item(ev, source, enc)
         elif source[0] > 0:
@@ -1820,9 +2033,12 @@ def _dadda_product(ev, sources, batch_shape, out_enc):
                 items.append((expr, _lut_name(kind, enc)))
                 destinations.append(wire)
         wires.update(zip(destinations, ev.pbs_wave(items)))
-    return ev.pack_bits([
+    bits = [
         wires[wire] if wire is not None else ev.trivial_constant(False, batch_shape, encoding=out_enc)
-        for wire in result])
+        for wire in result]
+    if invert_top:
+        bits[-1] = ev.negate_bit(bits[-1])
+    return ev.pack_bits(bits, signed=signed)
 
 
 def _reduce_columns_ripple_csa(
@@ -1927,24 +2143,35 @@ def _final_column_add(
     return ev.pack_bits(out_bits)
 
 
-def _public_factor(bits, bit_width: int, width: int):
+def _public_factor(bits, bit_width: int, width: int, signed: bool):
     """Write a public factor as signed powers of two with the smaller Dadda plan.
 
-    Return ``(shifts, constant)``. For ``(shift, -1)`` the product adds ``NOT x`` instead of
-    ``x``, and ``constant`` corrects the difference modulo ``2**width``.
+    Return ``(shifts, constant, invert_top)``. A product adds ``NOT x_i`` for each term with a
+    negative weight, and ``constant`` corrects the difference modulo ``2**width``. With
+    ``signed`` the highest bits of both factors have negative weights. Then ``invert_top``
+    replaces a 1 in the highest column of ``constant``.
     """
-    binary = [(j, 1) for j, bit in enumerate(bits) if bit]
-    value, naf = sum(1 << j for j, _ in binary), []
+    value = sum(1 << j for j, bit in enumerate(bits) if bit)
+    if signed and bits[-1]:
+        value -= 1 << bit_width
+    binary = [(j, 1 if value > 0 else -1)
+              for j in range(abs(value).bit_length()) if abs(value) >> j & 1]
+    naf = []
     while value:
         shift = (value & -value).bit_length() - 1
         digit = 2 - ((value >> shift) & 3)
         naf.append((shift, digit))
         value -= digit << shift
 
+    # -x_i * 2^k = (NOT x_i) * 2^k - 2^k
+    sign_weight = 1 << (bit_width - 1) if signed else 0
+    corrections = {1: sign_weight, -1: (1 << bit_width) - 1 - sign_weight}
     candidates = []
     for shifts in (binary, naf):
-        # -x * 2^j = (NOT x) * 2^j - (2^K - 1) * 2^j
-        constant = sum(-((1 << bit_width) - 1) << j for j, digit in shifts if digit < 0) % (1 << width)
+        constant = sum(-corrections[digit] << j for j, digit in shifts) % (1 << width)
+        invert_top = signed and constant >> (width - 1) == 1
+        if invert_top:
+            constant -= 1 << (width - 1)
         heights = [constant >> c & 1 for c in range(width)]
         for j, _ in shifts:
             for c in range(j, min(j + bit_width, width)):
@@ -1953,18 +2180,47 @@ def _public_factor(bits, bit_width: int, width: int):
         if max(heights) > 1:
             waves, _ = _dadda_plan(tuple(heights))
             cost = sum(len(outputs) for wave in waves for _, outputs in wave)
-        candidates.append((cost, shifts, constant))
+        candidates.append((cost, shifts, constant, invert_top))
     return min(candidates, key=lambda candidate: candidate[0])[1:]
 
 
 def _public_product(ev, x, bits, width: int, out_enc) -> BitArray:
+    # The low bits of a product do not depend on the sign.
+    full_signed = x.signed and width > x.bit_width
+    if full_signed and sum(bits) == 1 and not bits[-1]:
+        # A power of two only moves the bits of the extended factor.
+        x, full_signed = cast(ev, x, width), False
     x_bits = ev.unpack_bits(x)
-    shifts, constant = _public_factor(bits, x.bit_width, width)
+    shifts, constant, invert_top = _public_factor(bits, x.bit_width, width, full_signed)
     cols = [[True] if constant >> c & 1 else [] for c in range(width)]
     for shift, digit in shifts:
-        for col, bit in zip(cols[shift:], x_bits):
-            col.append((digit, bit))
-    return _dadda_product(ev, cols, x.batch_shape, out_enc)
+        for i, (col, bit) in enumerate(zip(cols[shift:], x_bits), 1):
+            col.append((-digit if full_signed and i == x.bit_width else digit, bit))
+    return _dadda_product(
+        ev, cols, x.batch_shape, out_enc, signed=x.signed, invert_top=invert_top)
+
+
+def _partial_product_gate(x, width: int, i: int, j: int) -> str:
+    """Return the gate for the product of bits ``i`` and ``j`` of two factors like ``x``.
+
+    In a full signed product the products of one sign bit and another bit have a negative
+    weight. -p = NOT p - 1 replaces them with NAND and a constant.
+    """
+    top = x.bit_width - 1
+    return 'nand' if x.signed and width > x.bit_width and (i == top) != (j == top) else 'and'
+
+
+def _add_products(ev, cols, x, out_enc) -> BitArray:
+    """Add the partial products and the constant for the NAND gates.
+
+    The constant is ``2**K + 2**(2*K - 1)``. Its high part only inverts the highest bit.
+    """
+    K = x.bit_width
+    corrected = x.signed and len(cols) > K > 1
+    if corrected:
+        cols[K].append(True)
+    return _dadda_product(
+        ev, cols, x.batch_shape, out_enc, signed=x.signed, invert_top=corrected)
 
 
 def _square(ev, x, width: int, out_enc) -> BitArray:
@@ -1972,9 +2228,20 @@ def _square(ev, x, width: int, out_enc) -> BitArray:
     cols = [[] for _ in range(2 * len(x_bits))]
     for i, bit in enumerate(x_bits):
         cols[2 * i].append((1, bit))  # x_i * x_i = x_i
-        for j in range(i):
-            cols[i + j + 1].append((bit, x_bits[j]))  # x_i * x_j occurs twice
-    return _dadda_product(ev, cols[:width], x.batch_shape, out_enc)
+        for j in range(i):  # x_i * x_j occurs twice
+            cols[i + j + 1].append((_partial_product_gate(x, width, i, j), bit, x_bits[j]))
+    return _add_products(ev, cols[:width], x, out_enc)
+
+
+def mul(
+        ev, a, b, *, full: bool = False,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Product of two signed or two unsigned integers of ``K`` bits.
+
+    Return the low ``K`` bits, or the exact product with ``2*K`` bits if ``full``. The result
+    has the type of the operands. A public scalar and ``mul(ev, x, x)`` use smaller circuits.
+    """
+    return _multiply(ev, a, b, full=full, mode='dadda', output_encoding=output_encoding)
 
 
 def mul_uint(
@@ -1995,13 +2262,18 @@ def mul_uint(
     A factor that is a public scalar, and ``mul_uint(ev, x, x)``,
     use a smaller circuit, whatever the ``mode``.
     """
+    _require_unsigned('mul_uint', 'mul', a, b)
+    return _multiply(ev, a, b, full=full, mode=mode, output_encoding=output_encoding)
+
+
+def _multiply(ev, a, b, *, full, mode, output_encoding) -> BitArray:
     public = _single_public_operand(a, b)
     square = a is b and isinstance(a, BitArray)
     if public is not None and public[0].bit_width is not None:
         a = b = public[0]
     else:
         public = None
-        a, b = _uint_operands(ev, a, b)
+        a, b = _integer_operands(ev, a, b)
     K = a.bit_width
     if mode not in ('dadda', 'ripple'):
         raise ValueError(f"Unknown mul mode {mode!r}; expected 'dadda' or 'ripple'")
@@ -2020,8 +2292,8 @@ def mul_uint(
         cols = [[] for _ in range(width)]
         for i in range(K):
             for j in range(min(K, width - i)):
-                cols[i + j].append((a_bits[i], b_bits[j]))
-        return _dadda_product(ev, cols, a.batch_shape, out_enc)
+                cols[i + j].append((_partial_product_gate(a, width, i, j), a_bits[i], b_bits[j]))
+        return _add_products(ev, cols, a, out_enc)
 
     # Wave 1: all partial products a[i] & b[j] with i + j < width.
     # Column 0 always has height 1 and never enters reduction, so emit out_enc directly.
@@ -2045,6 +2317,115 @@ def mul_uint(
     return _final_column_add(ev, cols, a.batch_shape, out_enc)
 
 
+# ---------------------------------------------------------------------------
+# Operations without bootstraps: type changes, public shifts, joined arrays
+# ---------------------------------------------------------------------------
+
+
+def _encrypted_integer(x) -> BitArray:
+    if not isinstance(x, BitArray) or x.bit_width is None:
+        raise TypeError(f"Expected a BitArray of integers, got {x!r}")
+    return x
+
+
+def cast(ev, x: BitArray, bit_width: int | None = None, signed: bool | None = None) -> BitArray:
+    """Change the width or the type of encrypted integers. Omitted arguments keep that of ``x``.
+
+    The result is ``x`` modulo ``2**bit_width`` in the new type. A larger width keeps
+    the value of ``x``, unless it is negative and the new type is unsigned.
+    """
+    x = _encrypted_integer(x)
+    width = x.bit_width if bit_width is None else _check_width(bit_width)
+    signed = x.signed if signed is None else _check_signed(signed)
+    return ev.pack_bits(_extended_bits(ev, x, width - x.bit_width)[:width], signed=signed)
+
+
+def _zeros(ev, x, count: int) -> list[BitArray]:
+    if count < 1:
+        return []
+    return [ev.trivial_constant(False, x.batch_shape, encoding=x.encoding)] * count
+
+
+def _extended_bits(ev, x, count: int) -> list[BitArray]:
+    """Return the bits of ``x`` and ``count`` higher bits: copies of the sign, or zeros."""
+    bits = ev.unpack_bits(x)
+    return bits + (bits[-1:] * count if x.signed else _zeros(ev, x, count))
+
+
+def _shift_operands(x, amount) -> tuple[BitArray, int]:
+    if isinstance(amount, bool) or not isinstance(amount, (int, numpy.integer)) or amount < 0:
+        raise ValueError(f"The shift amount must be one public nonnegative integer, got {amount!r}")
+    return _encrypted_integer(x), int(amount)
+
+
+def shift_left(ev, x: BitArray, amount: int) -> BitArray:
+    """``x * 2**amount`` modulo ``2**bit_width`` for a public ``amount``."""
+    x, amount = _shift_operands(x, amount)
+    amount = min(amount, x.bit_width)
+    bits = _zeros(ev, x, amount) + ev.unpack_bits(x)
+    return ev.pack_bits(bits[:x.bit_width], signed=x.signed)
+
+
+def shift_right(ev, x: BitArray, amount: int) -> BitArray:
+    """``x // 2**amount``, rounded down also for negative integers, for a public ``amount``."""
+    x, amount = _shift_operands(x, amount)
+    amount = min(amount, x.bit_width)
+    return ev.pack_bits(_extended_bits(ev, x, amount)[amount:], signed=x.signed)
+
+
+def rotate_left(ev, x: BitArray, amount: int) -> BitArray:
+    """Rotate the bits by a public ``amount`` towards the highest bit."""
+    x, amount = _shift_operands(x, amount)
+    return rotate_right(ev, x, -amount % x.bit_width)
+
+
+def rotate_right(ev, x: BitArray, amount: int) -> BitArray:
+    """Rotate the bits by a public ``amount`` towards the lowest bit."""
+    x, amount = _shift_operands(x, amount)
+    bits, amount = ev.unpack_bits(x), amount % x.bit_width
+    return ev.pack_bits(bits[amount:] + bits[:amount], signed=x.signed)
+
+
+def concatenate(arrays: Sequence[BitArray], axis: int = 0) -> BitArray:
+    """Join encrypted integers or bits along a batch axis.
+
+    The arrays need the same width, type and encoding. The result does not share memory with
+    them and has their highest ``l1_norm``.
+    """
+    arrays = [] if isinstance(arrays, BitArray) else list(arrays)
+    if not arrays or not all(isinstance(x, BitArray) for x in arrays):
+        raise TypeError("concatenate requires a nonempty sequence of BitArray")
+    first = arrays[0]
+    for name in ('bit_width', 'signed', 'encoding'):
+        if any(getattr(x, name) != getattr(first, name) for x in arrays):
+            raise ValueError(f"concatenate requires arrays with the same {name}")
+    rank = len(first.batch_shape)
+    if isinstance(axis, (bool, numpy.bool_)):
+        raise TypeError("axis must be an integer")
+    axis = operator.index(axis)
+    if not -rank <= axis < rank:
+        raise ValueError(f"axis {axis} is out of range for batch shape {first.batch_shape}")
+    axis %= rank
+    if any(x.batch_shape[:axis] + x.batch_shape[axis + 1:]
+           != first.batch_shape[:axis] + first.batch_shape[axis + 1:] for x in arrays):
+        shapes = ' vs '.join(str(x.batch_shape) for x in arrays)
+        raise ValueError(f"Mismatched shapes: {shapes}")
+
+    data = [x.data for x in arrays]
+    encrypted = [isinstance(x, LweSampleArray) for x in data]
+    if any(encrypted) != all(encrypted):
+        raise TypeError("concatenate cannot join ciphertexts and plaintext phases")
+    if encrypted[0]:
+        devices = {None if isinstance(x.b, numpy.ndarray) else x.b.device.id for x in data}
+        if len(devices) > 1:
+            raise ValueError("concatenate requires arrays on the same device")
+        with nullcontext() if devices == {None} else first.data.b.device:
+            joined = lwe_concatenate(data, axis=axis)
+    else:
+        joined = numpy.concatenate(data, axis=axis)
+    return replace(first, data=joined, l1_norm=max(x.l1_norm for x in arrays))
+
+
 __all__ = [
     'ALL_TWO_INPUT_GATES',
     'BOOLEAN_MU',
@@ -2055,6 +2436,8 @@ __all__ = [
     'PlaintextSignedEvaluator',
     'SIGNED_THETA',
     'SignedIntegerEvaluator',
+    'absolute',
+    'add',
     'add_uint',
     'bitwise_and',
     'bitwise_and3',
@@ -2070,28 +2453,45 @@ __all__ = [
     'bitwise_oryn',
     'bitwise_xnor',
     'bitwise_xor',
+    'cast',
     'combine_bits_to_uint',
+    'concatenate',
+    'constant',
     'constant_uint',
     'decode_bits_t32',
+    'decrypt_integer',
     'decrypt_signed_bits',
     'decrypt_signed_phases',
     'decrypt_signed_uint',
     'encode_bits_t32',
     'encoding_amplitude',
+    'encrypt_integer',
     'encrypt_signed_bits',
     'encrypt_signed_uint',
+    'eq',
     'eq_uint',
+    'le',
     'le_uint',
+    'lt',
     'lt_uint',
     'max_uint',
+    'maximum',
     'min_uint',
+    'minimum',
+    'mul',
     'mul_uint',
+    'negative',
     'phase_error_signed_torus',
+    'rotate_left',
+    'rotate_right',
     'select',
+    'shift_left',
+    'shift_right',
     'signed_input_radius',
     'signed_parity_lut',
     'signed_sign_lut',
     'split_uint_to_bits',
+    'sub',
     'sub_uint',
     'to_encoding',
 ]

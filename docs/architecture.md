@@ -72,7 +72,7 @@ All paths below are relative to the repository root.
 | Scheme parameters, keys, serialization | `veyl_tfhe/api_low_level.py`: `VeylParameters`, `VeylSecretKey`, `VeylCloudKey`, `make_key_pair` |
 | Reading keys and ciphertexts from files | `veyl_tfhe/_serialization.py`: `load_object`, `load_array` |
 | Gates and bootstrap orchestration | `veyl_tfhe/gates.py`: `_bootstrap_linear_gate`, `gate_mux`; `veyl_tfhe/bootstrap.py`: `BootstrapKey`, `bootstrap`, `bootstrap_lut`, `blind_rotate_and_extract` |
-| Signed-bit integer arithmetic | `veyl_tfhe/integer.py`: `Encoding`, `BitArray`, `SignedIntegerEvaluator`, `PlaintextSignedEvaluator`, `add_uint`, `sub_uint`, `lt_uint`, `le_uint`, `eq_uint`, `mul_uint`, `min_uint`, `max_uint`, `select`, `bitwise_gate` |
+| Signed-bit integer arithmetic | `veyl_tfhe/integer.py`: `Encoding`, `BitArray`, `SignedIntegerEvaluator`, `PlaintextSignedEvaluator`, `add`, `sub`, `lt`, `le`, `eq`, `mul`, `minimum`, `maximum`, `select`, `bitwise_gate`, `cast` |
 | NVIDIA TGSW dispatch and ownership | `veyl_tfhe/tgsw.py`: `_nvidia_tgsw_backend`, retention/release helpers, `clear_nvidia_caches`, `nvidia_cache_diagnostics` |
 | Main CUDA hot path | `veyl_tfhe/nvidia/tgsw.py`: `NvidiaTGswNTT`, `NvidiaTransformedTGswSampleArray`, `decompose_tlwe_samples`, `external_product`, `blind_rotate` |
 | CUDA primitive kernels | `veyl_tfhe/nvidia/primitives.py`: `NvidiaKernelPrimitives`, `lwe_keyswitch_cuda`, `fused_gate_phases_cuda`, `negacyclic_shift_cuda` |

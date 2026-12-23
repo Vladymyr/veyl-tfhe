@@ -136,9 +136,54 @@ thread and select the encoding.
 
 .. autofunction:: veyl_tfhe.integer.decrypt_signed_bits
 
+.. autofunction:: veyl_tfhe.integer.encrypt_integer
+
+.. autofunction:: veyl_tfhe.integer.decrypt_integer
+
 .. autofunction:: veyl_tfhe.integer.encrypt_signed_uint
 
 .. autofunction:: veyl_tfhe.integer.decrypt_signed_uint
+
+The following functions read the type of the operands. Both must be signed or both
+unsigned, with the same width. A public operand takes the type of the ciphertext.
+:py:func:`~veyl_tfhe.integer.cast` converts between types.
+
+.. autofunction:: veyl_tfhe.integer.add
+
+.. autofunction:: veyl_tfhe.integer.sub
+
+.. autofunction:: veyl_tfhe.integer.mul
+
+.. autofunction:: veyl_tfhe.integer.lt
+
+.. autofunction:: veyl_tfhe.integer.le
+
+.. autofunction:: veyl_tfhe.integer.eq
+
+.. autofunction:: veyl_tfhe.integer.minimum
+
+.. autofunction:: veyl_tfhe.integer.maximum
+
+.. autofunction:: veyl_tfhe.integer.negative
+
+.. autofunction:: veyl_tfhe.integer.absolute
+
+These functions need no bootstraps:
+
+.. autofunction:: veyl_tfhe.integer.cast
+
+.. autofunction:: veyl_tfhe.integer.shift_left
+
+.. autofunction:: veyl_tfhe.integer.shift_right
+
+.. autofunction:: veyl_tfhe.integer.rotate_left
+
+.. autofunction:: veyl_tfhe.integer.rotate_right
+
+.. autofunction:: veyl_tfhe.integer.concatenate
+
+The ``*_uint`` functions are equal to the functions above for unsigned integers and
+raise ``ValueError`` for signed integers.
 
 .. autofunction:: veyl_tfhe.integer.add_uint
 
@@ -157,6 +202,8 @@ thread and select the encoding.
 .. autofunction:: veyl_tfhe.integer.max_uint
 
 .. autofunction:: veyl_tfhe.integer.select
+
+.. autofunction:: veyl_tfhe.integer.constant
 
 .. autofunction:: veyl_tfhe.integer.constant_uint
 

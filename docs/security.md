@@ -10,7 +10,7 @@ benchmarks.
 | --- | --- | ---: | ---: | ---: |
 | `balanced-128` (default) | Boolean circuits | 992 | `1.0124143130077958e-5` | 14 |
 | `conservative-128` | Higher modeled LWE cost | 1152 | `3.374714376692653e-6` | 14 |
-| `integer-128` | Unsigned integers and Boolean gates | 1088 | `2**-18.5` | 16 |
+| `integer-128` | Integers and Boolean gates | 1088 | `2**-18.5` | 16 |
 
 The named profiles use uniform binary secrets, modulus `2**32`, one TLWE mask,
 TLWE stddev `2**-30`, and two 10-bit bootstrap decomposition levels (base `2**10`).
