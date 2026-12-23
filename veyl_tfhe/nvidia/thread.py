@@ -66,6 +66,12 @@ class NvidiaThread:
         with cupy.cuda.Device(self.device_id):
             self.runtime.synchronize()
 
+    def wait_current_stream(self):
+        with cupy.cuda.Device(self.device_id):
+            event = cupy.cuda.Event(block=True, disable_timing=True)
+            cupy.cuda.get_current_stream().record(event)
+            event.synchronize()
+
     def close(self):
         self._closed = True
 

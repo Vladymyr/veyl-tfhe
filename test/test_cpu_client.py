@@ -253,6 +253,13 @@ def test_evaluation_needs_a_gpu(context):
         context.make_integer_evaluator(cloud_key)
 
 
+def test_wait_without_a_gpu():
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        ctx.wait_current_stream()
+    with pytest.raises(RuntimeError, match='closed'):
+        ctx.wait_current_stream()
+
+
 def test_context_integers(context):
     secret_key = context.make_secret_key(security_profile='integer-128')
     values = numpy.array([[0, 255], [17, 128]])

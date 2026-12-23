@@ -27,6 +27,9 @@ class CpuThread:
     def synchronize(self):
         pass
 
+    def wait_current_stream(self):
+        pass
+
     def close(self):
         self._closed = True
 

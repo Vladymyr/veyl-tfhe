@@ -85,13 +85,40 @@ up to 64 of them (8 before 0.7.0) within the unchanged memory budget. Medians of
 | 4 8-bit adds | 359.5 ms | 211.9 ms | 188.7 ms |
 | 8-bit multiply and minimum | 272.5 ms | 258.2 ms | 274.8 ms |
 
-The last row is 6% slower with the larger limit. For such a mix,
-`VEYL_WORKSPACE_CACHE_GROUPS=8` restores the old limit.
+The last row is 6% slower with the larger limit. The cause is not proven. The
+result changed with the order of the operations and with their start times, and
+the limit also changes when graphs are captured again. Keep the default, and
+measure your own mix in its real order before you change
+`VEYL_WORKSPACE_CACHE_GROUPS`.
 
 Captured CUDA graphs are not part of the memory budget. In a test with 64
 prepared workspaces (batches 9 to 12 on 16 streams, one key), device use was
 382.9 MiB, against 328.9 MiB with 8. Batches 1 to 8 captured no graphs on this
 GPU. Conditions are the same as for the first run.
+
+## Wait without a busy CPU core
+
+`decrypt` and `ctx.thread.synchronize()` keep one CPU core busy until the GPU
+finishes. `ctx.wait_current_stream()` lets the host thread sleep. Call it before
+`decrypt`, or before a result is saved. It is opt-in because it returns later.
+
+| Work, `integer-128` key | Wait | Wall time | CPU time |
+| --- | --- | ---: | ---: |
+| NAND, batch 1 | `ctx.thread.synchronize()` | 10.01 ms | 10.01 ms |
+| NAND, batch 1 | `ctx.wait_current_stream()` | 10.27 ms | 0.92 ms |
+| NAND, batch 1 | `decrypt` | 10.18 ms | 10.19 ms |
+| NAND, batch 1 | `ctx.wait_current_stream()`, then `decrypt` | 10.77 ms | 1.48 ms |
+| 8-bit add | `ctx.thread.synchronize()` | 78.40 ms | 77.60 ms |
+| 8-bit add | `ctx.wait_current_stream()` | 78.90 ms | 10.56 ms |
+| 8-bit add | `decrypt` | 78.57 ms | 78.01 ms |
+| 8-bit add | `ctx.wait_current_stream()`, then `decrypt` | 79.42 ms | 10.96 ms |
+
+Medians of 40 NAND and 16 add calls, with the variants alternating in one process
+and every result decrypted. Times include submission. Measured on a GTX 1650 Ti
+with driver 595.99.02, on the 0.8.0 development source after commit `d7785db`.
+
+The wait covers the current stream only. `ctx.thread.synchronize()` still waits
+for all work on the device.
 
 ## Measure a change
 

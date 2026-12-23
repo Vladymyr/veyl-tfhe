@@ -1,4 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 import gc
+import threading
+
 import numpy
 import pytest
 
@@ -304,6 +307,33 @@ def test_cuda_4096_two_level_monolithic_and_fullstack_planner():
         assert plans[0].recommended_max_batch_size >= plans[1].recommended_max_batch_size >= plans[2].recommended_max_batch_size
         supported = ctx.supported_cuda_fullstack_ring_degrees(candidate_degrees=(2048, 4096, 8192))
         assert tuple(p.estimate.tlwe_polynomial_degree for p in supported) == (2048, 4096, 8192)
+
+
+def test_blocking_wait_covers_only_the_current_stream():
+    released, submitted = threading.Event(), threading.Event()
+    busy = cupy.cuda.Stream(non_blocking=True)
+    with veyl_tfhe.Context(enable_memory_pool=False) as ctx:
+        cupy.arange(1 << 20).sum()  # The first use loads kernels, which waits for all streams.
+
+        def wait_for_busy_stream():
+            with busy:
+                busy.launch_host_func(lambda _: released.wait(20), None)
+                submitted.set()
+                ctx.wait_current_stream()
+                return busy.done
+
+        with ThreadPoolExecutor(1) as pool:
+            try:
+                future = pool.submit(wait_for_busy_stream)
+                assert submitted.wait(20)
+                with cupy.cuda.Stream(non_blocking=True) as stream:
+                    total = cupy.arange(1 << 20).sum()
+                    ctx.wait_current_stream()
+                    assert stream.done and not busy.done and not future.done()
+            finally:
+                released.set()
+            assert future.result(20)
+        assert int(total) == (1 << 19) * ((1 << 20) - 1)
 
 
 def test_empty_rotations_preserve_crt28_gates(monkeypatch):

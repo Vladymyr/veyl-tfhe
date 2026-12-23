@@ -140,6 +140,35 @@ def test_runtime_synchronizes_own_device_and_restores_caller(monkeypatch, error)
     assert current == 0
 
 
+@pytest.mark.parametrize('error', [None, RuntimeError('failed')])
+def test_blocking_wait_uses_current_stream_and_restores_caller(monkeypatch, active_device, error):
+    log = []
+
+    class Event:
+        def __init__(self, block=False, disable_timing=False):
+            assert block
+            log.append(('new', active_device[-1]))
+
+        def synchronize(self):
+            log.append(('wait', active_device[-1]))
+            if error:
+                raise error
+
+    stream = SimpleNamespace(record=lambda event: log.append(('record', active_device[-1])))
+    monkeypatch.setattr(thread_module.cupy.cuda, 'Event', Event)
+    monkeypatch.setattr(thread_module.cupy.cuda, 'get_current_stream', lambda: stream)
+    thread = object.__new__(thread_module.NvidiaThread)
+    thread.device_id = 1
+    for _ in range(2):
+        if error:
+            with pytest.raises(RuntimeError, match='failed'):
+                thread.wait_current_stream()
+        else:
+            thread.wait_current_stream()
+    assert log == [('new', 1), ('record', 1), ('wait', 1)] * 2
+    assert active_device == [0]
+
+
 def test_runtime_is_imported_on_first_use(monkeypatch):
     from cuda.bindings import runtime as bindings
     from veyl_tfhe.nvidia import runtime

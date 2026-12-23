@@ -545,6 +545,15 @@ class Context:
         self._retain_nvidia_backend(cloud_key)
         return cloud_key
 
+    def wait_current_stream(self):
+        """
+        Wait for the work submitted to the current CUDA stream, and let the host thread sleep.
+        Other waits, such as the one in :py:meth:`decrypt`, keep a CPU core busy but return sooner.
+        Call this method before them. Work on other streams can still run when it returns.
+        """
+        self._check_open()
+        self.thread.wait_current_stream()
+
     def get_memory_pool_statistics(self):
         """
         Return GPU memory pool statistics.
