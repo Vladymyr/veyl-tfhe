@@ -47,6 +47,7 @@ from .bootstrap import bootstrap_lut
 from .cuda_env import thread_device as _thread_device
 from .lwe import (
     LweSampleArray,
+    _Ciphertext,
     _check_lwe_params,
     _planner,
     lwe_add_mul_to,
@@ -221,7 +222,7 @@ def _lut_name(kind: str, output_encoding: Encoding) -> str:
 
 
 @dataclass(repr=False)
-class BitArray:
+class BitArray(_Ciphertext):
     """Encrypted (or CPU plaintext-phase) bit array with explicit encoding and L1 budget.
 
     ``bit_width is None`` marks a scalar bit array of shape ``batch_shape``

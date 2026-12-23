@@ -86,3 +86,47 @@ def test_ciphertext_equality_requires_same_shape(size):
     a.a.fill(0)
     b.a.fill(0)
     assert a != b
+
+
+@pytest.fixture(params=['bits', 'integers'])
+def ciphertext(request):
+    from veyl_tfhe.integer import BitArray
+
+    bits = _sample((2, 3))
+    if request.param == 'integers':
+        return BitArray.from_boolean_ciphertext(bits, l1_norm=1, bit_width=3)
+    return bits
+
+
+@pytest.mark.parametrize('operation', [bool, lambda x: not x, lambda x: x and 1, lambda x: x or 1])
+def test_ciphertext_truth_is_unknown(ciphertext, operation):
+    with pytest.raises(TypeError, match='integer.select.*is not None'):
+        operation(ciphertext[0])
+
+
+@pytest.mark.parametrize('operation', [
+    numpy.sum, numpy.any, numpy.add.reduce, numpy.flip, numpy.sort, numpy.cumsum, numpy.argmax,
+    numpy.asarray, lambda x: numpy.sum([x]), lambda x: numpy.asarray([[x]])])
+def test_ciphertext_rejects_numpy_operations(ciphertext, operation):
+    with pytest.raises(TypeError):
+        operation(ciphertext)
+
+
+def test_ciphertext_structural_comparisons(ciphertext):
+    x = ciphertext
+    same = x[[0, 1]]
+    assert x is not None and x == same and x != x[::-1]
+    assert x in [None, numpy.int64(5), x[::-1], same]
+    assert {'data': list(x)} == {'data': list(same)}
+    assert numpy.shape(a=x) == x.shape
+    assert numpy.array_equal(x, same) and not numpy.array_equal(a1=x, a2=x[::-1])
+    assert numpy.equal(same, x) and not numpy.not_equal(x, same)
+    boxed = numpy.array([x], dtype=object)
+    assert boxed[0] is x
+    for lhs, rhs in ((boxed, x), (x, boxed), (x, [same])):
+        with pytest.raises(TypeError):
+            numpy.equal(lhs, rhs)
+    with pytest.raises(TypeError):
+        numpy.equal(x, same, where=False)
+    with pytest.raises(TypeError):
+        numpy.array_equal(x, same, equal_nan=True)

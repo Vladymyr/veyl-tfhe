@@ -308,7 +308,46 @@ def _raise_noise_count(dest, *sources):
         dest = getattr(dest, '_owner', None)
 
 
-class LweSampleArray:
+class _Ciphertext:
+    """Prevent implicit truth tests and NumPy's fallback to an object scalar."""
+
+    def __bool__(self):
+        raise TypeError(
+            "Encrypted data has no truth value. Use integer.select or an encrypted gate. "
+            "For a None check, use 'is not None'.")
+
+    def __array__(self, dtype=None, copy=None):
+        if dtype != numpy.dtype(object) or copy is False:
+            raise TypeError("Cannot convert encrypted data to an array. Decrypt it first.")
+        boxed = numpy.empty((), dtype=object)
+        boxed[()] = self
+        return boxed
+
+    def __array_ufunc__(self, ufunc, method, *args, **kwargs):
+        if method == '__call__' and ufunc in (numpy.equal, numpy.not_equal) and not kwargs:
+            if all(isinstance(x, _Ciphertext) or numpy.isscalar(x) or x is None
+                   or (isinstance(x, numpy.ndarray) and x.ndim == 0 and x.dtype.kind != 'O')
+                   for x in args):
+                left, right = args
+                same = type(left) is type(right) and left == right
+                return numpy.bool_(same if ufunc is numpy.equal else not same)
+        raise TypeError("Use encrypted operations or == for structural equality.")
+
+    def __array_function__(self, func, types, args, kwargs):
+        if func is numpy.shape:
+            return self.shape
+        if func is numpy.array_equal:
+            return self._array_equal(*args, **kwargs)
+        raise TypeError("Use encrypted operations or decrypt the data before calling NumPy.")
+
+    @staticmethod
+    def _array_equal(a1, a2, equal_nan=False):
+        if type(a1) is type(a2) and equal_nan is False:
+            return a1 == a2
+        raise TypeError("Use == for structural equality of encrypted data.")
+
+
+class LweSampleArray(_Ciphertext):
     """
     A ciphertext object.
 
