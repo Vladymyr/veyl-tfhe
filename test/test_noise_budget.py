@@ -124,3 +124,46 @@ def test_noise_state_of_other_settings_is_rejected(tmp_path):
     args = check_noise._parse_args(['--integer', '--max-seconds', '45', '--output', str(tmp_path / 'noise.json')])
     with pytest.raises(SystemExit, match='other code or settings'):
         check_noise.check_integer(args)
+
+
+def test_noise_report_combines_all_circuits():
+    parts = []
+    for name, (operands, circuit, _) in check_noise._integer_cases(numpy.random.default_rng(3), 16).items():
+        ev = check_noise._run_exact(operands, circuit, 2048)[0]
+        record = {'bootstraps': check_noise._bit_statistics(numpy.zeros(5), numpy.zeros(5)),
+                  'before_bootstrap': {f'l1={l1_norm} radius={radius!r}': {
+                      'count': 4, **check_noise._statistics(numpy.zeros(4), 'lwe_'),
+                      **check_noise._statistics(numpy.zeros(4), 'ms_')} for l1_norm, radius in ev.classes()}}
+        bits = sum(values.size * width for kind, values, width, _ in operands if kind == 'mux')
+        if bits:
+            record['mux_outputs'] = check_noise._bit_statistics(numpy.zeros(bits), numpy.zeros(bits))
+        parts.append((name, {name: record}))
+    parts.append(('primitives', {name: {'mean_square': 0.0, 'lwe_mean_square': 0.0} for name in (
+        'coeff0_pre_ks', 'fresh_pbs_post_ks', 'fa_3in_indep', 'fa_3in_corr')}))
+    report = check_noise._integer_report(VeylParameters(security_profile='integer-128'), {'keys': 2}, [
+        (key, name, {'variant': 'v', 'device': 'd', 'seconds': 1.0, 'samples': 16, 'patterns': patterns})
+        for key in range(2) for name, patterns in parts])
+    mux = [patterns[name]['mux_outputs']['count'] for name, patterns in parts if 'mux_outputs' in patterns.get(name, {})]
+    assert len(mux) > 1 and report['empirical_vs_model']['mux_outputs']['count'] == 2 * sum(mux)
+    json.dumps(report)
+
+
+def test_noise_cases_cover_the_linear_forms_of_a_mixed_carry_chain():
+    """The L1 norm and the radius alone do not identify a form, such as B + B + S."""
+    def forms(ev):
+        found, linear_comb = set(), ev.linear_comb
+
+        def record(terms, **kwargs):
+            found.add(tuple(sorted((abs(c), x.encoding.value) for c, x in terms)))
+            return linear_comb(terms, **kwargs)
+        ev.linear_comb = record
+        return found
+
+    wanted = {((1, 'boolean'), (1, 'boolean'), (1, 'signed')), ((1, 'boolean'), (1, 'signed')),
+              ((2, 'boolean'), (2, 'boolean'), (3, 'signed'))}
+    operands, circuit, _ = check_noise._integer_cases(numpy.random.default_rng(4), 8)['mixed_forms']
+    ev = TraceEvaluator(2048)
+    found = forms(ev)
+    circuit(ev, *(check_noise._encode_operand(x, lambda bits, kind: ev.encrypt_bits(
+        bits, encoding='signed' if kind == 'signed' else 'boolean')) for x in operands))
+    assert wanted <= found

@@ -27,10 +27,12 @@ from veyl_tfhe.lwe import lwe_decrypt
 from veyl_tfhe.parameter_tuning import CONSERVATIVE_128
 
 try:
-    from .estimate_noise import TraceEvaluator, noise_budget, signed_integer_noise_budget
+    from .estimate_noise import (
+        TraceEvaluator, batched_forms, mixed_forms, noise_budget, signed_integer_noise_budget)
     from .estimate_security import export_parameters
 except ImportError:
-    from estimate_noise import TraceEvaluator, noise_budget, signed_integer_noise_budget
+    from estimate_noise import (
+        TraceEvaluator, batched_forms, mixed_forms, noise_budget, signed_integer_noise_budget)
     from estimate_security import export_parameters
 
 
@@ -244,7 +246,18 @@ def _integer_cases(rng, samples):
         total = integer.sum_of(ev, eight, axis=1)
         return [total, integer.le(ev, 1000, total), integer.maximum(ev, total, other)]
 
+    signed_bits, boolean_bits, mux_bits = u % 8, v % 8, m % 8
+    form_inputs = [('signed', signed_bits, 3, False), ('boolean', boolean_bits, 3, False),
+                   ('mux', mux_bits, 3, False)]
+    zero = numpy.zeros_like(signed_bits)
+    mixed = (signed_bits + boolean_bits) % 8
+    form_results = [
+        zero, zero, zero, boolean_bits, boolean_bits, zero, mux_bits == 0,
+        boolean_bits & mux_bits, boolean_bits == mux_bits, boolean_bits, signed_bits, mixed,
+        (mixed + signed_bits) % 8, mixed]
     return {
+        'mixed_forms': (form_inputs, mixed_forms, form_results),
+        'batched_forms': (form_inputs, batched_forms, form_results),
         'add8_e2e': ([('signed', u, 8, False), ('signed', v, 8, False)],
                      lambda ev, u, v: [integer.add(ev, u, v)], [(u + v) % 256]),
         'mul8_full_dadda_e2e': ([('signed', u, 8, False), ('signed', v, 8, False)],
@@ -342,7 +355,7 @@ def _check_circuit(ctx, secret_key, cloud_key, operands, circuit, expected):
     }
     for (l1_norm, radius), parts in sorted(before.items()):
         lwe, switched = map(numpy.concatenate, zip(*parts))
-        record['before_bootstrap'][f'l1={l1_norm} radius={radius:.4f}'] = {
+        record['before_bootstrap'][f'l1={l1_norm} radius={radius!r}'] = {
             'count': int(lwe.size), **_statistics(lwe, 'lwe_'), **_statistics(switched, 'ms_'),
             'max_ms_error_over_radius': float(numpy.abs(switched).max() / radius)}
     mux = [errors_of(x.to_lwe(), plain.data) for operand, x, plain in zip(operands, inputs, exact_inputs)
@@ -451,9 +464,9 @@ def _check_primitives(ctx, sk, ck, extracted_key, np_rng, samples):
         (ev.linear_comb([(1, bb_ct)], decision_radius=0.125), 'sign_b'),
     ])
     mxor_expr = ev.linear_comb(
-        [(2, ab1), (3, b1)], constant_t32=QUARTER_T32, decision_radius=0.25)
+        [(2, ab1), (3, b1)], constant_t32=QUARTER_T32, decision_radius=integer.MIXED_QUARTER_RADIUS)
     msum_expr = ev.linear_comb(
-        [(-2, ab1), (-2, bb1), (-3, c1)], decision_radius=0.25)
+        [(-2, ab1), (-2, bb1), (-3, c1)], decision_radius=integer.MIXED_QUARTER_RADIUS)
     mxor_out, msum_out = ev.pbs_wave([(mxor_expr, 'sign_s'), (msum_expr, 'sign_s')])
     thr.synchronize()
     rec['mixed_xor_2B_3S'] = _summarize_signed_phase(
@@ -625,7 +638,8 @@ def _integer_report(params, settings, parts):
         record['ratio_ms_vs_model'] = record['ms_mean_square'] / (gain * output + modulus_switch)
         before[name] = record
     bootstraps = _merge([circuit['bootstraps'] for circuit in circuits], [1] * len(circuits))
-    mux = _merge([circuit['mux_outputs'] for circuit in circuits if 'mux_outputs' in circuit], [1] * len(per_key))
+    mux_records = [circuit['mux_outputs'] for circuit in circuits if 'mux_outputs' in circuit]
+    mux = _merge(mux_records, [1] * len(mux_records))
     coeff0, post_ks = mean_square('coeff0_pre_ks'), mean_square('fresh_pbs_post_ks')
     independent = mean_square('fa_3in_indep', 'lwe_mean_square')
     correlated = mean_square('fa_3in_corr', 'lwe_mean_square')

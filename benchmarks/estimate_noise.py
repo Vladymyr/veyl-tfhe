@@ -64,6 +64,24 @@ class TraceEvaluator(integer.PlaintextSignedEvaluator):
         return Counter((l1_norm, radius) for _, l1_norm, radius, _, _ in self.trace)
 
 
+def mixed_forms(ev, s, b, m):
+    """Three-bit signed-encoding, Boolean and Boolean MUX inputs, all unsigned."""
+    zeros = numpy.zeros(s.batch_shape, dtype=numpy.int64)
+    s0 = integer.constant(ev, zeros, 3)
+    b0 = integer.constant(ev, zeros, 3, encoding='boolean')
+    mixed = integer.add(ev, s, b, output_encoding='boolean')
+    return [
+        integer.add(ev, s0, s0), integer.add(ev, b0, b0), integer.add(ev, s0, b0),
+        integer.add(ev, s0, b), integer.add(ev, b0, b), integer.maximum(ev, s0, b0),
+        integer.eq(ev, b0, m), integer.bitwise_and(ev, b, m), integer.eq(ev, b, m),
+        integer.to_encoding(ev, b, 'signed'), integer.to_encoding(ev, s, 'boolean'), mixed, integer.add(ev, mixed, s), mixed]
+
+
+def batched_forms(ev, *args):
+    batch = ev.batch()
+    return batch.run(*mixed_forms(batch, *args))
+
+
 @lru_cache(maxsize=None)
 def trace_operations(degree):
     """Return the bootstraps of integer operations by L1 norm and radius, from the circuits."""
@@ -92,7 +110,21 @@ def trace_operations(degree):
         return lambda ev: integer.lookup(ev, table, number(ev, width))
 
     signed, mux = {'signed': True}, {'encoding': 'boolean', 'l1_norm': 2}
+    def forms(ev, fn):
+        return fn(ev, number(ev, 3), number(ev, 3, encoding='boolean'), number(ev, 3, **mux))
+
+    def metadata(ev):
+        # Exercise additional accepted L1 counts without claiming real MUX measurements.
+        s = number(ev, 2, l1_norm=2)
+        b = number(ev, 2, encoding='boolean')
+        zero = integer.constant(ev, numpy.zeros(s.batch_shape, dtype=numpy.int64), 2, encoding='boolean')
+        return [integer.eq(ev, s, zero), integer.eq(ev, s, b),
+                integer.eq(ev, number(ev, 2, l1_norm=3), zero)]
+
     operations = {
+        'mixed_forms': lambda ev: forms(ev, mixed_forms),
+        'batched_forms': lambda ev: forms(ev, batched_forms),
+        'mixed_metadata_only': metadata,
         'add8_ripple': pair(integer.add, 8),
         'add16_ripple': pair(integer.add, 16),
         'lt8_ripple': pair(integer.lt, 8, mode='ripple'),
