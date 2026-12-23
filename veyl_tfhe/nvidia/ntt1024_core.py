@@ -188,10 +188,9 @@ __device__ __forceinline__ void ntt1024_fused_forward_from_twisted_p1(
 // coalesced bit-reversed registers r[k] (slot 256*k + tid) to natural-order
 // registers r[k] (index tid + 256*k).
 // Requires r[0] in [0, 2^64) and r[1..3] canonical < p.
-// When ScaleNInv is true, all outputs r[0..3] are canonical < p.
-// When ScaleNInv is false, N^-1 = 2^182 mod p is folded into the prepared key,
+// N^-1 = 2^182 mod p is folded into the prepared key,
 // and r[0] may be in [0, 2^64) (ff_to_i32 and field_to_signed handle all u64).
-template<bool Narrow = false, bool ScaleNInv = false>
+template<bool Narrow = false>
 __device__ __forceinline__ void ntt1024_fused_inverse_registers(
         unsigned long long *r,
         unsigned long long *scratch,
@@ -272,18 +271,8 @@ __device__ __forceinline__ void ntt1024_fused_inverse_registers(
     for (unsigned int k = 0U; k < 4U; ++k)
         r[k] = scratch[swiz_tid + 256U * k];
     ntt2048_dit_inv_radix4<Narrow>(r);
-    if constexpr (ScaleNInv)
-    {
-        r[0] = ntt2048_canonicalize<Narrow>(ntt2048_mul_pow2_fixed<182, Narrow>(r[0]));
-        r[1] = ntt2048_mul_pow2_fixed<158, Narrow>(r[1]);
-        r[2] = ntt2048_mul_pow2_fixed<134, Narrow>(r[2]);
-        r[3] = ntt2048_mul_pow2_fixed<110, Narrow>(r[3]);
-    }
-    else
-    {
-        r[1] = ntt2048_mul_pow2_fixed<168, Narrow>(r[1]);
-        r[2] = ntt2048_mul_pow2_fixed<144, Narrow>(r[2]);
-        r[3] = ntt2048_mul_pow2_fixed<120, Narrow>(r[3]);
-    }
+    r[1] = ntt2048_mul_pow2_fixed<168, Narrow>(r[1]);
+    r[2] = ntt2048_mul_pow2_fixed<144, Narrow>(r[2]);
+    r[3] = ntt2048_mul_pow2_fixed<120, Narrow>(r[3]);
 }
 """

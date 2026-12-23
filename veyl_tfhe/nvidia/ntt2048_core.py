@@ -550,7 +550,7 @@ __device__ __forceinline__ unsigned long long ntt2048_digit_twist_p1(int digit)
 // Forward CT-DIF 8-4-8-8 starting from registers r[k] = a[tid + 256*k] * 2^(12*k).
 // Output stays in r[k] at coalesced bit-reversed layout 256*k + tid, which equals
 // standard negacyclic frequency 256*bitrev3(k) + bitrev8(tid).
-template<bool Narrow = false, bool UnrollP2 = true>
+template<bool Narrow = false>
 __device__ __forceinline__ void ntt2048_fused_forward_from_twisted_p1(
         unsigned long long *r,
         unsigned long long *scratch,
@@ -570,45 +570,22 @@ __device__ __forceinline__ void ntt2048_fused_forward_from_twisted_p1(
     // Pass 2: radix-4, h=64, B=8
     unsigned int b0 = tid >> 6;
     unsigned int j2 = tid & 63U;
-    if constexpr (UnrollP2)
+    #pragma unroll
+    for (unsigned int u = 0; u < 2U; ++u)
     {
+        unsigned int b = b0 + 4U * u;
+        unsigned int base = 256U * b + j2;
         #pragma unroll
-        for (unsigned int u = 0; u < 2U; ++u)
+        for (unsigned int k = 0; k < 4U; ++k)
         {
-            unsigned int b = b0 + 4U * u;
-            unsigned int base = 256U * b + j2;
-            #pragma unroll
-            for (unsigned int k = 0; k < 4U; ++k)
-            {
-                unsigned long long val = scratch[ntt2048_fused_swizzle(base + 64U * k)];
-                if (k != 0U) val = mul_mod(val, __ldg(twiddles + (k - 1U) * 8U + b));
-                r[k] = val;
-            }
-            ntt2048_dif_radix4<Narrow>(r);
-            #pragma unroll
-            for (unsigned int k = 0; k < 4U; ++k)
-                scratch[ntt2048_fused_swizzle(base + 64U * k)] = r[k];
+            unsigned long long val = scratch[ntt2048_fused_swizzle(base + 64U * k)];
+            if (k != 0U) val = mul_mod(val, __ldg(twiddles + (k - 1U) * 8U + b));
+            r[k] = val;
         }
-    }
-    else
-    {
-        #pragma unroll 1
-        for (unsigned int u = 0; u < 2U; ++u)
-        {
-            unsigned int b = b0 + 4U * u;
-            unsigned int base = 256U * b + j2;
-            #pragma unroll
-            for (unsigned int k = 0; k < 4U; ++k)
-            {
-                unsigned long long val = scratch[ntt2048_fused_swizzle(base + 64U * k)];
-                if (k != 0U) val = mul_mod(val, __ldg(twiddles + (k - 1U) * 8U + b));
-                r[k] = val;
-            }
-            ntt2048_dif_radix4<Narrow>(r);
-            #pragma unroll
-            for (unsigned int k = 0; k < 4U; ++k)
-                scratch[ntt2048_fused_swizzle(base + 64U * k)] = r[k];
-        }
+        ntt2048_dif_radix4<Narrow>(r);
+        #pragma unroll
+        for (unsigned int k = 0; k < 4U; ++k)
+            scratch[ntt2048_fused_swizzle(base + 64U * k)] = r[k];
     }
     __syncthreads();
 
@@ -644,12 +621,11 @@ __device__ __forceinline__ void ntt2048_fused_forward_from_twisted_p1(
 // Inverse GS-DIT 8-8-4-8 directly from coalesced bit-reversed registers r[k]
 // (index 256*k + tid) to natural-order registers r[k] (index tid + 256*k).
 // Requires r[0] in [0, 2^64) and r[1..7] canonical < p.
-// When ScaleNInv is false, N^-1 = 2^181 mod p is folded into the prepared key,
+// N^-1 = 2^181 mod p is folded into the prepared key,
 // and r[0..2] may be in [0, 2^64) (ff_to_i32 and field_to_signed handle all u64).
-// When FoldFinalNeg is true (with ScaleNInv == false), r[3..7] are returned
+// When FoldFinalNeg is true, r[3..7] are returned
 // negated (-val mod p) so callers subtract ff_to_i32(r[k]) instead of negating in F_p.
-template<bool Narrow = false, bool UnrollP2 = true, bool ScaleNInv = false,
-         bool FoldFinalNeg = false>
+template<bool Narrow = false, bool FoldFinalNeg = false>
 __device__ __forceinline__ void ntt2048_fused_inverse_registers(
         unsigned long long *r,
         unsigned long long *scratch,
@@ -691,46 +667,22 @@ __device__ __forceinline__ void ntt2048_fused_inverse_registers(
     // Pass 3: GS radix-4, h=64, B=8
     unsigned int b0 = tid >> 6;
     unsigned int j3 = tid & 63U;
-    if constexpr (UnrollP2)
+    #pragma unroll
+    for (unsigned int u = 0; u < 2U; ++u)
     {
+        unsigned int b = b0 + 4U * u;
+        unsigned int base = 256U * b + j3;
         #pragma unroll
-        for (unsigned int u = 0; u < 2U; ++u)
+        for (unsigned int k = 0; k < 4U; ++k)
+            r[k] = scratch[ntt2048_fused_swizzle(base + 64U * k)];
+        ntt2048_dit_inv_radix4<Narrow>(r);
+        #pragma unroll
+        for (unsigned int k = 0; k < 4U; ++k)
         {
-            unsigned int b = b0 + 4U * u;
-            unsigned int base = 256U * b + j3;
-            #pragma unroll
-            for (unsigned int k = 0; k < 4U; ++k)
-                r[k] = scratch[ntt2048_fused_swizzle(base + 64U * k)];
-            ntt2048_dit_inv_radix4<Narrow>(r);
-            #pragma unroll
-            for (unsigned int k = 0; k < 4U; ++k)
-            {
-                unsigned long long val = (k == 0U)
-                    ? ntt2048_canonicalize<Narrow>(r[0])
-                    : mul_mod(r[k], __ldg(inv_twiddles + (k - 1U) * 8U + b));
-                scratch[ntt2048_fused_swizzle(base + 64U * k)] = val;
-            }
-        }
-    }
-    else
-    {
-        #pragma unroll 1
-        for (unsigned int u = 0; u < 2U; ++u)
-        {
-            unsigned int b = b0 + 4U * u;
-            unsigned int base = 256U * b + j3;
-            #pragma unroll
-            for (unsigned int k = 0; k < 4U; ++k)
-                r[k] = scratch[ntt2048_fused_swizzle(base + 64U * k)];
-            ntt2048_dit_inv_radix4<Narrow>(r);
-            #pragma unroll
-            for (unsigned int k = 0; k < 4U; ++k)
-            {
-                unsigned long long val = (k == 0U)
-                    ? ntt2048_canonicalize<Narrow>(r[0])
-                    : mul_mod(r[k], __ldg(inv_twiddles + (k - 1U) * 8U + b));
-                scratch[ntt2048_fused_swizzle(base + 64U * k)] = val;
-            }
+            unsigned long long val = (k == 0U)
+                ? ntt2048_canonicalize<Narrow>(r[0])
+                : mul_mod(r[k], __ldg(inv_twiddles + (k - 1U) * 8U + b));
+            scratch[ntt2048_fused_swizzle(base + 64U * k)] = val;
         }
     }
     __syncthreads();
@@ -741,18 +693,7 @@ __device__ __forceinline__ void ntt2048_fused_inverse_registers(
     for (unsigned int k = 0; k < 8U; ++k)
         r[k] = scratch[swiz_tid + 256U * k];
     ntt2048_dit_inv_radix8<Narrow>(r);
-    if constexpr (ScaleNInv)
-    {
-        r[0] = ntt2048_canonicalize<Narrow>(ntt2048_mul_pow2_fixed<181, Narrow>(r[0]));
-        r[1] = ntt2048_canonicalize<Narrow>(ntt2048_mul_pow2_fixed<169, Narrow>(r[1]));
-        r[2] = ntt2048_mul_pow2_fixed<157, Narrow>(r[2]);
-        r[3] = ntt2048_mul_pow2_fixed<145, Narrow>(r[3]);
-        r[4] = ntt2048_mul_pow2_fixed<133, Narrow>(r[4]);
-        r[5] = ntt2048_mul_pow2_fixed<121, Narrow>(r[5]);
-        r[6] = ntt2048_mul_pow2_fixed<109, Narrow>(r[6]);
-        r[7] = ntt2048_mul_pow2_fixed<97, Narrow>(r[7]);
-    }
-    else if constexpr (FoldFinalNeg)
+    if constexpr (FoldFinalNeg)
     {
         r[1] = ntt2048_mul_pow2_fixed<180, Narrow>(r[1]);
         r[2] = ntt2048_mul_pow2_fixed<168, Narrow>(r[2]);

@@ -149,34 +149,3 @@ def LweDecryptReference(shape, lwe_size: int):
         numpy.copyto(result, lwe_b - vec_mul_mat(lwe_a, key))
 
     return _kernel
-
-
-def LweLinearReference(result_shape_info, source_shape_info, add_result=False):
-
-    def _kernel(result_a, result_b, result_cv, source_a, source_b, source_cv, p):
-        p = Torus32(p)
-        numpy.copyto(result_a, (result_a if add_result else 0) + p * source_a)
-        numpy.copyto(result_b, (result_b if add_result else 0) + p * source_b)
-        numpy.copyto(result_cv, (result_cv if add_result else 0) + p**2 * source_cv)
-
-    return _kernel
-
-
-def LweNoiselessTrivialReference(result_shape_info, source_shape):
-
-    def _kernel(result_a, result_b, result_cv, mus):
-        result_a.fill(0)
-        numpy.copyto(result_b, mus)
-        result_cv.fill(0)
-
-    return _kernel
-
-
-def LweNoiselessTrivialConstantReference(result_shape_info):
-
-    def _kernel(result_a, result_b, result_cv, mu):
-        result_a.fill(0)
-        result_b.fill(mu)
-        result_cv.fill(0)
-
-    return _kernel

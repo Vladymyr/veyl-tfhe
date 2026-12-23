@@ -1752,46 +1752,6 @@ extern "C" __global__ void __launch_bounds__(256) blind_rotate_1024_2x2_coop2(
 // Kept alongside the classic kernels for per-kernel A/B selection.
 // ---------------------------------------------------------------------------
 
-// One-time conversion of a natural-order, unscaled degree-2048 NTT bootstrap
-// key to the coalesced bit-reversed + N^-1-scaled layout expected by the
-// fused-twist 2048 kernels:
-//   dst[poly, 256*k + b] = N^-1 * src[poly, 256*bitrev3(k) + bitrev8(b)]
-// where N^-1 = 2^181 mod p. Uses i ^ ((i >> 4) & 15) for conflict-free shared
-// transpose.
-#if VEYL_HAS_DEGREE(2048)
-extern "C" __global__ void __launch_bounds__(256) prepare_fused_2048_key(
-        const unsigned long long *__restrict__ src,
-        unsigned long long *__restrict__ dst,
-        int total_polys)
-{
-    unsigned int poly = blockIdx.x;
-    if ((int)poly >= total_polys)
-    {
-        return;
-    }
-    unsigned int tid = threadIdx.x;
-    __shared__ unsigned long long buf[2048];
-    const unsigned long long *in = src + (size_t)poly * 2048U;
-    unsigned long long *out = dst + (size_t)poly * 2048U;
-    #pragma unroll
-    for (unsigned int k = 0U; k < 8U; ++k)
-    {
-        unsigned int i = tid + 256U * k;
-        buf[i ^ ((i >> 4) & 15U)] = __ldg(in + i);
-    }
-    __syncthreads();
-    unsigned int br8 = __brev(tid) >> 24;
-    #pragma unroll
-    for (unsigned int k = 0U; k < 8U; ++k)
-    {
-        unsigned int br3 = ((k & 1U) << 2) | (k & 2U) | (k >> 2);
-        unsigned int src_i = 256U * br3 + br8;
-        unsigned long long v = buf[src_i ^ ((src_i >> 4) & 15U)];
-        out[tid + 256U * k] = ntt2048_mul_pow2_fixed<181>(v);
-    }
-}
-#endif
-
 // Rolled decomposition into each thread's own disjoint swizzled scratch slots.
 // Thread tid owns S(tid) = {ntt2048_fused_swizzle(256*k + tid) : k=0..7}, so
 // pack -> load -> Pass-1 store requires zero extra barriers and is race-free.
@@ -1837,35 +1797,6 @@ __device__ __forceinline__ void load_digits_twist_p1_2048(
     r[7] = ntt2048_digit_twist_p1<7>(((const int *)&scratch[swiz_tid + 1792U])[0]);
 }
 
-__device__ __forceinline__ void pack_digits_regs_twist_p1_2048(
-        unsigned long long *r,
-        const int *shared_accum,
-        int power,
-        int shared_base,
-        int decomp_shift,
-        int mask,
-        int half_base,
-        int offset,
-        unsigned int tid)
-{
-    auto load_digit = [&](unsigned int i) -> int {
-        unsigned int diff = i - (unsigned int)power;
-        int shifted = shared_accum[shared_base | (int)(diff & 2047U)];
-        if (diff & 2048U) shifted = (int)(0U - (unsigned int)shifted);
-        shifted -= shared_accum[shared_base | (int)i];
-        shifted += offset;
-        return ((shifted >> decomp_shift) & mask) - half_base;
-    };
-    r[0] = ntt2048_digit_twist_p1<0>(load_digit(tid));
-    r[1] = ntt2048_digit_twist_p1<1>(load_digit(tid + 256U));
-    r[2] = ntt2048_digit_twist_p1<2>(load_digit(tid + 512U));
-    r[3] = ntt2048_digit_twist_p1<3>(load_digit(tid + 768U));
-    r[4] = ntt2048_digit_twist_p1<4>(load_digit(tid + 1024U));
-    r[5] = ntt2048_digit_twist_p1<5>(load_digit(tid + 1280U));
-    r[6] = ntt2048_digit_twist_p1<6>(load_digit(tid + 1536U));
-    r[7] = ntt2048_digit_twist_p1<7>(load_digit(tid + 1792U));
-}
-
 #if VEYL_HAS_DEGREE(2048)
 extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_2048_2x2_grouped_fused(
         const int *__restrict__ source_accum, int *dest_accum,
@@ -1905,7 +1836,7 @@ extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_2048_2x2_gr
                 own_scratch, accum, power, accum_base, shift, mask, half_base, offset, local_tid);
             unsigned long long frequencies[8];
             load_digits_twist_p1_2048(frequencies, own_scratch, local_tid);
-            ntt2048_fused_forward_from_twisted_p1<true, true>(
+            ntt2048_fused_forward_from_twisted_p1<true>(
                 frequencies, own_scratch, fwd_twiddles, local_tid, true);
             int key_base = ((group * 2 + level) * 2) << 11;
             #pragma unroll
@@ -1928,7 +1859,7 @@ extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_2048_2x2_gr
         for (unsigned int k = 0U; k < 8U; ++k)
             own[k] = add_mod(own[k], partner_scratch[local_tid + 256U * k]);
         __syncthreads();
-        ntt2048_fused_inverse_registers<true, true, false, true>(
+        ntt2048_fused_inverse_registers<true, true>(
             own, own_scratch, inv_twiddles, local_tid);
         #pragma unroll
         for (unsigned int k = 0U; k < 8U; ++k)
@@ -1944,8 +1875,8 @@ extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_2048_2x2_gr
 }
 #endif
 
-template<bool UnrollP2, bool DirectPack>
-__device__ __forceinline__ void blind_rotate_2048_2x2_coop2_fused_body(
+#if VEYL_HAS_DEGREE(2048)
+extern "C" __global__ void __launch_bounds__(256, 1) blind_rotate_2048_2x2_coop2_fused(
         const int *__restrict__ source_accum, int *dest_accum,
         const unsigned long long *__restrict__ key, const int *__restrict__ powers,
         unsigned long long *exchange, unsigned int *counters,
@@ -1972,20 +1903,11 @@ __device__ __forceinline__ void blind_rotate_2048_2x2_coop2_fused_body(
         for (int level = 0; level < 2; ++level)
         {
             unsigned long long frequency[8];
-            if constexpr (DirectPack)
-            {
-                pack_digits_regs_twist_p1_2048(
-                    frequency, accum, power, 0, 32 - (level + 1) * log2_base,
-                    mask, half_base, offset, tid);
-            }
-            else
-            {
-                pack_digits_i32_rolled_2048(
-                    scratch, accum, power, 0, 32 - (level + 1) * log2_base,
-                    mask, half_base, offset, tid);
-                load_digits_twist_p1_2048(frequency, scratch, tid);
-            }
-            ntt2048_fused_forward_from_twisted_p1<false, UnrollP2>(
+            pack_digits_i32_rolled_2048(
+                scratch, accum, power, 0, 32 - (level + 1) * log2_base,
+                mask, half_base, offset, tid);
+            load_digits_twist_p1_2048(frequency, scratch, tid);
+            ntt2048_fused_forward_from_twisted_p1<false>(
                 frequency, scratch, fwd_twiddles, tid, level == 0);
             const int key_base = ((group * 2 + level) * 2) << 11;
             #pragma unroll
@@ -2013,7 +1935,7 @@ __device__ __forceinline__ void blind_rotate_2048_2x2_coop2_fused_body(
         #pragma unroll
         for (unsigned int k = 0U; k < 8U; ++k)
             own[k] = add_mod(own[k], __ldcg(incoming + tid + 256U * k));
-        ntt2048_fused_inverse_registers<false, UnrollP2, false, true>(
+        ntt2048_fused_inverse_registers<false, true>(
             own, scratch, inv_twiddles, tid);
         #pragma unroll
         for (unsigned int k = 0U; k < 8U; ++k)
@@ -2027,67 +1949,11 @@ __device__ __forceinline__ void blind_rotate_2048_2x2_coop2_fused_body(
     }
     for (unsigned int i = tid; i < 2048U; i += 256U) dest_accum[base + i] = accum[i];
 }
-
-#if VEYL_HAS_DEGREE(2048)
-extern "C" __global__ void __launch_bounds__(256, 1) blind_rotate_2048_2x2_coop2_fused(
-        const int *__restrict__ source_accum, int *dest_accum,
-        const unsigned long long *__restrict__ key, const int *__restrict__ powers,
-        unsigned long long *exchange, unsigned int *counters,
-        const unsigned long long *__restrict__ fwd_twiddles,
-        const unsigned long long *__restrict__ inv_twiddles,
-        int power_count, int key_row_stride, int log2_base,
-        int mask, int half_base, int offset)
-{
-    blind_rotate_2048_2x2_coop2_fused_body<true, false>(
-        source_accum, dest_accum, key, powers, exchange, counters,
-        fwd_twiddles, inv_twiddles, power_count, key_row_stride, log2_base,
-        mask, half_base, offset);
-}
 #endif
 
 // ---------------------------------------------------------------------------
 // Fused-twist degree-1024 blind-rotation kernels and one-time key preparation.
 // ---------------------------------------------------------------------------
-
-// One-time conversion of a natural-order, unscaled degree-1024 NTT bootstrap
-// key to the coalesced bit-reversed + N^-1-scaled layout expected by the
-// fused-twist 1024 kernels:
-//   dst[poly, 256*k + b] = N^-1 * src[poly, 256*bitrev2(k) + bitrev8(b)]
-// where N^-1 = 2^182 mod p. Uses i ^ ((i >> 4) & 15) for conflict-free shared
-// transpose.
-#if VEYL_HAS_DEGREE(1024)
-extern "C" __global__ void __launch_bounds__(256) prepare_fused_1024_key(
-        const unsigned long long *__restrict__ src,
-        unsigned long long *__restrict__ dst,
-        int total_polys)
-{
-    unsigned int poly = blockIdx.x;
-    if ((int)poly >= total_polys)
-    {
-        return;
-    }
-    unsigned int tid = threadIdx.x;
-    __shared__ unsigned long long buf[1024];
-    const unsigned long long *in = src + (size_t)poly * 1024U;
-    unsigned long long *out = dst + (size_t)poly * 1024U;
-    #pragma unroll
-    for (unsigned int k = 0U; k < 4U; ++k)
-    {
-        unsigned int i = tid + 256U * k;
-        buf[i ^ ((i >> 4) & 15U)] = __ldg(in + i);
-    }
-    __syncthreads();
-    unsigned int br8 = __brev(tid) >> 24;
-    #pragma unroll
-    for (unsigned int k = 0U; k < 4U; ++k)
-    {
-        unsigned int br2 = ((k & 1U) << 1) | (k >> 1);
-        unsigned int src_i = 256U * br2 + br8;
-        unsigned long long v = buf[src_i ^ ((src_i >> 4) & 15U)];
-        out[tid + 256U * k] = ntt2048_mul_pow2_fixed<182>(v);
-    }
-}
-#endif
 
 __device__ __forceinline__ void pack_digits_regs_twist_p1_1024(
         unsigned long long *r,
@@ -2206,7 +2072,7 @@ extern "C" __global__ void __launch_bounds__(512) blind_rotate_chunk_1024_2x2_fu
         }
         __syncthreads();
 
-        ntt1024_fused_inverse_registers<false, false>(
+        ntt1024_fused_inverse_registers<false>(
             own, inv_scratch, inv_twiddles, tid256);
 
         #pragma unroll
@@ -2343,7 +2209,7 @@ extern "C" __global__ void __launch_bounds__(256) blind_rotate_1024_2x2_coop2_fu
             own[k] = add_mod(own[k], __ldcg(slot_other + tid + 256U * k));
 
         // pair_barrier_256 already synced all threads after partner_scratch reads.
-        ntt1024_fused_inverse_registers<false, false>(
+        ntt1024_fused_inverse_registers<false>(
             own, sh, inv_twiddles, tid);
 
         #pragma unroll
@@ -2800,91 +2666,6 @@ __device__ __forceinline__ unsigned long long large_digit_twist_p1(
     if constexpr (K == 0U) return f;
     return ntt2048_mul_pow2_fixed<12U * K, Narrow>(f);
 }
-
-// One-time conversion of a natural-order, unscaled degree-4096 NTT bootstrap
-// key to the coalesced bit-reversed + N^-1-scaled layout expected by the
-// fused degree-4096 kernels:
-//   dst[poly, 512*k + b] = N^-1 * src[poly, 512*bitrev3(k) + bitrev9(b)]
-// where N^-1 = 2^180 mod p. Uses i ^ ((i >> 5) & 15) for 1-way conflict-free
-// shared transpose.
-#if VEYL_HAS_DEGREE(4096)
-extern "C" __global__ void __launch_bounds__(512, 2) prepare_fused_4096_key(
-        const unsigned long long *__restrict__ src,
-        unsigned long long *__restrict__ dst,
-        int total_polys)
-{
-    unsigned int poly = blockIdx.x;
-    if ((int)poly >= total_polys)
-    {
-        return;
-    }
-    unsigned int tid = threadIdx.x;
-    __shared__ unsigned long long buf[4096];
-    const unsigned long long *in = src + (size_t)poly * 4096ULL;
-    unsigned long long *out = dst + (size_t)poly * 4096ULL;
-    #pragma unroll
-    for (unsigned int k = 0U; k < 8U; ++k)
-    {
-        unsigned int i = tid + 512U * k;
-        buf[i ^ ((i >> 5) & 15U)] = __ldg(in + i);
-    }
-    __syncthreads();
-    unsigned int br9 = __brev(tid) >> 23;
-    #pragma unroll
-    for (unsigned int k = 0U; k < 8U; ++k)
-    {
-        unsigned int br3 = ((k & 1U) << 2) | (k & 2U) | (k >> 2);
-        unsigned int src_i = 512U * br3 + br9;
-        unsigned long long v = buf[src_i ^ ((src_i >> 5) & 15U)];
-        out[tid + 512U * k] = ntt2048_mul_pow2_fixed<180>(v);
-    }
-}
-#endif
-
-// One-time conversion of a natural-order, unscaled degree-8192 NTT bootstrap
-// key to the coalesced bit-reversed + N^-1-scaled layout expected by the
-// fused degree-8192 kernels:
-//   dst[poly, 2048*k + b] = N^-1 * src[poly, 2048*bitrev2(k) + bitrev11(b)]
-// where N^-1 = 2^179 mod p. Uses 64 KiB dynamic shared memory and
-// i ^ ((i >> 7) & 15) for 1-way conflict-free transpose.
-#if VEYL_HAS_DEGREE(8192)
-extern "C" __global__ void __launch_bounds__(512, 1) prepare_fused_8192_key(
-        const unsigned long long *__restrict__ src,
-        unsigned long long *__restrict__ dst,
-        int total_polys)
-{
-    unsigned int poly = blockIdx.x;
-    if ((int)poly >= total_polys)
-    {
-        return;
-    }
-    unsigned int tid = threadIdx.x;
-    extern __shared__ unsigned long long buf[];
-    const unsigned long long *in = src + (size_t)poly * 8192ULL;
-    unsigned long long *out = dst + (size_t)poly * 8192ULL;
-    #pragma unroll
-    for (unsigned int k = 0U; k < 16U; ++k)
-    {
-        unsigned int i = tid + 512U * k;
-        buf[i ^ ((i >> 7) & 15U)] = __ldg(in + i);
-    }
-    __syncthreads();
-    #pragma unroll
-    for (unsigned int u = 0U; u < 4U; ++u)
-    {
-        unsigned int b = tid + 512U * u;
-        unsigned int br11 = __brev(b) >> 21;
-        #pragma unroll
-        for (unsigned int k = 0U; k < 4U; ++k)
-        {
-            unsigned int br2 = ((k & 1U) << 1) | (k >> 1);
-            unsigned int src_i = 2048U * br2 + br11;
-            unsigned long long v = buf[src_i ^ ((src_i >> 7) & 15U)];
-            out[2048U * k + b] = ntt2048_mul_pow2_fixed<179>(v);
-        }
-    }
-}
-#endif
 
 // Fused shifted TLWE decomposition + negacyclic forward NTT for degree 4096.
 // Grid: batch_len * output_polynomials * decomp_length blocks of 512 threads.
@@ -3851,18 +3632,14 @@ class _ExternalProductKernelBundle:
     blind_rotate_chunk_2048_2x2_48k: object | None
     blind_rotate_chunk_4096_2x2: object | None
     blind_rotate_1024_2x2_coop2: object | None
-    prepare_fused_2048_key: object | None = None
     blind_rotate_chunk_2048_2x2_grouped_fused: object | None = None
     blind_rotate_2048_2x2_coop2_fused: object | None = None
     transform_tgsw_2048_crt28: object | None = None
     blind_rotate_chunk_2048_2x2_grouped_fused_crt28: object | None = None
     blind_rotate_chunk_2048_2x2_grouped256_fused_crt28: object | None = None
     blind_rotate_2048_2x2_coop2_fused_crt28: object | None = None
-    prepare_fused_1024_key: object | None = None
     blind_rotate_chunk_1024_2x2_fused: object | None = None
     blind_rotate_1024_2x2_coop2_fused: object | None = None
-    prepare_fused_4096_key: object | None = None
-    prepare_fused_8192_key: object | None = None
     fused_decompose_forward_ntt_4096: object | None = None
     fused_mac_inverse_ntt_add_4096: object | None = None
     fused_decompose_forward_ntt_8192: object | None = None
@@ -4230,7 +4007,6 @@ def _compile_tgsw_kernels(device_id: int, arch: str, degree: int | None = None):
         blind_rotate_chunk_2048_2x2_48k=load_for(2048, 'blind_rotate_chunk_2048_2x2_48k'),
         blind_rotate_chunk_4096_2x2=load_for(4096, 'blind_rotate_chunk_4096_2x2'),
         blind_rotate_1024_2x2_coop2=load_for(1024, 'blind_rotate_1024_2x2_coop2'),
-        prepare_fused_2048_key=load_for(2048, 'prepare_fused_2048_key'),
         blind_rotate_chunk_2048_2x2_grouped_fused=load_for(
             2048, 'blind_rotate_chunk_2048_2x2_grouped_fused'),
         blind_rotate_2048_2x2_coop2_fused=load_for(2048, 'blind_rotate_2048_2x2_coop2_fused'),
@@ -4241,11 +4017,8 @@ def _compile_tgsw_kernels(device_id: int, arch: str, degree: int | None = None):
             'blind_rotate_chunk_2048_2x2_grouped256_fused_crt28'),
         blind_rotate_2048_2x2_coop2_fused_crt28=optional(
             'blind_rotate_2048_2x2_coop2_fused_crt28'),
-        prepare_fused_1024_key=load_for(1024, 'prepare_fused_1024_key'),
         blind_rotate_chunk_1024_2x2_fused=load_for(1024, 'blind_rotate_chunk_1024_2x2_fused'),
         blind_rotate_1024_2x2_coop2_fused=load_for(1024, 'blind_rotate_1024_2x2_coop2_fused'),
-        prepare_fused_4096_key=load_for(4096, 'prepare_fused_4096_key'),
-        prepare_fused_8192_key=load_for(8192, 'prepare_fused_8192_key'),
         fused_decompose_forward_ntt_4096=load_for(4096, 'fused_decompose_forward_ntt_4096'),
         fused_mac_inverse_ntt_add_4096=load_for(4096, 'fused_mac_inverse_ntt_add_4096'),
         fused_decompose_forward_ntt_8192=load_for(8192, 'fused_decompose_forward_ntt_8192'),
@@ -4974,7 +4747,6 @@ class NvidiaTGswNTT:
             if device_attrs.get('MaxSharedMemoryPerBlock', 0) < _FUSED_4096_SHARED_MEMORY_BYTES:
                 return
             fns = (
-                getattr(self._external_product_kernel, 'prepare_fused_4096_key', None),
                 getattr(self._external_product_kernel, 'fused_decompose_forward_ntt_4096', None),
                 getattr(self._external_product_kernel, 'fused_mac_inverse_ntt_add_4096', None),
             )
@@ -5000,7 +4772,6 @@ class NvidiaTGswNTT:
             if device_attrs.get('MaxSharedMemoryPerBlockOptin', 0) < _FUSED_8192_SHARED_MEMORY_BYTES:
                 return
             fns = (
-                getattr(self._external_product_kernel, 'prepare_fused_8192_key', None),
                 getattr(self._external_product_kernel, 'fused_decompose_forward_ntt_8192', None),
                 getattr(self._external_product_kernel, 'fused_mac_inverse_ntt_add_8192', None),
             )
@@ -7101,101 +6872,6 @@ class NvidiaTGswNTT:
                     cupy.copyto(accum_view, final_workspace.accum_view)
 
         return accum_arr if return_device else cupy.asnumpy(accum_arr)
-
-    def blind_rotate_from_mu(
-            self, mu, barb, bara, bootstrap_key: NvidiaTransformedTGswSampleArray,
-            *, return_device: bool = False, _consume=None):
-        """Rotate a constant accumulator and submit its consumer while the workspace is held."""
-        return self._rotate_from_phases(
-            barb, bara, bootstrap_key, return_device, _consume, mu=mu)
-
-    def blind_rotate_from_test_vector(
-            self, test_vectors, barb, bara, bootstrap_key: NvidiaTransformedTGswSampleArray,
-            *, lut_indices=None, return_device: bool = False, _consume=None):
-        """Rotate LUT accumulators and submit their consumer while the workspace is held."""
-        return self._rotate_from_phases(
-            barb, bara, bootstrap_key, return_device, _consume,
-            test_vectors=test_vectors, lut_indices=lut_indices)
-
-    @_with_device
-    def _rotate_from_phases(
-            self, barb, bara, bootstrap_key, return_device, consume,
-            *, mu=None, test_vectors=None, lut_indices=None):
-        from .primitives import init_blind_rotate_accumulator_cuda, init_blind_rotate_accumulator_lut_cuda
-
-        self._require_open()
-        output_polynomials = self.params.tlwe_params.mask_size + 1
-        polynomial_degree = self.params.tlwe_params.polynomial_degree
-        barb_arr = cupy.asarray(barb, dtype=cupy.int32)
-        bara_arr = cupy.asarray(bara, dtype=cupy.int32)
-        batch_shape = barb_arr.shape
-        if bara_arr.shape[:-1] != batch_shape:
-            raise ValueError(
-                f"Expected bara batch shape {batch_shape}, got {bara_arr.shape[:-1]}")
-
-        steps = bara_arr.shape[-1]
-        key_coeffs = self._full_key_coeffs(
-            bootstrap_key,
-            output_polynomials,
-            self.params.decomp_length,
-            polynomial_degree)
-        if steps != key_coeffs.shape[0]:
-            raise ValueError(f"Expected bara length {key_coeffs.shape[0]}, got {steps}")
-
-        batch_len = _product(batch_shape)
-        if batch_len == 0:
-            result = cupy.empty(batch_shape + (output_polynomials, polynomial_degree), cupy.int32)
-            if consume is not None:
-                return consume(result)
-            return result if return_device else cupy.asnumpy(result)
-        with self._workspace_lock:
-            with self._workspace_submission(self._use_monolithic_blind_rotate, batch_len, steps):
-                workspace_factory = (
-                    self._blind_rotate_workspace
-                    if self._use_monolithic_blind_rotate
-                    else self._workspace)
-                workspaces = (
-                    workspace_factory(batch_len, slot=0, power_count=steps),
-                    workspace_factory(batch_len, slot=1, power_count=steps),
-                    )
-                if test_vectors is None:
-                    with _profile_stage('direct_accumulator_init', launches=1):
-                        init_blind_rotate_accumulator_cuda(
-                            workspaces[0].accum_view,
-                            workspaces[0].powers,
-                            workspaces[1].powers,
-                            bara_arr.reshape(batch_len, steps),
-                            barb_arr.reshape(batch_len),
-                            mu=int(mu))
-                else:
-                    tv_arr = cupy.asarray(test_vectors, dtype=cupy.int32)
-                    if tv_arr.ndim > 2:
-                        if lut_indices is not None:
-                            raise ValueError("test_vectors with lut_indices must be 1D or 2D")
-                        if tv_arr.shape[:-1] != batch_shape or tv_arr.shape[-1] != polynomial_degree:
-                            raise ValueError(
-                                f"Expected test_vectors shape {batch_shape + (polynomial_degree,)}, "
-                                f"got {tv_arr.shape}")
-                        tv_arr = tv_arr.reshape(batch_len, polynomial_degree)
-                    with _profile_stage('direct_accumulator_init_lut', launches=1):
-                        init_blind_rotate_accumulator_lut_cuda(
-                            workspaces[0].accum_view,
-                            workspaces[0].powers,
-                            workspaces[1].powers,
-                            bara_arr.reshape(batch_len, steps),
-                            barb_arr.reshape(batch_len),
-                            tv_arr,
-                            lut_indices=lut_indices)
-
-                final_workspace = self._rotate_key(
-                    workspaces, bootstrap_key, key_coeffs, steps, batch_len)
-                result = final_workspace.accum_view.reshape(
-                    batch_shape + (output_polynomials, polynomial_degree))
-                if consume is not None:
-                    return consume(result)
-                # Copy out before releasing _workspace_lock so any D2H wait runs unlocked.
-                detached = result.copy()
-        return detached if return_device else cupy.asnumpy(detached)
 
     def _get_primitives(self):
         prims = getattr(self, '_primitives', None)

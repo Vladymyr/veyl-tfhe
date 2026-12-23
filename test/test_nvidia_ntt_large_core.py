@@ -67,7 +67,7 @@ def test_backend_module_holds_only_the_kernels_of_its_degree(monkeypatch, degree
         build.cache_clear()
     assert loaded == {name for name in entries if not name.startswith(('cache_nonce', 'test_'))}
     assert {int(size) for name in loaded for size in re.findall(r'1024|2048|4096|8192', name)} <= {degree}
-    assert len(loaded) == {512: 4, 1024: 9, 2048: 15, 4096: 9, 8192: 8}[degree]
+    assert len(loaded) == {512: 4, 1024: 8, 2048: 14, 4096: 8, 8192: 7}[degree]
 
 
 @pytest.fixture(scope='module')
@@ -259,13 +259,13 @@ def large_ntt_gpu():
     src = tgsw._tgsw_module_source(include_crt28=False) + _GPU_TEST_SOURCE
     module, load = compile_module(device.id, f'compute_{device.compute_capability}', src, 'test_ntt_large_core.cu')
     fns = {
-        '4096_prep': load('prepare_fused_4096_key'), '4096_rt_conv': load('test_fused_4096_roundtrip_and_conv'),
+        '4096_rt_conv': load('test_fused_4096_roundtrip_and_conv'),
         '8192_fwd': load('test_fused_8192_forward_u64'), '8192_rt': load('test_fused_8192_inverse_roundtrip'),
-        '8192_conv': load('test_fused_8192_conv'), '8192_prep': load('prepare_fused_8192_key'),
+        '8192_conv': load('test_fused_8192_conv'),
     }
     has_64k = attrs.get('MaxSharedMemoryPerBlockOptin', 0) >= 65536
     if has_64k:
-        for name in ('8192_fwd', '8192_rt', '8192_conv', '8192_prep'):
+        for name in ('8192_fwd', '8192_rt', '8192_conv'):
             check_cuda(driver.cuFuncSetAttribute(
                 fns[name], driver.CUfunction_attribute.CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, 65536),
                 'cuFuncSetAttribute')
@@ -281,6 +281,7 @@ def large_ntt_gpu():
 @pytest.mark.parametrize('degree', [4096, 8192])
 def test_gpu_fused_large_ntt_matches_per_stage_random_and_adversarial(large_ntt_gpu, degree):
     from veyl_tfhe.nvidia import NegacyclicNTT, RingConfig
+    from veyl_tfhe.nvidia.key_layout import convert_key_layout
 
     cupy, fns, t4096, t8192, launch, has_64k, _module = large_ntt_gpu
     if degree == 8192 and not has_64k:
@@ -314,7 +315,8 @@ def test_gpu_fused_large_ntt_matches_per_stage_random_and_adversarial(large_ntt_
     rt_extra[1, 0], rt_extra[1, 4 * inv_stride] = 100, MODULUS - 102
     rt_extra[2, 3 * inv_stride], rt_extra[2, 7 * inv_stride] = MODULUS - 1, MODULUS - 5
     all_u64 = numpy.concatenate([lhs_u64, rt_extra], axis=0)
-    all_keys = cupy.concatenate([key_nat, key_nat[:3]], axis=0)
+    key_prep = cupy.concatenate([key_nat, key_nat[:3]], axis=0)
+    convert_key_layout(key_prep, fused=True)
     n_rows = all_u64.shape[0]
     stream = int(cupy.cuda.get_current_stream().ptr)
 
@@ -323,14 +325,10 @@ def test_gpu_fused_large_ntt_matches_per_stage_random_and_adversarial(large_ntt_
     conv_out = cupy.empty((n_rows, degree), dtype=cupy.int64)
 
     if degree == 4096:
-        key_prep = cupy.empty_like(all_keys)
-        launch(fns['4096_prep'], n_rows, 512, stream, all_keys, key_prep, numpy.array(n_rows, dtype=numpy.int32))
         launch(fns['4096_rt_conv'], n_rows, 512, stream, in_dev, key_prep, rt_out, conv_out,
                t4096['forward_twiddles'], t4096['inverse_twiddles'])
     else:
-        freq_buf, key_prep = cupy.empty_like(in_dev), cupy.empty_like(all_keys)
-        launch(fns['8192_prep'], n_rows, 512, stream, all_keys, key_prep,
-               numpy.array(n_rows, dtype=numpy.int32), shared_mem_bytes=65536)
+        freq_buf = cupy.empty_like(in_dev)
         launch(fns['8192_fwd'], n_rows, 512, stream, in_dev, freq_buf, t8192['forward_twiddles'], shared_mem_bytes=65536)
         launch(fns['8192_rt'], n_rows, 512, stream, freq_buf, rt_out, t8192['inverse_twiddles'], shared_mem_bytes=65536)
         launch(fns['8192_conv'], n_rows, 512, stream, freq_buf, key_prep, conv_out,

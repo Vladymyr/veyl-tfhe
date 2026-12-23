@@ -228,11 +228,11 @@ extern "C" __global__ void test_ntt2048_fused_conv(
     r[5] = ntt2048_digit_twist_p1<5>(digits[base + tid + 1280U]);
     r[6] = ntt2048_digit_twist_p1<6>(digits[base + tid + 1536U]);
     r[7] = ntt2048_digit_twist_p1<7>(digits[base + tid + 1792U]);
-    ntt2048_fused_forward_from_twisted_p1<false, true>(r, scratch, fwd_twiddles, tid, true);
+    ntt2048_fused_forward_from_twisted_p1<false>(r, scratch, fwd_twiddles, tid, true);
     #pragma unroll
     for (unsigned int k = 0U; k < 8U; ++k)
         r[k] = mul_mod(r[k], key_prep[tid + 256U * k]);
-    ntt2048_fused_inverse_registers<false, true, false>(r, scratch, inv_twiddles, tid);
+    ntt2048_fused_inverse_registers<false>(r, scratch, inv_twiddles, tid);
     #pragma unroll
     for (unsigned int k = 0U; k < 8U; ++k)
         output[base + tid + 256U * k] = field_to_signed(r[k]);

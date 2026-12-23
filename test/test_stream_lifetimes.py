@@ -1098,7 +1098,7 @@ def test_failed_get_buffer_does_not_pin_stream_or_leak_owner_stream():
 # Lock-ordering, async D2H, backend cache, and cleanup worker tests
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize('method', ['blind_rotate_from_mu', 'blind_rotate', 'external_product'])
+@pytest.mark.parametrize('method', ['blind_rotate', 'external_product'])
 def test_asnumpy_runs_outside_workspace_lock(method):
     backend = new_backend(cap=8)
     backend._use_monolithic_blind_rotate = True
@@ -1139,9 +1139,7 @@ def test_asnumpy_runs_outside_workspace_lock(method):
     def run_a():
         try:
             tls.stream, tls.owner = stream_a, streams.StreamKey(0, 'stream', 1)
-            if method == 'blind_rotate_from_mu':
-                backend.blind_rotate_from_mu(1, array((2,)), array((2, 4)), object(), return_device=False)
-            elif method == 'blind_rotate':
+            if method == 'blind_rotate':
                 backend.blind_rotate(array((2, 2, 8)), object(), array((2, 4)), return_device=False)
             else:
                 backend.external_product(array((2, 2, 8)), array((1, 2, 2, 2, 8)), 0, return_device=False)
@@ -1152,14 +1150,13 @@ def test_asnumpy_runs_outside_workspace_lock(method):
         try:
             tls.stream, tls.owner = stream_b, streams.StreamKey(0, 'stream', 2)
             assert a_in_asnumpy.wait(timeout=2.0)
-            backend.blind_rotate_from_mu(2, array((2,)), array((2, 4)), object(), return_device=True)
+            backend.blind_rotate(array((2, 2, 8)), object(), array((2, 4)), return_device=True)
             b_done.set()
         except Exception as exc:
             errors.append(exc)
 
     with patch.object(tgsw, 'cupy', xp), patch.object(tgsw, '_get_array_module', lambda _x: xp), (
             patch.object(tgsw, '_wrap_torus32', lambda x: x.copy())), (
-            patch.object(primitives, 'init_blind_rotate_accumulator_cuda', lambda *a, **k: None)), (
             patch.object(tgsw, 'record_stream_event', lambda s, event=None: s.record(event))):
         ta, tb = Thread(target=run_a), Thread(target=run_b)
         ta.start()
@@ -1691,7 +1688,7 @@ def test_backend_close_retry_keeps_tables_and_rejects_submission(monkeypatch):
     assert backend._closed and backend.ntt is tables
     for call in (lambda: backend.transform_samples(None),
                  lambda: backend.external_product(None, None, 0),
-                 lambda: backend.blind_rotate_from_mu(0, None, None, None)):
+                 lambda: backend.blind_rotate(None, None, None)):
         with pytest.raises(RuntimeError, match='closed'):
             call()
     device.synchronize = lambda: None

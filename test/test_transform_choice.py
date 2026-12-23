@@ -11,12 +11,7 @@ from veyl_tfhe.performance import choose_transform
 from veyl_tfhe.transform_bench import (
     benchmark_fft_ntt,
     benchmark_polynomial_multiplication,
-    get_cached_or_benchmark_transform,
 )
-
-
-def _mock_device():
-    return SimpleNamespace(name='TestDevice', api_id='cuda', device='TestDevice')
 
 
 def test_choose_transform_selection_and_caching():
@@ -54,7 +49,7 @@ def test_choose_transform_fallbacks_and_unexpected_errors():
 
     choose_transform.cache_clear()
     with patch('veyl_tfhe.transform_bench.benchmark_fft_ntt', side_effect=KeyboardInterrupt("interrupted")):
-        with pytest.raises(RuntimeError, match="Unexpected error in transform benchmarking"):
+        with pytest.raises(KeyboardInterrupt, match="interrupted"):
             choose_transform(1024, 'cuda')
 
 
@@ -75,24 +70,3 @@ def test_benchmark_polynomial_multiplication_and_fft_ntt():
                 patch('veyl_tfhe.transform_bench.benchmark_polynomial_multiplication', side_effect=[fft_res, ntt_res]) as mock_bm:
             results = benchmark_fft_ntt(1024, 'cuda', runs=10)
             assert results == {'fft': fft_res, 'ntt': ntt_res} and mock_bm.call_count == 2
-
-
-def test_cached_or_benchmark_transform_miss_hit_and_fallback():
-    device = _mock_device()
-    with patch('veyl_tfhe.transform_bench.load_benchmark_cache', return_value={}), \
-            patch('veyl_tfhe.transform_bench.save_benchmark_cache') as mock_save, \
-            patch('veyl_tfhe.transform_bench.benchmark_fft_ntt',
-                  return_value={'fft': (200.0, 15.0), 'ntt': (100.0, 10.0)}) as mock_bench:
-        assert get_cached_or_benchmark_transform(device, 1024) == 'NTT'
-        mock_bench.assert_called_once()
-        mock_save.assert_called_once()
-
-    cached = {'TestDevice_cuda_1024_cuda': {'optimal_transform': 'FFT', 'fft_mean_us': 100.0, 'ntt_mean_us': 200.0}}
-    with patch('veyl_tfhe.transform_bench.load_benchmark_cache', return_value=cached):
-        assert get_cached_or_benchmark_transform(device, 1024) == 'FFT'
-
-    with patch('veyl_tfhe.transform_bench.load_benchmark_cache', return_value={}), \
-            patch('veyl_tfhe.transform_bench._nvidia_backend_available', return_value=True), \
-            patch('veyl_tfhe.transform_bench._benchmark_nvidia_polynomial_multiplication',
-                  side_effect=RuntimeError("benchmark error")):
-        assert get_cached_or_benchmark_transform(device, 1024) == 'FFT'

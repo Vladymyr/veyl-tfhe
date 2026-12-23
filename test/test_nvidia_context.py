@@ -315,11 +315,8 @@ def test_empty_rotations_preserve_crt28_gates(monkeypatch):
         key = cloud.bootstrap_key.tgsw
         backend = _nvidia_tgsw_backend(key.params, ctx.thread.device_id)
         bara = cupy.empty((2, 0, secret.params.in_out_params.size), cupy.int32)
-        barb = cupy.empty((2, 0), cupy.int32)
         shape = (2, 0, 2, 2048)
-        assert backend.blind_rotate_from_mu(1, barb, bara, key).shape == shape
-        tv = cupy.zeros(2048, cupy.int32)
-        assert backend.blind_rotate_from_test_vector(tv, barb, bara, key).shape == shape
+        assert backend.blind_rotate(cupy.empty(shape, cupy.int32), key, bara).shape == shape
         empty = vm.empty_ciphertext((2, 0))
         assert vm.gate_nand(empty, empty).shape == (2, 0)
         x = ctx.encrypt(secret, numpy.array([True, False]))

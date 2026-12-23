@@ -648,3 +648,30 @@ def test_empty_key_layout_skips_kernel(monkeypatch):
     monkeypatch.setattr(key_layout, '_kernel', kernel)
     key_layout.convert_key_layout(SimpleNamespace(shape=(0, 2, 2, 2, 1024), size=0), fused=True)
     kernel.assert_not_called()
+
+
+@pytest.mark.parametrize('degree', [4096, 8192])
+@pytest.mark.parametrize('failed', ['forward', 'inverse'])
+def test_fused_large_attribute_rejection(make_rotation_backend, monkeypatch, degree, failed):
+    module, backend, _, _ = make_rotation_backend(degree)
+    backend._fused_large_ntt_available = False
+    backend.ntt = SimpleNamespace(device_id=0)
+    backend._external_product_kernel = SimpleNamespace(**{
+        f'fused_decompose_forward_ntt_{degree}': 'forward',
+        f'fused_mac_inverse_ntt_add_{degree}': 'inverse',
+    })
+    monkeypatch.setattr(module, '_shared_ntt_4096_fused_device_tables', lambda device: object())
+    calls = []
+
+    def configure(fn, *args):
+        calls.append(fn)
+        return (701 if fn == failed else 0,)
+
+    monkeypatch.setattr(module.driver, 'cuFuncSetAttribute', configure)
+    backend._enable_fused_large_ntt({
+        'MaxThreadsPerBlock': 512, 'MaxSharedMemoryPerBlock': 49152,
+        'MaxSharedMemoryPerBlockOptin': 65536})
+    assert failed in calls
+    # Only the 8192 kernels require the dynamic shared memory opt-in.
+    assert backend._fused_large_ntt_available == (degree == 4096)
+    assert backend._fused_large_ntt_failures == (degree == 8192)

@@ -1,10 +1,5 @@
 import numpy
 
-from math import prod
-
-from .numeric_functions import Torus32
-from .polynomial_transform import get_transform
-
 
 def tgsw_polynomial_decomp_trf_reference(params: 'TGswParams', shape):
 
@@ -28,82 +23,5 @@ def tgsw_polynomial_decomp_trf_reference(params: 'TGswParams', shape):
 
         # do the decomposition
         numpy.copyto(result, (((sample_coefs + offset) >> decomp_shift(ps)) & maskMod) - halfBg)
-
-    return _kernel
-
-
-def tlwe_transformed_add_mul_to_trf_reference(
-        params: 'TGswParams', shape, bk_len: int):
-
-    tlwe_params = params.tlwe_params
-    decomp_length = params.decomp_length
-    mask_size = tlwe_params.mask_size
-    polynomial_degree = tlwe_params.polynomial_degree
-
-    transform = get_transform(tlwe_params.transform_type)
-    tlength = transform.transformed_length(polynomial_degree)
-
-    def _kernel(result, sample, bootstrap_key, bk_row_idx):
-        batch_len = prod(shape)
-        sample_view = sample.reshape(batch_len, mask_size + 1, decomp_length, 1, tlength)
-        result_view = result.reshape(batch_len, mask_size + 1, tlength)
-
-        result.fill(0)
-        for mask_idx in range(mask_size + 1):
-            for decomp_idx in range(decomp_length):
-                numpy.copyto(
-                    result_view,
-                    transform.transformed_space_add_ref(
-                        result_view,
-                        transform.transformed_space_mul_prepared_ref(
-                            sample_view[:, mask_idx, decomp_idx, :, :],
-                            bootstrap_key[bk_row_idx, mask_idx, decomp_idx, :, :])))
-
-    return _kernel
-
-
-def TGswTransformedExternalMulReference(params: 'TGswParams', shape, bk_len):
-
-    tlwe_params = params.tlwe_params
-    decomp_length = params.decomp_length
-    mask_size = tlwe_params.mask_size
-    polynomial_degree = tlwe_params.polynomial_degree
-
-    transform = get_transform(params.tlwe_params.transform_type)
-    tlength = transform.transformed_length(polynomial_degree)
-    tdtype = transform.transformed_dtype()
-
-    def _kernel(accum, bootstrap_key, bk_row_idx):
-
-        sample = numpy.empty(shape + (mask_size + 1, decomp_length, polynomial_degree), Torus32)
-        tr_accum = numpy.empty(shape + (mask_size + 1, tlength), tdtype)
-
-        decomp = tgsw_polynomial_decomp_trf_reference(params, shape)
-        add_mul = tlwe_transformed_add_mul_to_trf_reference(params, shape, bk_len)
-
-        decomp(sample, accum)
-        tr_sample = transform.forward_transform_ref(sample)
-        add_mul(tr_accum, tr_sample, bootstrap_key, bk_row_idx)
-        numpy.copyto(accum, transform.inverse_transform_ref(tr_accum))
-
-    return _kernel
-
-
-def TGswAddMessageReference(params: 'TGswParams', shape):
-    mask_size = params.tlwe_params.mask_size
-    polynomial_degree = params.tlwe_params.polynomial_degree
-    decomp_length = params.decomp_length
-    base_powers = params.base_powers
-
-    def _kernel(result_a, messages):
-        result_a_view = result_a.reshape(
-            prod(messages.shape),
-            mask_size + 1, decomp_length, mask_size + 1, polynomial_degree)
-        messages = messages.flatten()
-
-        inc = messages.reshape(messages.size, 1) * base_powers.reshape(1, decomp_length)
-
-        for mask_idx in range(mask_size + 1):
-            result_a_view[:, mask_idx, :, mask_idx, 0] += inc
 
     return _kernel

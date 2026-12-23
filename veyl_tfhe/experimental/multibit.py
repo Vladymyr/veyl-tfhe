@@ -1,7 +1,7 @@
 """Experimental multi-bit programmable bootstrapping (PBS) prototype on Torus32.
 
 Research-only module (NOT part of the stable public API). Implements:
-- Padded p-ary encoding mu(j) = j / (2p) on Torus32 and phase-error diagnostics
+- Padded p-ary encoding mu(j) = j / (2p) on Torus32
 - Negacyclic LUT test-polynomial construction with padding-bit wrap handling
 - Research VeylParameters sets for multi-bit PBS
 - Batched radix-2^m integer circuits (add, unsigned lt, 8x8 low/full mul)
@@ -217,7 +217,7 @@ def init_blind_rotate_accumulator_lut_reference(
         output_polynomials: int,
         *,
         lut_indices=None) -> tuple[numpy.ndarray, numpy.ndarray]:
-    """Exact NumPy CPU reference matching CUDA ``init_blind_rotate_accumulator_lut``."""
+    """NumPy reference for the LUT accumulator and rotation powers."""
     bara_arr = numpy.asarray(bara, dtype=Torus32)
     barb_arr = numpy.asarray(barb, dtype=Torus32)
     tv_arr = numpy.asarray(test_vectors, dtype=Torus32)
@@ -675,54 +675,6 @@ def summarize_phase_errors(
         'padding_flips': padding_flips,
         'decoded': decoded,
         'errors': errors,
-    }
-
-
-def measure_phase_error(
-        thr, secret_key: VeylSecretKey, ciphertext: LweSampleArray,
-        expected_values, layout: BlockLayout | str) -> dict[str, object]:
-    phases = decrypt_phases(thr, secret_key, ciphertext)
-    return summarize_phase_errors(phases, expected_values, layout)
-
-
-def measure_ms_phase_error(
-        secret_key: VeylSecretKey,
-        ciphertext: LweSampleArray,
-        expected_values,
-        layout: BlockLayout | str,
-        polynomial_degree: int | None = None) -> dict[str, object]:
-    """Compute exact post-modulus-switch phase error (includes M) on CPU."""
-    lay = get_layout(layout)
-    N = (
-        secret_key.params.tgsw_params.tlwe_params.polynomial_degree
-        if polynomial_degree is None else int(polynomial_degree))
-    two_n = 2 * N
-    a_host = ciphertext.a.get() if hasattr(ciphertext.a, 'get') else numpy.asarray(ciphertext.a)
-    b_host = ciphertext.b.get() if hasattr(ciphertext.b, 'get') else numpy.asarray(ciphertext.b)
-    s_host = secret_key.lwe_key.key.get() if hasattr(secret_key.lwe_key.key, 'get') else numpy.asarray(secret_key.lwe_key.key)
-
-    bara, barb = modulus_switch_phases_reference(a_host, b_host, two_n)
-    tilde_phi = (
-        barb.astype(numpy.int64)
-        - (bara.astype(numpy.int64) * s_host.astype(numpy.int64)).sum(axis=-1)
-    ) % two_n
-
-    expected = numpy.asarray(expected_values, dtype=numpy.int64)
-    p = lay.plaintext_modulus
-    box = N // p
-    half = box // 2
-    expected_center = (expected * box) % two_n
-    diff_bins = (tilde_phi - expected_center + N) % two_n - N
-    errors = diff_bins.astype(numpy.float64) / float(two_n)
-    decoded = ((tilde_phi + half) % two_n) // box
-    failures = int(numpy.count_nonzero(decoded != expected))
-    return {
-        'count': int(errors.size),
-        'mean': float(errors.mean()),
-        'mean_square': float(numpy.mean(errors * errors)),
-        'variance': float(numpy.var(errors)),
-        'max_abs': float(numpy.max(numpy.abs(errors))) if errors.size else 0.0,
-        'failures': failures,
     }
 
 

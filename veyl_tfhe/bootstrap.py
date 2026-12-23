@@ -34,7 +34,6 @@ from .tlwe import (
     TLweSampleArray,
     tlwe_noiseless_trivial,
     tlwe_extract_lwe_samples,
-    _extract_lwe_coefficients,
     )
 
 
@@ -300,32 +299,6 @@ def _bootstrap_from_phases(
         thr, result, bk, ks, mu, barb, bara,
         *, no_keyswitch=False, memory_pool=None):
     N = bk.accum_params.polynomial_degree
-    if (
-            getattr(thr, 'nvidia_backend', False)
-            and is_nvidia_transformed_sample_array(bk.tgsw)
-            and _direct_accumulator_enabled()):
-        with _profile_stage('bootstrap_allocations'):
-            extracted_result = result if no_keyswitch else LweSampleArray.empty(
-                thr,
-                bk.accum_params.extracted_lweparams,
-                result.shape_info.shape,
-                memory_pool=memory_pool)
-
-        def extract(accum_coeffs):
-            with _profile_stage('tlwe_to_lwe_extraction', launches=1):
-                _extract_lwe_coefficients(
-                    extracted_result, accum_coeffs, bk.accum_params, result.shape_info.shape)
-
-        with (
-                _borrow_nvidia_tgsw_backend(bk.tgsw.params, getattr(thr, 'device_id', None)) as backend,
-                track_pooled_use(extracted_result), _profile_stage('blind_rotation')):
-            backend.blind_rotate_from_mu(
-                mu, barb, bara, bk.tgsw, _consume=extract)
-        if not no_keyswitch:
-            with _profile_stage('key_switch'):
-                lwe_keyswitch(thr, result, ks, extracted_result)
-        return
-
     with _profile_stage('bootstrap_allocations'):
         testvect = TorusPolynomialArray.empty(
             thr, N, result.shape_info.shape, memory_pool=memory_pool)
@@ -416,32 +389,6 @@ def _bootstrap_lut_from_phases(
         thr, result, bk, ks, test_vectors, barb, bara,
         *, lut_indices=None, no_keyswitch=False, memory_pool=None):
     N = bk.accum_params.polynomial_degree
-    if (
-            getattr(thr, 'nvidia_backend', False)
-            and is_nvidia_transformed_sample_array(bk.tgsw)
-            and _direct_accumulator_enabled()):
-        with _profile_stage('bootstrap_allocations'):
-            extracted_result = result if no_keyswitch else LweSampleArray.empty(
-                thr,
-                bk.accum_params.extracted_lweparams,
-                result.shape_info.shape,
-                memory_pool=memory_pool)
-
-        def extract(accum_coeffs):
-            with _profile_stage('tlwe_to_lwe_extraction', launches=1):
-                _extract_lwe_coefficients(
-                    extracted_result, accum_coeffs, bk.accum_params, result.shape_info.shape)
-
-        with (
-                _borrow_nvidia_tgsw_backend(bk.tgsw.params, getattr(thr, 'device_id', None)) as backend,
-                track_pooled_use(extracted_result), _profile_stage('blind_rotation')):
-            backend.blind_rotate_from_test_vector(
-                test_vectors, barb, bara, bk.tgsw, lut_indices=lut_indices, _consume=extract)
-        if not no_keyswitch:
-            with _profile_stage('key_switch'):
-                lwe_keyswitch(thr, result, ks, extracted_result)
-        return
-
     import cupy
     shape = result.shape_info.shape
     batch_len = int(numpy.prod(shape, dtype=numpy.int64)) if shape else 1

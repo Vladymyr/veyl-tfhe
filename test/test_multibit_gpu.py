@@ -14,53 +14,14 @@ from veyl_tfhe.experimental.multibit import (
     decrypt_uint,
     encrypt_blocks,
     encrypt_uint,
-    init_blind_rotate_accumulator_lut_reference,
     lt_uint,
     make_research_parameters,
     mul_uint,
     )
 from veyl_tfhe.numeric_functions import Torus32, phase_to_t32
-from veyl_tfhe.nvidia import NvidiaThread
-from veyl_tfhe.nvidia.primitives import init_blind_rotate_accumulator_lut_cuda
 
 
 pytestmark = pytest.mark.gpu
-
-
-def test_gpu_init_blind_rotate_accumulator_lut_matches_cpu():
-    import cupy
-
-    thr = NvidiaThread()
-    rng = numpy.random.default_rng(42)
-    N = 2048
-    B = 13
-    n = 32
-    k = 1
-    bara = rng.integers(0, 2 * N, size=(B, n), dtype=Torus32)
-    barb = rng.integers(0, 2 * N, size=(B,), dtype=Torus32)
-    barb[0] = 0
-    barb[1] = 2 * N - 1
-
-    lut_table = rng.integers(-(1 << 30), 1 << 30, size=(3, N), dtype=Torus32)
-    lut_indices = rng.integers(0, 3, size=(B,), dtype=numpy.int32)
-
-    for mode, tv, idx in (
-            ('shared', lut_table[0], None),
-            ('per_sample', lut_table[lut_indices], None),
-            ('indexed', lut_table, lut_indices)):
-        accum = cupy.empty((B, k + 1, N), dtype=cupy.int32)
-        p0 = cupy.empty((B, n), dtype=cupy.int32)
-        p1 = cupy.empty((B, n), dtype=cupy.int32)
-        init_blind_rotate_accumulator_lut_lut_idx = None if idx is None else cupy.asarray(idx)
-        init_blind_rotate_accumulator_lut_cuda(
-            accum, p0, p1, cupy.asarray(bara), cupy.asarray(barb),
-            cupy.asarray(tv), lut_indices=init_blind_rotate_accumulator_lut_lut_idx)
-        thr.synchronize()
-        want_acc, want_p = init_blind_rotate_accumulator_lut_reference(
-            bara, barb, tv, k + 1, lut_indices=idx)
-        numpy.testing.assert_array_equal(accum.get(), want_acc, err_msg=mode)
-        numpy.testing.assert_array_equal(p0.get(), want_p, err_msg=mode)
-        numpy.testing.assert_array_equal(p1.get(), want_p, err_msg=mode)
 
 
 def test_gpu_bootstrap_lut_matches_direct_vs_materialized_and_boolean(monkeypatch):

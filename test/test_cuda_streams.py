@@ -628,21 +628,20 @@ def test_gpu_two_streams_return_device_false_overlap(monkeypatch):
         backend = _nvidia_tgsw_backend(bk.tgsw.params, device_id)
         batch, steps, degree = 4, bk.in_out_params.size, bk.accum_params.polynomial_degree
         rng = numpy.random.default_rng(123)
-        mu = 1 << 29
 
-        barb_a_dev = cupy.asarray(rng.integers(0, 2 * degree, size=(batch,), dtype=numpy.int32))
+        acc_a = cupy.asarray(rng.integers(-2**31, 2**31, size=(batch, 2, degree), dtype=numpy.int32))
         bara_a_dev = cupy.asarray(rng.integers(0, 2 * degree, size=(batch, steps), dtype=numpy.int32))
-        barb_b_dev = cupy.asarray(rng.integers(0, 2 * degree, size=(batch,), dtype=numpy.int32))
+        acc_b = cupy.asarray(rng.integers(-2**31, 2**31, size=(batch, 2, degree), dtype=numpy.int32))
         bara_b_dev = cupy.asarray(rng.integers(0, 2 * degree, size=(batch, steps), dtype=numpy.int32))
 
-        ref_a = backend.blind_rotate_from_mu(mu, barb_a_dev, bara_a_dev, bk.tgsw, return_device=False)
-        ref_b = backend.blind_rotate_from_mu(mu, barb_b_dev, bara_b_dev, bk.tgsw, return_device=False)
+        ref_a = backend.blind_rotate(acc_a.copy(), bk.tgsw, bara_a_dev, return_device=False)
+        ref_b = backend.blind_rotate(acc_b.copy(), bk.tgsw, bara_b_dev, return_device=False)
         cupy.cuda.Device(device_id).synchronize()
 
         sa, sb = (cupy.cuda.Stream(non_blocking=True) for _ in range(2))
         for stream in (sa, sb):
             with stream:
-                backend.blind_rotate_from_mu(mu, barb_a_dev, bara_a_dev, bk.tgsw, return_device=False)
+                backend.blind_rotate(acc_a.copy(), bk.tgsw, bara_a_dev, return_device=False)
         cupy.cuda.Device(device_id).synchronize()
         a_paused, release_a, a_in_asnumpy, b_in_asnumpy = (Event() for _ in range(4))
         orig_asnumpy = cupy.asnumpy
@@ -659,15 +658,15 @@ def test_gpu_two_streams_return_device_false_overlap(monkeypatch):
         monkeypatch.setattr(cupy, 'asnumpy', tracked_asnumpy)
         out_a, out_b, errors = [], [], []
 
-        def run(stream, barb, bara, out):
+        def run(stream, acc, bara, out):
             try:
                 with cupy.cuda.Device(device_id), stream:
-                    out.append(backend.blind_rotate_from_mu(mu, barb, bara, bk.tgsw, return_device=False))
+                    out.append(backend.blind_rotate(acc.copy(), bk.tgsw, bara, return_device=False))
             except Exception as exc:
                 errors.append(exc)
 
-        thread_a = Thread(target=run, args=(sa, barb_a_dev, bara_a_dev, out_a))
-        thread_b = Thread(target=run, args=(sb, barb_b_dev, bara_b_dev, out_b))
+        thread_a = Thread(target=run, args=(sa, acc_a, bara_a_dev, out_a))
+        thread_b = Thread(target=run, args=(sb, acc_b, bara_b_dev, out_b))
         try:
             sa.launch_host_func(lambda _arg: (a_paused.set(), release_a.wait(timeout=15.0)), None)
             assert a_paused.wait(timeout=5.0)

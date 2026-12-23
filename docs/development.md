@@ -180,7 +180,6 @@ When the NVIDIA backend loads, `veyl_tfhe/cuda_env.py` reads `CUDA_PATH`, then `
 | `VEYL_WORKSPACE_CACHE_GROUPS` | `64` workspace groups; secondary cap | Backend creation |
 | `VEYL_POOL_MAX_STREAMS` | `8` idle streams retained by `GPUMemoryPool` before LRU reclamation | Pool creation |
 | `VEYL_BATCH_SIZE` | `32` for transform batch helpers | Helper call |
-| `VEYL_BENCH_WARMUP` | Off; truthy value warms up transform-selection benchmarks | Benchmark call |
 
 Large-ring defaults use three bootstrap decomposition levels.
 Do not select two levels only to activate a specialized kernel.

@@ -43,7 +43,5 @@ def choose_transform(size: int, backend: str) -> str:
         # - ValueError: Invalid parameters or configurations
         # - TypeError: Malformed benchmark data or API misuse
         return 'FFT'
-    except BaseException as e:
-        # Re-raise unexpected failures, including interrupts raised by mocked
-        # benchmark paths in tests, so callers get a consistent wrapper.
+    except Exception as e:
         raise RuntimeError(f"Unexpected error in transform benchmarking: {e}") from e

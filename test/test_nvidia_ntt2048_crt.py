@@ -24,15 +24,9 @@ from veyl_tfhe.nvidia.ntt2048_crt import (
     NTT2048_FIELD_CRT28,
     NTT2048_FIELD_ENV,
     NTT2048_FIELD_GOLDILOCKS,
-    _crt28_barrett_2p_cpu,
-    _crt28_mont_mul_lazy_cpu,
-    _crt28_shoup_lazy_cpu,
-    crt28_external_product_cpu,
     crt28_ntt2048_host_tables,
     crt28_ntt2048_max_external_product,
-    crt28_recon_i32_cpu,
     crt28_shfl_freq_index,
-    crt28_transform_poly_cpu,
     normalize_ntt2048_field,
     primitive_root_4096,
     requested_ntt2048_field,
@@ -43,6 +37,14 @@ from veyl_tfhe.nvidia.ntt2048_crt import (
 from veyl_tfhe.nvidia.config import RingConfig
 from veyl_tfhe.parameter_tuning import TFHE_RS_165
 from veyl_tfhe.tgsw_cpu import tgsw_polynomial_decomp_trf_reference
+from crt28_reference import (
+    _crt28_barrett_2p_cpu,
+    _crt28_mont_mul_lazy_cpu,
+    _crt28_shoup_lazy_cpu,
+    crt28_external_product_cpu,
+    crt28_recon_i32_cpu,
+    crt28_transform_poly_cpu,
+)
 from utils import mock_cuda_graphs, streams_after_current_work
 
 

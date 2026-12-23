@@ -6,7 +6,6 @@ from veyl_tfhe.numeric_functions_cpu import modulus_switch_phases_reference
 from veyl_tfhe.nvidia import NvidiaThread
 from veyl_tfhe.nvidia.primitives import (
     fused_gate_phases_cuda,
-    init_blind_rotate_accumulator_cuda,
     modulus_switch_phases_cuda,
 )
 from veyl_tfhe.polynomials import (
@@ -15,7 +14,6 @@ from veyl_tfhe.polynomials import (
     shift_tp_minus_one_power_from_array,
 )
 from veyl_tfhe.polynomials_cpu import ShiftTorusPolynomialReference
-from veyl_tfhe.tlwe import TLweParams, TLweSampleArray, tlwe_noiseless_trivial
 
 
 
@@ -68,34 +66,6 @@ def test_nvidia_fused_and_direct_modulus_switch_phases_match_reference(
     numpy.testing.assert_array_equal(barb_fused.get(), expected_b)
     numpy.testing.assert_array_equal(bara_direct.get(), expected_a)
     numpy.testing.assert_array_equal(barb_direct.get(), expected_b)
-
-
-@pytest.mark.parametrize('degree,all_powers', [(16, True), (1024, False), (2048, False)])
-def test_nvidia_direct_accumulator_init_matches_shift_and_trivial(degree, all_powers):
-    import cupy
-
-    thr = NvidiaThread()
-    rng = numpy.random.default_rng(degree)
-    barb = numpy.arange(2 * degree, dtype=numpy.int32) if all_powers else rng.integers(0, 2 * degree, size=17, dtype=numpy.int32)
-    barb = numpy.append(barb, numpy.array([-5, 2 * degree + 5], numpy.int32))
-    batch_shape, mu = barb.shape, numpy.int32(-0x3456789)
-    bara = rng.integers(0, 2 * degree, size=batch_shape + (11,), dtype=numpy.int32)
-    accum = cupy.empty(batch_shape + (2, degree), dtype=cupy.int32)
-    powers0 = cupy.empty_like(cupy.asarray(bara))
-    powers1 = cupy.empty_like(powers0)
-
-    init_blind_rotate_accumulator_cuda(accum, powers0, powers1, thr.to_device(bara), thr.to_device(barb), mu=int(mu))
-
-    test_vector = TorusPolynomialArray(cupy.full(batch_shape + (degree,), mu, dtype=cupy.int32))
-    shifted = TorusPolynomialArray.empty(thr, degree, batch_shape)
-    shift_tp_inverted_power(thr, shifted, thr.to_device(barb), test_vector)
-    expected = TLweSampleArray.empty(thr, TLweParams(degree, 1, 0.0, 0.0, 'NTT'), batch_shape)
-    tlwe_noiseless_trivial(thr, expected, shifted)
-    thr.synchronize()
-
-    numpy.testing.assert_array_equal(accum.get(), expected.a.coeffs.get())
-    numpy.testing.assert_array_equal(powers0.get(), bara)
-    numpy.testing.assert_array_equal(powers1.get(), bara)
 
 
 def test_nvidia_negacyclic_shift_matches_reference():

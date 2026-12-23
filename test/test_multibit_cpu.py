@@ -335,5 +335,5 @@ def test_offline_nvrtc_compile_primitives_kernel():
     _, ptx = compile_offline(
         primitives._KERNEL_SOURCE, 'veyl_primitives.cu', '--gpu-architecture=compute_75', '--std=c++17')
     ptx_text = ptx.decode(errors='replace')
-    assert '.entry init_blind_rotate_accumulator(' in ptx_text
-    assert '.entry init_blind_rotate_accumulator_lut(' in ptx_text
+    assert '.entry modulus_switch_init_accum(' in ptx_text
+    assert '.entry modulus_switch_init_accum_lut(' in ptx_text

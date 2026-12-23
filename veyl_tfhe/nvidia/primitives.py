@@ -244,130 +244,6 @@ extern "C" __global__ void modulus_switch_phases(
     }
 }
 
-extern "C" __global__ void init_blind_rotate_accumulator(
-        int *__restrict__ accum,
-        int *__restrict__ powers0,
-        int *__restrict__ powers1,
-        const int *__restrict__ bara,
-        const int *__restrict__ barb,
-        int mu,
-        int batch_len,
-        int power_count,
-        int output_polynomials,
-        int degree,
-        int total)
-{
-    int idx = (int)(blockIdx.x * blockDim.x + threadIdx.x);
-    if (idx >= total)
-    {
-        return;
-    }
-
-    int accum_total = batch_len * output_polynomials * degree;
-    if (idx < accum_total)
-    {
-        int coeff_idx = idx % degree;
-        int poly_idx = (idx / degree) % output_polynomials;
-        int batch_idx = idx / (output_polynomials * degree);
-        if (poly_idx + 1 < output_polynomials)
-        {
-            accum[idx] = 0;
-        }
-        else
-        {
-            int mod = degree << 1;
-            int power = (mod - (barb[batch_idx] & (mod - 1))) & (mod - 1);
-            bool negate = power < degree ? coeff_idx < power : coeff_idx >= power - degree;
-            accum[idx] = negate ? (int)(0u - (unsigned int)mu) : mu;
-        }
-    }
-
-    int powers_total = batch_len * power_count;
-    if (idx < powers_total)
-    {
-        int value = bara[idx];
-        powers0[idx] = value;
-        powers1[idx] = value;
-    }
-}
-
-extern "C" __global__ void init_blind_rotate_accumulator_lut(
-        int *__restrict__ accum,
-        int *__restrict__ powers0,
-        int *__restrict__ powers1,
-        const int *__restrict__ bara,
-        const int *__restrict__ barb,
-        const int *__restrict__ test_vectors,
-        const int *__restrict__ lut_indices,
-        int lut_stride,
-        int batch_len,
-        int power_count,
-        int output_polynomials,
-        int degree,
-        int total)
-{
-    int idx = (int)(blockIdx.x * blockDim.x + threadIdx.x);
-    if (idx >= total)
-    {
-        return;
-    }
-
-    int accum_total = batch_len * output_polynomials * degree;
-    if (idx < accum_total)
-    {
-        int coeff_idx = idx % degree;
-        int poly_idx = (idx / degree) % output_polynomials;
-        int batch_idx = idx / (output_polynomials * degree);
-        if (poly_idx + 1 < output_polynomials)
-        {
-            accum[idx] = 0;
-        }
-        else
-        {
-            int mod = degree << 1;
-            int b_mod = barb[batch_idx] & (mod - 1);
-            int power = (mod - b_mod) & (mod - 1);
-            size_t lut_offset = lut_indices != nullptr
-                ? (size_t)lut_indices[batch_idx] * (size_t)degree
-                : (size_t)batch_idx * (size_t)lut_stride;
-            const int *lut = test_vectors + lut_offset;
-            unsigned int value;
-            if (power < degree)
-            {
-                if (coeff_idx < power)
-                {
-                    value = 0u - (unsigned int)lut[degree - power + coeff_idx];
-                }
-                else
-                {
-                    value = (unsigned int)lut[coeff_idx - power];
-                }
-            }
-            else
-            {
-                int shifted = power - degree;
-                if (coeff_idx < shifted)
-                {
-                    value = (unsigned int)lut[degree - shifted + coeff_idx];
-                }
-                else
-                {
-                    value = 0u - (unsigned int)lut[coeff_idx - shifted];
-                }
-            }
-            accum[idx] = (int)value;
-        }
-    }
-
-    int powers_total = batch_len * power_count;
-    if (idx < powers_total)
-    {
-        int value = bara[idx];
-        powers0[idx] = value;
-        powers1[idx] = value;
-    }
-}
-
 extern "C" __global__ void fused_gate_phases_init_accum(
         int *__restrict__ accum,
         int *__restrict__ powers0,
@@ -2092,8 +1968,6 @@ class _KernelBundle:
     module: object
     fused_gate_phases: object
     modulus_switch_phases: object
-    init_blind_rotate_accumulator: object
-    init_blind_rotate_accumulator_lut: object
     fused_gate_phases_init_accum: object
     modulus_switch_init_accum: object
     modulus_switch_init_accum_lut: object
@@ -2132,8 +2006,6 @@ def _compile_kernels(device_id: int, arch: str):
         module=module,
         fused_gate_phases=load('fused_gate_phases'),
         modulus_switch_phases=load('modulus_switch_phases'),
-        init_blind_rotate_accumulator=load('init_blind_rotate_accumulator'),
-        init_blind_rotate_accumulator_lut=load('init_blind_rotate_accumulator_lut'),
         fused_gate_phases_init_accum=load('fused_gate_phases_init_accum'),
         modulus_switch_init_accum=load('modulus_switch_init_accum'),
         modulus_switch_init_accum_lut=load('modulus_switch_init_accum_lut'),
@@ -2636,108 +2508,6 @@ class NvidiaKernelPrimitives:
             barb_original[...] = barb_work.reshape(barb_original.shape)
 
     @_with_device
-    def init_blind_rotate_accumulator(
-            self, accum, powers0, powers1, bara, barb, *, mu: int):
-        accum_arr = cupy.asarray(accum)
-        powers0_arr = cupy.asarray(powers0)
-        powers1_arr = cupy.asarray(powers1)
-        bara_arr = cupy.asarray(bara)
-        barb_arr = cupy.asarray(barb)
-        if (
-                accum_arr.ndim != 3
-                or powers0_arr.ndim != 2
-                or powers0_arr.shape != powers1_arr.shape
-                or powers0_arr.shape != bara_arr.shape
-                or barb_arr.shape != (accum_arr.shape[0],)
-                or powers0_arr.shape[0] != accum_arr.shape[0]
-                or not all(array.flags.c_contiguous for array in (
-                    accum_arr, powers0_arr, powers1_arr, bara_arr, barb_arr))):
-            raise ValueError("Direct accumulator initialization requires contiguous flat batches")
-
-        batch_len, output_polynomials, degree = accum_arr.shape
-        power_count = powers0_arr.shape[1]
-        total = max(batch_len * output_polynomials * degree, batch_len * power_count)
-        _launch_1d(
-            self._kernels.init_blind_rotate_accumulator,
-            total,
-            int(cupy.cuda.get_current_stream().ptr),
-            accum_arr,
-            powers0_arr,
-            powers1_arr,
-            bara_arr,
-            barb_arr,
-            int(mu),
-            int(batch_len),
-            int(power_count),
-            int(output_polynomials),
-            int(degree),
-            int(total))
-
-    @_with_device
-    def init_blind_rotate_accumulator_lut(
-            self, accum, powers0, powers1, bara, barb, test_vectors, *, lut_indices=None):
-        accum_arr = cupy.asarray(accum)
-        powers0_arr = cupy.asarray(powers0)
-        powers1_arr = cupy.asarray(powers1)
-        bara_arr = cupy.asarray(bara)
-        barb_arr = cupy.asarray(barb)
-        tv_arr = cupy.ascontiguousarray(cupy.asarray(test_vectors, dtype=numpy.int32))
-        if (
-                accum_arr.ndim != 3
-                or powers0_arr.ndim != 2
-                or powers0_arr.shape != powers1_arr.shape
-                or powers0_arr.shape != bara_arr.shape
-                or barb_arr.shape != (accum_arr.shape[0],)
-                or powers0_arr.shape[0] != accum_arr.shape[0]
-                or not all(array.flags.c_contiguous for array in (
-                    accum_arr, powers0_arr, powers1_arr, bara_arr, barb_arr))):
-            raise ValueError("Direct LUT accumulator initialization requires contiguous flat batches")
-
-        batch_len, output_polynomials, degree = accum_arr.shape
-        if tv_arr.shape[-1] != degree or tv_arr.ndim not in (1, 2):
-            raise ValueError(
-                f"Expected test_vectors shape ({degree},) or (K, {degree}), got {tv_arr.shape}")
-
-        if lut_indices is not None:
-            idx_arr = cupy.ascontiguousarray(cupy.asarray(lut_indices, dtype=numpy.int32).reshape(batch_len))
-            lut_stride = 0
-            idx_arg = idx_arr
-        else:
-            idx_arg = NULL_PTR
-            if tv_arr.ndim == 1:
-                lut_stride = 0
-            elif tv_arr.shape[0] == 1:
-                lut_stride = 0
-            elif tv_arr.shape[0] == batch_len:
-                lut_stride = degree
-            else:
-                raise ValueError(
-                    f"test_vectors batch size {tv_arr.shape[0]} does not match batch_len {batch_len} "
-                    "without lut_indices")
-
-        power_count = powers0_arr.shape[1]
-        total = max(batch_len * output_polynomials * degree, batch_len * power_count)
-        if total == 0:
-            return
-        _launch_1d(
-            self._kernels.init_blind_rotate_accumulator_lut,
-            total,
-            int(cupy.cuda.get_current_stream().ptr),
-            accum_arr,
-            powers0_arr,
-            powers1_arr,
-            bara_arr,
-            barb_arr,
-            tv_arr,
-            idx_arg,
-            int(lut_stride),
-            int(batch_len),
-            int(power_count),
-            int(output_polynomials),
-            int(degree),
-            int(total))
-
-    @_with_device
     def combine_mux_lwe(
             self,
             ext_a,
@@ -3120,21 +2890,6 @@ def modulus_switch_phases_cuda(
         source_a,
         source_b,
         mspace_size=mspace_size)
-
-
-@_with_requested_device
-def init_blind_rotate_accumulator_cuda(accum, powers0, powers1, bara, barb, *, mu: int, device_id: int | None = None):
-    dev = cupy.cuda.runtime.getDevice() if device_id is None else int(device_id)
-    _primitives_for_device(dev).init_blind_rotate_accumulator(
-        accum, powers0, powers1, bara, barb, mu=mu)
-
-
-@_with_requested_device
-def init_blind_rotate_accumulator_lut_cuda(
-        accum, powers0, powers1, bara, barb, test_vectors, *, lut_indices=None, device_id: int | None = None):
-    dev = cupy.cuda.runtime.getDevice() if device_id is None else int(device_id)
-    _primitives_for_device(dev).init_blind_rotate_accumulator_lut(
-        accum, powers0, powers1, bara, barb, test_vectors, lut_indices=lut_indices)
 
 
 @_with_requested_device

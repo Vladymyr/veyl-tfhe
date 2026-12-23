@@ -11,7 +11,8 @@ from veyl_tfhe.api_low_level import VeylParameters
 from veyl_tfhe.bootstrap import BootstrapKey
 from veyl_tfhe.nvidia import NvidiaTGswNTT, decompose_tlwe_samples
 from veyl_tfhe.nvidia.primitives import negacyclic_shift_cuda
-from veyl_tfhe.polynomial_transform import get_transform
+from veyl_tfhe.transform import ntt_cpu
+from veyl_tfhe.transform.ntt import ntt_transform_ref
 from veyl_tfhe.tgsw import is_nvidia_transformed_sample_array, tgsw_transformed_external_mul
 from veyl_tfhe.tgsw_cpu import tgsw_polynomial_decomp_trf_reference
 from utils import random_transformed_key, rotation_inputs
@@ -76,13 +77,12 @@ def test_nvidia_workspace_budget_evicts_other_workspace_family(monkeypatch, old_
 def _reference_external_product(params, accum, transformed_bootstrap_key, bk_row_idx):
     tlwe_params = params.tlwe_params
     mask_size, decomp_length, degree = tlwe_params.mask_size, params.decomp_length, tlwe_params.polynomial_degree
-    transform = get_transform('NTT')
     batch_shape = accum.shape[:-2]
     batch_len = int(numpy.prod(batch_shape, initial=1))
 
     sample = numpy.empty(batch_shape + (mask_size + 1, decomp_length, degree), dtype=numpy.int32)
     tgsw_polynomial_decomp_trf_reference(params, batch_shape)(sample, accum)
-    tr_sample = transform.forward_transform_ref(sample)
+    tr_sample = ntt_transform_ref(sample, i32_conversion=True)
 
     tr_result = numpy.zeros(batch_shape + (mask_size + 1, degree), dtype=numpy.uint64)
     sample_view = tr_sample.reshape(batch_len, mask_size + 1, decomp_length, 1, degree)
@@ -91,12 +91,11 @@ def _reference_external_product(params, accum, transformed_bootstrap_key, bk_row
         for decomp_idx in range(decomp_length):
             numpy.copyto(
                 result_view,
-                transform.transformed_space_add_ref(
-                    result_view,
-                    transform.transformed_space_mul_ref(
-                        sample_view[:, mask_idx, decomp_idx, :, :],
-                        transformed_bootstrap_key[bk_row_idx, mask_idx, decomp_idx, :, :])))
-    return transform.inverse_transform_ref(tr_result)
+                ntt_cpu.gnum_to_u64(
+                    ntt_cpu.gnum(result_view)
+                    + ntt_cpu.gnum(sample_view[:, mask_idx, decomp_idx, :, :])
+                    * ntt_cpu.gnum(transformed_bootstrap_key[bk_row_idx, mask_idx, decomp_idx, :, :])))
+    return ntt_transform_ref(tr_result, inverse=True, i32_conversion=True)
 
 
 def test_nvidia_tgsw_decomposition_transform_and_external_product_match_reference():
@@ -114,7 +113,7 @@ def test_nvidia_tgsw_decomposition_transform_and_external_product_match_referenc
                                          tlwe.mask_size + 1, tlwe.polynomial_degree), dtype=numpy.int32)
     nvidia_tgsw = NvidiaTGswNTT(params)
     transformed_key = nvidia_tgsw.transform_samples(bk_raw)
-    ref_tr = get_transform('NTT').forward_transform_ref(bk_raw.reshape(-1, tlwe.polynomial_degree)).reshape(bk_raw.shape)
+    ref_tr = ntt_transform_ref(bk_raw.reshape(-1, tlwe.polynomial_degree)).reshape(bk_raw.shape)
     numpy.testing.assert_array_equal(transformed_key.coeffs, ref_tr)
 
     accum_ep = rng.integers(-512, 513, size=(2, 2, tlwe.mask_size + 1, tlwe.polynomial_degree), dtype=numpy.int32)
@@ -143,7 +142,7 @@ def test_nvidia_tgsw_transform_preserves_input_backend(monkeypatch, return_devic
         monkeypatch.setattr(tgsw_module, '_host_array',
                             lambda *a, **kw: pytest.fail('Device coefficients must not be copied to host'))
     actual = tgsw_module.nvidia_transform_tgsw_samples(source, device_id=0, return_device=return_device).coeffs
-    reference = get_transform('NTT').forward_transform_ref(samples.reshape(-1, 1024)).reshape(samples.shape)
+    reference = ntt_transform_ref(samples.reshape(-1, 1024)).reshape(samples.shape)
     if return_device:
         assert isinstance(actual, cupy.ndarray)
         actual = cupy.asnumpy(actual)

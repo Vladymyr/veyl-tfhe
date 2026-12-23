@@ -83,7 +83,7 @@ extern "C" __global__ void test_ntt1024_fused_conv(
     }
     __syncthreads();
 
-    ntt1024_fused_inverse_registers<false, false>(own, scratch, inv_twiddles, tid);
+    ntt1024_fused_inverse_registers<false>(own, scratch, inv_twiddles, tid);
     #pragma unroll
     for (unsigned int k = 0U; k < 4U; ++k)
         output[base + tid + 256U * k] = field_to_signed(own[k]);
