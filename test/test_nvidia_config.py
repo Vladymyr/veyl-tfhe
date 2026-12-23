@@ -75,6 +75,7 @@ def _device_scope_fakes():
         device = SimpleNamespace(id=1)
         shape = (64,)
         size = 64
+        dtype = numpy.dtype(numpy.int64)
 
     def asarray(value, dtype):
         assert active[-1] == 1
@@ -105,16 +106,31 @@ def test_ntt_multiply_validates_on_its_device(monkeypatch):
     active, Array, fake = _device_scope_fakes()
     monkeypatch.setattr(config, 'cupy', fake)
     monkeypatch.setattr(ntt, 'cupy', fake)
-    ring = RingConfig(64)
     transform = ntt.NegacyclicNTT.__new__(ntt.NegacyclicNTT)
     transform.device_id = 1
+    transform.ring = RingConfig(64)
 
-    def validate(lhs, rhs):
+    pair = config._coefficient_pair
+
+    def validate(lhs, rhs, degree):
         assert active[-1] == 1
-        ring.validate_ntt_bounds(lhs, rhs)
+        return pair(lhs, rhs, degree)
 
-    transform._validate_pair_bounds = validate
-    transform.forward = lambda values, **kwargs: values
+    monkeypatch.setattr(config, '_coefficient_pair', validate)
+    transform._forward = lambda values, **kwargs: values
     transform.multiply_transformed = lambda lhs, rhs, **kwargs: lhs
     transform.multiply(Array(), Array())
     assert active == [0]
+
+
+@pytest.mark.parametrize('method', ['validate_precision', 'validate_ntt_bounds'])
+def test_ring_config_checks_before_conversion(method):
+    validate = getattr(RingConfig(2), method)
+    zero = numpy.zeros(2, dtype=numpy.int64)
+    for dtype in ('<u8', '>u8'):
+        validate(numpy.array([2**63 - 1, 0], dtype=dtype), zero)
+        with pytest.raises(ValueError, match='int64'):
+            validate(zero, numpy.array([0, 2**63], dtype=dtype))
+    for values in ([1.0, 0], [1j, 0], ['1', '0']):
+        with pytest.raises(TypeError, match='integer'):
+            validate(values, zero)

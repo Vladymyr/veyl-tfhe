@@ -6,7 +6,7 @@ import math
 
 import numpy
 
-from .config import RingConfig
+from .config import RingConfig, _abs_max, _integer_array
 from .field_arithmetic import GOLDILOCKS_PRELUDE
 from ._driver import (
     cached_kernel_compiler,
@@ -311,16 +311,13 @@ class NegacyclicNTT:
         return coeffs.reshape(-1, self.ring.degree), original_shape
 
     def _reshape_transformed(self, values):
-        transformed = cupy.asarray(values, dtype=numpy.uint64)
+        transformed = cupy.asarray(_integer_array(values, numpy.uint64), dtype=numpy.uint64)
         transformed = cupy.ascontiguousarray(transformed)
         if transformed.ndim == 0 or transformed.shape[-1] != self.ring.degree:
             raise ValueError(
                 f"Expected the last axis to have length {self.ring.degree}, got {transformed.shape}")
         original_shape = tuple(transformed.shape)
         return transformed.reshape(-1, self.ring.degree), original_shape
-
-    def _validate_pair_bounds(self, lhs, rhs):
-        self.ring.validate_ntt_bounds(lhs, rhs)
 
     def _chunks(self, batches):
         # Stage indices address entire polynomials, even for half-size butterfly grids.
@@ -503,20 +500,28 @@ class NegacyclicNTT:
                 f"Expected contiguous output of shape {shape} and dtype {dtype} on device {self.device_id}")
 
     def forward(self, values, *, return_device: bool = False, out=None):
+        """Transform integer coefficients that fit int64 into uint64 field elements."""
         with cupy.cuda.Device(self.device_id):
-            coeffs, original_shape = self._reshape_coeffs(values)
-            if out is None:
-                output = cupy.empty_like(coeffs, dtype=numpy.uint64)
-            else:
-                self._validate_output(out, original_shape, numpy.uint64)
-                output = out.reshape(coeffs.shape)
-            stream_ptr = int(cupy.cuda.get_current_stream().ptr)
-            self._forward_device(coeffs, output, stream_ptr=stream_ptr)
+            values = _integer_array(values)
+            if values.dtype.kind == 'u' and values.dtype.itemsize >= 8:
+                _abs_max(values)
+            return self._forward(values, return_device, out)
 
-            output = out if out is not None else output.reshape(original_shape)
-            return output if return_device else cupy.asnumpy(output)
+    def _forward(self, values, return_device, out=None):
+        coeffs, original_shape = self._reshape_coeffs(values)
+        if out is None:
+            output = cupy.empty_like(coeffs, dtype=numpy.uint64)
+        else:
+            self._validate_output(out, original_shape, numpy.uint64)
+            output = out.reshape(coeffs.shape)
+        stream_ptr = int(cupy.cuda.get_current_stream().ptr)
+        self._forward_device(coeffs, output, stream_ptr=stream_ptr)
+
+        output = out if out is not None else output.reshape(original_shape)
+        return output if return_device else cupy.asnumpy(output)
 
     def inverse(self, values, *, return_device: bool = False, work=None, out=None):
+        """Decode uint64 field elements as centered residues, narrowing int32 modulo 2**32."""
         with cupy.cuda.Device(self.device_id):
             transformed, original_shape = self._reshape_transformed(values)
             if work is None:
@@ -567,8 +572,9 @@ class NegacyclicNTT:
             return self.inverse(product.reshape(original_shape), return_device=return_device)
 
     def multiply(self, lhs, rhs, *, return_device: bool = False):
+        """Multiply integer coefficients, narrowing int32 output modulo 2**32."""
         with cupy.cuda.Device(self.device_id):
-            self._validate_pair_bounds(lhs, rhs)
-            lhs_tr = self.forward(lhs, return_device=True)
-            rhs_tr = self.forward(rhs, return_device=True)
+            lhs, rhs = self.ring.validate_ntt_bounds(lhs, rhs)
+            lhs_tr = self._forward(lhs, return_device=True)
+            rhs_tr = self._forward(rhs, return_device=True)
             return self.multiply_transformed(lhs_tr, rhs_tr, return_device=return_device)

@@ -104,3 +104,14 @@ def test_ntt_chunks_flat_launches(monkeypatch):
         transformed, cupy.empty_like(transformed), cupy.asarray(values), output,
         stream_ptr=cupy.cuda.get_current_stream().ptr)
     numpy.testing.assert_array_equal(output.get(), values * 2)
+
+
+def test_ntt_checks_coefficients_before_conversion():
+    ntt = NegacyclicNTT(RingConfig(8))
+    with pytest.raises(TypeError, match='integer'):
+        ntt.forward(cupy.ones(8, dtype=cupy.float64))
+    large = cupy.full(8, 2**63, dtype=cupy.uint64)
+    with pytest.raises(ValueError, match='int64'):
+        ntt.forward(large)
+    with pytest.raises(ValueError, match='int64'):
+        ntt.multiply(large, cupy.zeros(8, dtype=cupy.int64))

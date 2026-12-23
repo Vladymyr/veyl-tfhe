@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy
 
-from .config import RingConfig
+from .config import RingConfig, _coefficient_pair, _exact_product
 from .runtime import ensure_cuda_path
 
 ensure_cuda_path()
@@ -57,24 +57,11 @@ class CuFFTPlanCache:
 
 
 def negacyclic_convolution_reference(lhs, rhs):
-    lhs_arr = numpy.asarray(lhs, dtype=numpy.int64)
-    rhs_arr = numpy.asarray(rhs, dtype=numpy.int64)
+    """Return the exact negacyclic product of integer coefficients that fit int64.
 
-    if lhs_arr.shape != rhs_arr.shape:
-        raise ValueError(f"Expected matching shapes, got {lhs_arr.shape} and {rhs_arr.shape}")
-
-    ring_degree = lhs_arr.shape[-1]
-    flat_lhs = lhs_arr.reshape(-1, ring_degree)
-    flat_rhs = rhs_arr.reshape(-1, ring_degree)
-    flat_result = numpy.empty_like(flat_lhs)
-
-    for batch_idx, (lhs_row, rhs_row) in enumerate(zip(flat_lhs, flat_rhs)):
-        conv = numpy.convolve(lhs_row, rhs_row)
-        padded = numpy.zeros(ring_degree * 2, dtype=numpy.int64)
-        padded[:conv.shape[0]] = conv
-        flat_result[batch_idx] = padded[:ring_degree] - padded[ring_degree:]
-
-    return flat_result.reshape(lhs_arr.shape)
+    Raise ValueError if any folded coefficient falls outside int64.
+    """
+    return _exact_product(*_coefficient_pair(lhs, rhs))
 
 
 class NegacyclicCuFFTMultiplier:
@@ -93,7 +80,8 @@ class NegacyclicCuFFTMultiplier:
         return plans.inverse.execute(direction=FFTDirection.INVERSE)
 
     def multiply(self, lhs, rhs, *, return_device: bool = False):
-        self.ring.validate_precision(lhs, rhs)
+        """Multiply integer coefficients, narrowing int32 output modulo 2**32."""
+        lhs, rhs = self.ring.validate_precision(lhs, rhs)
         lhs_dev = cupy.asarray(lhs, dtype=numpy.int64)
         rhs_dev = cupy.asarray(rhs, dtype=numpy.int64)
         if not lhs_dev.size:

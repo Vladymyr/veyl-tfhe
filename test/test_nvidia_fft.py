@@ -98,3 +98,29 @@ def test_plan_cache_separates_devices(monkeypatch):
     assert cache.get((64,), numpy.complex128) is not first
     device = 0
     assert cache.get((64,), numpy.complex128) is first
+
+
+def test_exact_products_outside_transform_bounds():
+    limit = 2**63 - 1
+    lhs = numpy.array([[-2**63, 0, 0, 0], [-limit, -limit, -limit, limit]])
+    rhs = numpy.array([[1, 0, 0, 0], [-1, 1, -1, 0]])
+    expected = [[-2**63, 0, 0, 0], [-limit, limit, limit, -limit]]
+    numpy.testing.assert_array_equal(negacyclic_convolution_reference(lhs, rhs), expected)
+    numpy.testing.assert_array_equal(negacyclic_convolution_reference(rhs, lhs), expected)
+    with pytest.raises(ValueError, match='too large'):
+        negacyclic_convolution_reference(lhs, -rhs)
+    ring = RingConfig(4)
+    for multiplier in (NegacyclicNTT(ring), NegacyclicCuFFTMultiplier(ring)):
+        with pytest.raises(ValueError, match='too large'):
+            multiplier.multiply(lhs, rhs)
+
+
+def test_reference_checks_before_conversion():
+    one = [1, 0]
+    for values in ([1.0, 0], [1j, 0], ['1', '0']):
+        with pytest.raises(TypeError, match='integer'):
+            negacyclic_convolution_reference(one, values)
+    with pytest.raises(ValueError, match='int64'):
+        negacyclic_convolution_reference(numpy.array([2**64 - 1, 0], dtype='>u8'), one)
+    mixed = [numpy.int64(1), numpy.uint64(2**63 - 1)]
+    numpy.testing.assert_array_equal(negacyclic_convolution_reference(mixed, one), [1, 2**63 - 1])
