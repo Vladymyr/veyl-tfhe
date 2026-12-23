@@ -578,11 +578,66 @@ def _validate_pre_pbs_budget(
 
 
 # ---------------------------------------------------------------------------
+# Statistics shared by CPU and GPU evaluators
+# ---------------------------------------------------------------------------
+
+
+_MAX_RECENT_WAVES = 1024
+
+
+class _EvaluatorStats:
+    """
+    Totals since the last reset and the sizes of the most recent waves.
+
+    ``stats['waves']`` keeps the last 1024 sizes, and ``stats['waves_dropped']`` counts the
+    older ones. The other entries are exact. While other threads use the evaluator, read
+    :py:meth:`stats_snapshot` instead of ``stats``.
+    """
+
+    _maxima = {'max_gain_seen': 0, 'max_effective_ratio_seen': 0.0}
+    # One lock for all evaluators keeps the CPU evaluators copyable. It is held for microseconds.
+    _stats_lock = threading.Lock()
+
+    def reset_stats(self):
+        """Set all totals to zero and forget the recent waves."""
+        with self._stats_lock:
+            self.stats = {
+                'pbs_calls': 0, 'pbs_per_lane': 0, 'waves': [], 'waves_dropped': 0, **self._maxima}
+
+    def stats_snapshot(self) -> dict[str, object]:
+        """Return a consistent and independent copy of ``stats``."""
+        with self._stats_lock:
+            return {**self.stats, 'waves': list(self.stats['waves'])}
+
+    def _update_maxima(self, values):
+        for name, value in zip(self._maxima, values):
+            self.stats[name] = max(self.stats[name], value)
+
+    def _record_maxima(self, *values):
+        with self._stats_lock:
+            self._update_maxima(values)
+
+    def _record_wave(self, size, checked):
+        """Count one wave. ``checked`` has the maxima of each item, which a reset may have cleared."""
+        maxima = [max(values) for values in zip(*checked)]
+        with self._stats_lock:
+            stats = self.stats
+            self._update_maxima(maxima)
+            stats['pbs_calls'] += 1
+            stats['pbs_per_lane'] += size
+            stats['waves'].append(size)
+            excess = len(stats['waves']) - _MAX_RECENT_WAVES
+            if excess > 0:
+                del stats['waves'][:excess]
+                stats['waves_dropped'] += excess
+
+
+# ---------------------------------------------------------------------------
 # CPU exact-phase LUT evaluator (for exhaustive CPU testing without GPU)
 # ---------------------------------------------------------------------------
 
 
-class PlaintextSignedEvaluator:
+class PlaintextSignedEvaluator(_EvaluatorStats):
     """Exact Torus32-phase & negacyclic-LUT CPU evaluator with noise-budget enforcement."""
 
     def __init__(
@@ -597,24 +652,6 @@ class PlaintextSignedEvaluator:
             raise ValueError(f"max_gain must be >= 1, got {self.max_gain}")
         self._luts = _standard_signed_luts(self.polynomial_degree)
         self.reset_stats()
-
-    def reset_stats(self):
-        self.stats = {
-            'pbs_calls': 0,
-            'pbs_per_lane': 0,
-            'waves': [],
-            'max_gain_seen': 0,
-            'max_effective_ratio_seen': 0.0,
-        }
-
-    def stats_snapshot(self) -> dict[str, object]:
-        return {
-            'pbs_calls': self.stats['pbs_calls'],
-            'pbs_per_lane': self.stats['pbs_per_lane'],
-            'waves': list(self.stats['waves']),
-            'max_gain_seen': self.stats['max_gain_seen'],
-            'max_effective_ratio_seen': self.stats['max_effective_ratio_seen'],
-        }
 
     def _rotation_widths(self):
         return 1, 0
@@ -715,13 +752,12 @@ class PlaintextSignedEvaluator:
             return []
         interval = _Q // (2 * self.polynomial_degree)
         half = interval // 2
-        out = []
+        out, checked = [], []
         for expr, lut_name in items:
             gain, ratio = _validate_pre_pbs_budget(
                 expr, lut_name, signed_radius=self.signed_radius, max_gain=self.max_gain)
-            self.stats['max_gain_seen'] = max(self.stats['max_gain_seen'], gain)
-            self.stats['max_effective_ratio_seen'] = max(
-                self.stats['max_effective_ratio_seen'], ratio)
+            self._record_maxima(gain, ratio)
+            checked.append((gain, ratio))
 
             lut = self._luts[lut_name]
             phases_u = expr.data.view(numpy.uint32).astype(numpy.int64)
@@ -731,9 +767,7 @@ class PlaintextSignedEvaluator:
             out_enc = Encoding.BOOLEAN if lut_name.endswith('_b') else Encoding.SIGNED
             out.append(BitArray(res, out_enc, l1_norm=1, bit_width=None))
 
-        self.stats['pbs_calls'] += 1
-        self.stats['pbs_per_lane'] += len(items)
-        self.stats['waves'].append(len(items))
+        self._record_wave(len(items), checked)
         return out
 
 
@@ -750,6 +784,11 @@ def _check_integer_params(params: VeylParameters):
             "allow_unaudited_params=True for research parameters")
 
 
+# Room for 256 waves of 4096 lanes. Later index arrays are uploaded for each wave.
+_LUT_IDX_CACHE_ENTRIES = 256
+_LUT_IDX_CACHE_BYTES = 4 << 20
+
+
 class _LutCacheEntry:
     __slots__ = ('array', 'writer_key', 'ready_event')
 
@@ -759,10 +798,12 @@ class _LutCacheEntry:
         self.ready_event = ready_event
 
 
-class _EvaluatorLuts:
+class _EvaluatorLuts(_EvaluatorStats):
     """Immutable device LUTs shared by all submission streams of one evaluator."""
 
-    def _bootstrap_wave(self, items):
+    _lut_idx_bytes = 0
+
+    def _bootstrap_wave(self, items, checked):
         """Submit consecutive groups of ciphertext/LUT pairs and preserve logical wave stats."""
         bk, ks = self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key
         shape = items[0][0].shape
@@ -790,9 +831,7 @@ class _EvaluatorLuts:
                     results.append(out)
                 else:
                     results.extend(out[i] for i in range(len(group)))
-        self.stats['pbs_calls'] += 1
-        self.stats['pbs_per_lane'] += len(items)
-        self.stats['waves'].append(len(items))
+        self._record_wave(len(items), checked)
         return results
 
     def _lut_device_id(self):
@@ -856,7 +895,12 @@ class _EvaluatorLuts:
         with self._lut_lock:
             existing = self._lut_idx_cache.get(key)
             if existing is None:
-                self._lut_idx_cache[key] = new_entry
+                # Never evict: a freed array returns to the stream that uploaded it, while
+                # another stream can still read it. An array that is not cached has one stream.
+                size = self._lut_idx_bytes + uploaded.nbytes
+                if len(self._lut_idx_cache) < _LUT_IDX_CACHE_ENTRIES and size <= _LUT_IDX_CACHE_BYTES:
+                    self._lut_idx_cache[key] = new_entry
+                    self._lut_idx_bytes = size
                 return uploaded
         if isinstance(existing, _LutCacheEntry):
             with _thread_device(self.thr):
@@ -915,24 +959,6 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         ciphertext = arr.to_lwe()
         _check_lwe_params(self.params.in_out_params, ciphertext)
         return ciphertext
-
-    def reset_stats(self):
-        self.stats = {
-            'pbs_calls': 0,
-            'pbs_per_lane': 0,
-            'waves': [],
-            'max_gain_seen': 0,
-            'max_effective_ratio_seen': 0.0,
-        }
-
-    def stats_snapshot(self) -> dict[str, object]:
-        return {
-            'pbs_calls': self.stats['pbs_calls'],
-            'pbs_per_lane': self.stats['pbs_per_lane'],
-            'waves': list(self.stats['waves']),
-            'max_gain_seen': self.stats['max_gain_seen'],
-            'max_effective_ratio_seen': self.stats['max_effective_ratio_seen'],
-        }
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
         if arr.bit_width is None:
@@ -1041,14 +1067,14 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         self._check_open()
         if not items:
             return []
+        checked = []
         for expr, lut_name in items:
             gain, ratio = _validate_pre_pbs_budget(
                 expr, lut_name, signed_radius=self.signed_radius, max_gain=self.max_gain)
-            self.stats['max_gain_seen'] = max(self.stats['max_gain_seen'], gain)
-            self.stats['max_effective_ratio_seen'] = max(
-                self.stats['max_effective_ratio_seen'], ratio)
+            self._record_maxima(gain, ratio)
+            checked.append((gain, ratio))
 
-        outputs = self._bootstrap_wave([(expr.data, name) for expr, name in items])
+        outputs = self._bootstrap_wave([(expr.data, name) for expr, name in items], checked)
         return [
             BitArray(out, Encoding.BOOLEAN if name.endswith('_b') else Encoding.SIGNED,
                      l1_norm=1, bit_width=None)

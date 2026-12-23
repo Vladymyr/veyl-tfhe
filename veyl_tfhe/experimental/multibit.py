@@ -19,7 +19,7 @@ import numpy
 from ..api_low_level import VeylParameters, VeylSecretKey, VeylCloudKey, empty_ciphertext
 from ..bootstrap import bootstrap_lut
 from ..cuda_env import thread_device as _thread_device
-from ..integer import _EvaluatorLuts, split_uint_to_bits
+from ..integer import _EvaluatorLuts, _EvaluatorStats, split_uint_to_bits
 from ..lwe import (
     _noise_count,
     LweSampleArray,
@@ -735,25 +735,16 @@ class PlaintextBlockArray:
         return self.values.shape
 
 
-class PlaintextMultibitEvaluator:
+class PlaintextMultibitEvaluator(_EvaluatorStats):
     """CPU plaintext/mocked evaluator checking value bounds [0, p-1] and L1 noise budgets."""
+
+    _maxima = {'max_l1_seen': 0}
 
     def __init__(self, layout: BlockLayout | str, *, max_l1: int | None = None):
         self.layout = get_layout(layout)
         self.max_l1 = self.layout.max_bivariate_l1 if max_l1 is None else int(max_l1)
         self.luts = standard_luts(self.layout)
         self.reset_stats()
-
-    def reset_stats(self):
-        self.stats = {'pbs_calls': 0, 'pbs_per_lane': 0, 'waves': [], 'max_l1_seen': 0}
-
-    def stats_snapshot(self) -> dict[str, object]:
-        return {
-            'pbs_calls': self.stats['pbs_calls'],
-            'pbs_per_lane': self.stats['pbs_per_lane'],
-            'waves': list(self.stats['waves']),
-            'max_l1_seen': self.stats['max_l1_seen'],
-        }
 
     def encrypt_blocks(self, values) -> PlaintextBlockArray:
         arr = numpy.asarray(values, dtype=numpy.int64)
@@ -806,12 +797,10 @@ class PlaintextMultibitEvaluator:
                 raise AssertionError(
                     f"Plaintext overflow before PBS ({lut_name}): "
                     f"range=[{int(blk.values.min())}, {int(blk.values.max())}], expected [0, {p - 1}]")
-            self.stats['max_l1_seen'] = max(self.stats['max_l1_seen'], blk.l1)
+            self._record_maxima(blk.l1)
             table = self.luts[lut_name]
             out.append(PlaintextBlockArray(table[blk.values].copy(), l1=1))
-        self.stats['pbs_calls'] += 1
-        self.stats['pbs_per_lane'] += len(items)
-        self.stats['waves'].append(len(items))
+        self._record_wave(len(items), [(blk.l1,) for blk, _ in items])
         return out
 
 
@@ -822,6 +811,8 @@ class MultibitEvaluator(_EvaluatorLuts):
     ``LweSampleArray.current_variances`` (which is key-switch-only
     metadata that omits PBS ring noise and shared-key covariance).
     """
+
+    _maxima = {'max_l1_seen': 0}
 
     def __init__(
             self,
@@ -851,17 +842,6 @@ class MultibitEvaluator(_EvaluatorLuts):
         self._upload_luts(host_table)
         self.reset_stats()
 
-    def reset_stats(self):
-        self.stats = {'pbs_calls': 0, 'pbs_per_lane': 0, 'waves': [], 'max_l1_seen': 0}
-
-    def stats_snapshot(self) -> dict[str, object]:
-        return {
-            'pbs_calls': self.stats['pbs_calls'],
-            'pbs_per_lane': self.stats['pbs_per_lane'],
-            'waves': list(self.stats['waves']),
-            'max_l1_seen': self.stats['max_l1_seen'],
-        }
-
     @staticmethod
     def _get_l1(ct: LweSampleArray) -> int:
         count = _noise_count(ct)
@@ -885,7 +865,7 @@ class MultibitEvaluator(_EvaluatorLuts):
         if l1 > self.max_l1:
             raise ValueError(
                 f"L1 noise budget exceeded before PBS ({label}): l1={l1} > max_l1={self.max_l1}")
-        self.stats['max_l1_seen'] = max(self.stats['max_l1_seen'], l1)
+        self._record_maxima(l1)
         return l1
 
     def bootstrap_single(
@@ -897,7 +877,7 @@ class MultibitEvaluator(_EvaluatorLuts):
             no_keyswitch: bool = False) -> LweSampleArray:
         """Run a single batched programmable bootstrap with a named or custom LUT polynomial."""
         label = lut if isinstance(lut, str) else 'custom'
-        self._check_l1_budget(ciphertext, label)
+        l1 = self._check_l1_budget(ciphertext, label)
         with _thread_device(self.thr):
             if dest is None:
                 out_params = (
@@ -913,9 +893,7 @@ class MultibitEvaluator(_EvaluatorLuts):
                 self.thr, dest, self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key,
                 tv, ciphertext, no_keyswitch=no_keyswitch, memory_pool=self.memory_pool)
         self._set_written_l1(dest)
-        self.stats['pbs_calls'] += 1
-        self.stats['pbs_per_lane'] += 1
-        self.stats['waves'].append(1)
+        self._record_wave(1, [(l1,)])
         return dest
 
     def unpack_blocks(self, ct: LweSampleArray) -> list[LweSampleArray]:
@@ -970,9 +948,8 @@ class MultibitEvaluator(_EvaluatorLuts):
     def pbs_wave(self, items: Sequence[tuple[LweSampleArray, str]]) -> list[LweSampleArray]:
         if not items:
             return []
-        for src, name in items:
-            self._check_l1_budget(src, name)
-        return [self._set_l1(out, 1) for out in self._bootstrap_wave(items)]
+        checked = [(self._check_l1_budget(src, name),) for src, name in items]
+        return [self._set_l1(out, 1) for out in self._bootstrap_wave(items, checked)]
 
 
 # ---------------------------------------------------------------------------

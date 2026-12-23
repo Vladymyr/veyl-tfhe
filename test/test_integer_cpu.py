@@ -1,8 +1,10 @@
 """CPU unit and exhaustive 8-bit functional tests for veyl_tfhe.integer."""
 
+from concurrent.futures import ThreadPoolExecutor
 import io
 import itertools
 import pickle
+import time
 from types import SimpleNamespace
 
 import numpy
@@ -308,6 +310,50 @@ def test_compare_auto_dispatch_and_16bit_wave_counts():
     ev.reset_stats()
     add_uint(ev, a16, b16)
     assert snap['pbs_per_lane'] == 736 and len(snap['waves']) == 31
+
+
+def test_reset_during_a_wave_keeps_the_wave_whole():
+    ev = PlaintextSignedEvaluator()
+
+    class ResettingLuts(dict):
+        def __getitem__(self, name):
+            ev.reset_stats()
+            return super().__getitem__(name)
+
+    ev._luts = ResettingLuts(ev._luts)
+    bit = ev.encrypt_bits([True])
+    ev.pbs_wave([(ev.linear_comb([(3, bit)]), 'sign_s'), (ev.linear_comb([(1, bit)]), 'sign_s')])
+    snap = ev.stats_snapshot()
+    assert snap['waves'] == [2] and snap['pbs_calls'] == 1 and snap['max_gain_seen'] == 9
+
+
+def test_statistics_with_several_threads(monkeypatch):
+    monkeypatch.setattr(integer, '_MAX_RECENT_WAVES', 16)
+    ev = PlaintextSignedEvaluator()
+    items = [(ev.linear_comb([(1, ev.encrypt_bits([True]))]), 'sign_s')] * 2
+    ev.stats['pbs_calls'] = _YieldingInt(0)
+    snapshots = []
+
+    def work():
+        for _ in range(50):
+            ev.pbs_wave(items)
+            snapshots.append(ev.stats_snapshot())
+
+    with ThreadPoolExecutor(4) as pool:
+        for future in [pool.submit(work) for _ in range(4)]:
+            future.result()
+    assert ev.stats['pbs_calls'] == 200 and ev.stats['waves_dropped'] == 184
+    for snap in snapshots:
+        assert snap['pbs_per_lane'] == 2 * snap['pbs_calls']
+        assert len(snap['waves']) + snap['waves_dropped'] == snap['pbs_calls'] and len(snap['waves']) <= 16
+
+
+class _YieldingInt(int):
+    """Lets other threads run between the read and the write of ``+=``."""
+
+    def __add__(self, other):
+        time.sleep(1e-5)
+        return _YieldingInt(int(self) + other)
 
 
 def test_noise_budget_and_api_guards():

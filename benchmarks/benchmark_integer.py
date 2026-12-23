@@ -236,7 +236,7 @@ def main(argv=None):
                             'ms_per_lane': median_ms / batch,
                             'lanes_per_second': batch * 1000.0 / median_ms,
                             'pbs_per_lane': stats['pbs_per_lane'],
-                            'waves': len(stats['waves']),
+                            'waves': stats['pbs_calls'],
                             'circuit_stats': stats,
                             'warmup': result['warmup'],
                             'verified_samples': result['verified_samples'],

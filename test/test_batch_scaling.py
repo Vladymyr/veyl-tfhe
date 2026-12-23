@@ -346,6 +346,15 @@ def test_pbs_subwaves_keep_order_and_luts(monkeypatch, experimental):
         numpy.testing.assert_array_equal(result.b, numpy.full(3, i + ev._device_luts[name][0]))
     assert ev.stats['waves'] == [5] and ev.stats['pbs_calls'] == 1
 
+    monkeypatch.setattr(integer, '_MAX_RECENT_WAVES', 3)
+    for size in (1, 2, 3, 4):
+        ev.pbs_wave(items[:size])
+    snap = ev.stats_snapshot()
+    assert snap['waves'] == [2, 3, 4] and snap['waves_dropped'] == 2
+    assert snap['pbs_calls'] == 5 and snap['pbs_per_lane'] == 15
+    ev.reset_stats()
+    assert snap['waves'] == [2, 3, 4] and ev.stats['waves'] == [] and ev.stats['waves_dropped'] == 0
+
 
 def assert_ciphertext(actual, expected):
     for name in ('a', 'b'):

@@ -6,6 +6,7 @@ import numpy
 import pytest
 
 import veyl_tfhe
+from veyl_tfhe import integer
 from veyl_tfhe.api_low_level import VeylParameters
 from veyl_tfhe.experimental.multibit import (
     LAYOUT_1_1,
@@ -217,6 +218,17 @@ def test_split_combine_and_l1_guard():
     snap = stub.stats_snapshot()
     stub.stats['waves'].append(5)
     assert snap['waves'] == [2]
+
+
+def test_plaintext_evaluator_keeps_recent_waves(monkeypatch):
+    monkeypatch.setattr(integer, '_MAX_RECENT_WAVES', 2)
+    ev = PlaintextMultibitEvaluator(LAYOUT_1_1)
+    block = ev.encrypt_blocks([1])
+    for size in (1, 2, 3):
+        ev.pbs_wave([(block, 'msg')] * size)
+    snap = ev.stats_snapshot()
+    assert snap == {
+        'pbs_calls': 3, 'pbs_per_lane': 6, 'waves': [2, 3], 'waves_dropped': 1, 'max_l1_seen': 1}
 
 
 @pytest.mark.parametrize('layout,bits,add_mode', [

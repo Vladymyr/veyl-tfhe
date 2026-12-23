@@ -2,7 +2,7 @@
 from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
-from threading import Event, Lock, RLock, Thread, current_thread, local as thread_local
+from threading import Barrier, Event, Lock, RLock, Thread, current_thread, local as thread_local
 from types import SimpleNamespace
 from unittest.mock import patch
 import gc
@@ -485,6 +485,56 @@ def test_integer_lut_cache_publication_and_lock_free_upload():
     ta.join(timeout=2.0)
     tb.join(timeout=2.0)
     assert not ta.is_alive() and not tb.is_alive()
+
+
+@pytest.mark.parametrize('entries, limit', [(2, 1 << 20), (256, 32)])
+def test_full_integer_lut_cache_keeps_its_arrays(monkeypatch, entries, limit):
+    monkeypatch.setattr(integer, '_LUT_IDX_CACHE_ENTRIES', entries)
+    monkeypatch.setattr(integer, '_LUT_IDX_CACHE_BYTES', limit)
+    a, b = Stream(check_wait=True), Stream(check_wait=True)
+    current = (a, streams.StreamKey(0, 'stream', 1))
+    evaluator = object.__new__(integer.SignedIntegerEvaluator)
+    evaluator._lut_index, evaluator.thr = {'sign_s': 5}, None
+    evaluator._lut_lock, evaluator._lut_idx_cache = Lock(), {}
+    both_missed = Barrier(1)
+
+    def upload(data, dtype):
+        both_missed.wait(timeout=2.0)
+        result = numpy.full(data.shape, -1, dtype=dtype).view(Buffer)
+        current[0].queue.append(lambda: numpy.copyto(result, data))
+        return result
+
+    def fail(data, dtype):
+        raise MemoryError
+
+    evaluator._cupy = SimpleNamespace(asarray=fail, int32=numpy.int32, ndarray=Buffer)
+    monkeypatch.setattr(streams, 'current_stream_and_key', lambda _dev=None: current)
+    monkeypatch.setattr(streams, 'record_stream_event', lambda s, event=None: s.record(event))
+    with pytest.raises(MemoryError):
+        evaluator._get_lut_indices(('sign_s',), 4)
+    assert not evaluator._lut_idx_cache
+
+    # Concurrent misses of one pattern are counted once.
+    evaluator._cupy.asarray, both_missed = upload, Barrier(2)
+    with ThreadPoolExecutor(2) as pool:
+        first, same = pool.map(lambda _: evaluator._get_lut_indices(('sign_s',), 4), range(2))
+    assert first is same
+    both_missed = Barrier(1)
+    second = evaluator._get_lut_indices(('sign_s',) * 2, 2)
+    for _ in range(2):
+        extra = evaluator._get_lut_indices(('sign_s',) * 3, 2)
+        assert len(evaluator._lut_idx_cache) == 2
+    assert evaluator._get_lut_indices(('sign_s',) * 3, 2) is not extra
+
+    current = (b, streams.StreamKey(0, 'stream', 2))
+    for cached, key in ((first, (('sign_s',), 4)), (second, (('sign_s',) * 2, 2))):
+        ready = evaluator._lut_idx_cache[key].ready_event
+        assert evaluator._get_lut_indices(*key) is cached and b.waited[-1] is ready
+    observed = []
+    b.queue.append(lambda: observed.extend((*first, *second)))
+    a.drain()
+    b.drain()
+    assert observed == [5] * 8
 
 
 def assert_wait(ev, timeout=2.0):

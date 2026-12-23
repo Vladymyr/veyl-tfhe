@@ -150,6 +150,35 @@ The workspace budget covers cached buffers across streams, including retired
 workspaces waiting for their last use to finish. A single operation can require
 more memory than the retention budget.
 
+### Several customers and full GPU memory
+
+A context keeps the backend of each key until it closes. Use one context per
+customer, so that one key can be released while the others stay in use:
+
+1. Stop new submissions with this key and call `ctx.thread.synchronize()`.
+2. Close the context.
+3. Delete every reference to its keys, virtual machines, evaluators and ciphertexts.
+
+CuPy can then use the memory for new arrays. To return it to the device for other
+processes, also call `cupy.get_default_memory_pool().free_all_blocks()`. An
+`integer-128` key takes about 272 MiB. Its memory stays in use while a reference
+to the key exists, also after the context closes.
+
+When an allocation finds no free GPU memory, the call raises `MemoryError`.
+CuPy's `OutOfMemoryError` is a subclass. Keys that are already loaded stay
+valid. Release memory, then repeat the whole call. If its `dest` was also an
+input, use a new copy of that input, because the failed call can have changed
+part of it. Do not repeat a call after another CUDA error. Start a new process.
+
+### Long-running evaluators
+
+An integer evaluator keeps exact totals since the last `reset_stats()`, and the
+sizes of the last 1024 waves in `stats['waves']`. `stats['waves_dropped']` counts
+the older waves. Use `stats['pbs_calls']` for the number of waves, and
+`stats_snapshot()` when several threads use the evaluator. The evaluator also
+caches up to 256 LUT index arrays, at most 4 MiB. Work beyond these limits uploads
+its index array for each wave.
+
 ## CUDA controls
 
 Set initialization controls before importing `veyl_tfhe` and creating backends.
