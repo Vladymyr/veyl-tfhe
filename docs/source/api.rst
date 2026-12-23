@@ -137,6 +137,9 @@ Signed-bit integers
 .. autoclass:: veyl_tfhe.integer.PlaintextSignedEvaluator
     :members:
 
+.. autoclass:: veyl_tfhe.integer_batch.Batch
+    :members: run
+
 Use :py:meth:`~veyl_tfhe.Context.encrypt_integer`,
 :py:meth:`~veyl_tfhe.Context.decrypt_integer` and
 :py:meth:`~veyl_tfhe.Context.decrypt` with a context. The functions below take a

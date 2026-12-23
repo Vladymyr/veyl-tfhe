@@ -104,6 +104,47 @@ prepared workspaces (batches 9 to 12 on 16 streams, one key), device use was
 382.9 MiB, against 328.9 MiB with 8. Batches 1 to 8 captured no graphs on this
 GPU. Conditions are the same as for the first run.
 
+## Different integer operations in one batch
+
+`evaluator.batch()` records integer operations and computes them in shared
+bootstrapping waves. Pass the batch to the functions of `veyl_tfhe.integer` in
+place of the evaluator. A recorded result can be an operand of a later operation,
+also before the first one has finished all its bits.
+
+```python
+from veyl_tfhe import integer
+
+batch = evaluator.batch()
+total = integer.add(batch, price, tax)
+allowed = integer.le(batch, total, limit)
+total, allowed = batch.run(total, allowed)
+```
+
+One integer per operand, 8 bits, `integer-128` key:
+
+| Work | Direct calls | One batch for each level | One batch |
+| --- | ---: | ---: | ---: |
+| 8 mixed operations | 480.5 ms | 192.6 ms | 193.1 ms |
+| `a + b + c + d` | 232.6 ms | 233.2 ms | 109.7 ms |
+| One add | 82.1 ms | 82.3 ms | 82.3 ms |
+| One multiply | 142.7 ms | 143.5 ms | 143.8 ms |
+| 8 mixed operations, 16 integers per operand | 2203.8 ms | 2069.6 ms | 2056.4 ms |
+
+The mixed operations are two adds, a subtraction, `lt`, `le`, `eq`, a minimum and
+a maximum of different inputs. "One batch for each level" runs a batch before each
+operation that needs its result.
+
+- A batch helps with different small operations and with chains.
+- It does not help with one operation, or with many integers per operand. They
+  fill the GPU already. Put equal operations into one array instead.
+- Only bootstraps with the same batch shape share waves.
+- A chain gains nothing where an operation needs all bits of the former result
+  first, such as the tree comparison.
+
+Conditions: GTX 1650 Ti, driver 595.99.02, 2026-12-23, source `c203f11` with the
+batch changes. Medians of 5 to 9 calls (3 for the last row) in alternating order,
+every result decrypted. Times include recording and completion.
+
 ## Wait without a busy CPU core
 
 `decrypt` and `ctx.thread.synchronize()` keep one CPU core busy until the GPU

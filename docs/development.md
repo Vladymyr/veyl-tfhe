@@ -140,6 +140,12 @@ caps.
   submission or teardown is not recoverable; exit the process instead of calling
   clear. Applications that need cancellation should check a stop flag between
   complete calls.
+- An integer batch (`evaluator.batch()`) records without GPU work. `run()` submits
+  everything to the current stream of the calling thread, so order it after the
+  streams that produced the inputs, as for a direct call. Use a batch from one
+  host thread at a time. Do not change its inputs, or arrays that share memory
+  with them, from recording until the GPU finishes `run()`. After a `MemoryError`,
+  the same recorded results can run again, also on another stream.
 - Each `GPUMemoryPool` binds to one CUDA device at construction; all
   allocations, raw accesses, and external-stream uses on that pool belong to
   that device.

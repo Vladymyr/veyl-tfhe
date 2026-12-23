@@ -33,7 +33,7 @@ from enum import Enum
 from functools import lru_cache
 import io
 import threading
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 import math
 import operator
@@ -67,6 +67,9 @@ from .lwe import (
     )
 from .numeric_functions import Torus32, phase_to_t32
 
+if TYPE_CHECKING:
+    from .integer_batch import Batch
+
 
 _Q = 1 << 32
 
@@ -77,6 +80,7 @@ SIGNED_THETA: int = round(_Q / 12)                 # 357913941 (~+1/12)
 MIXED_QUARTER_RADIUS: float = (QUARTER_T32 - 1) / _Q
 DEFAULT_MAX_SIGNED_GAIN: int = 9
 _BIT_ARRAY_TAG = 'veyl-tfhe-bit-array'
+_RECORDED_ERROR = "This result is only recorded; pass it to run() of its batch and use the returned array"
 
 
 class Encoding(str, Enum):
@@ -348,6 +352,8 @@ class BitArray(_Ciphertext):
         operation first. Signed bits have a smaller amplitude.
         """
         if not isinstance(self.data, LweSampleArray):
+            if hasattr(self.data, 'batch'):
+                raise TypeError(_RECORDED_ERROR)
             raise TypeError(f"Expected LweSampleArray backing data, got {type(self.data).__name__}")
         return self.data
 
@@ -659,6 +665,14 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
     def _bit_capacity(self):
         return 1 << 30
 
+    def _wave_width(self, lanes):
+        return 1 << 30
+
+    def batch(self) -> 'Batch':
+        """The analogue of :py:meth:`SignedIntegerEvaluator.batch`."""
+        from .integer_batch import Batch
+        return Batch(self)
+
     def encrypt_bits(self, bits, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
         enc = _as_encoding(encoding)
         return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=None)
@@ -806,13 +820,19 @@ class _EvaluatorLuts(_EvaluatorStats):
 
     _lut_idx_bytes = 0
 
+    def _wave_width(self, lanes):
+        """Return the number of bootstraps with ``lanes`` lanes that fit in one submission."""
+        limit = _planner().bootstrap_lane_limit(
+            self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key,
+            getattr(self.thr, 'device_id', None))
+        return max(1, limit // max(1, lanes))
+
     def _bootstrap_wave(self, items, checked):
         """Submit consecutive groups of ciphertext/LUT pairs and preserve logical wave stats."""
         bk, ks = self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key
         shape = items[0][0].shape
         lanes = math.prod(shape)
-        limit = _planner().bootstrap_lane_limit(bk, ks, getattr(self.thr, 'device_id', None))
-        width = max(1, limit // lanes) if lanes else len(items)
+        width = self._wave_width(lanes)
         results = []
         with _thread_device(self.thr):
             self._ensure_lut_ready(getattr(self, '_lut_table_entry', None))
@@ -950,6 +970,12 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         self.reset_stats()
 
     _context = None
+
+    def batch(self) -> 'Batch':
+        """Return a :py:class:`~veyl_tfhe.integer_batch.Batch` that records operations."""
+        from .integer_batch import Batch
+        self._check_open()
+        return Batch(self)
 
     def _check_open(self):
         _check_context_open(self._context, self.thr)
@@ -1103,6 +1129,8 @@ def to_encoding(ev, arr: BitArray, encoding: Encoding | str) -> BitArray:
     """Convert ``arr`` to ``encoding`` via a single batched sign PBS (no-op if unchanged)."""
     enc = _as_encoding(encoding)
     if arr.encoding is enc:
+        if getattr(arr.data, 'batch', ev) is not ev:
+            raise ValueError(f"to_encoding: {_RECORDED_ERROR}")
         return arr
     radius = 0.125 if arr.encoding is Encoding.BOOLEAN else ev.signed_radius
     lut = _lut_name('sign', enc)
@@ -2000,12 +2028,7 @@ def _dadda_plan(heights):
 
 @lru_cache(maxsize=64)
 def _dadda_waves(heights, first, lanes, sms, small):
-    """Return the waves of ``_dadda_plan`` with the PBS of the input wires ``first``.
-
-    The GPU rotates one lane per SM at a time, and up to ``small`` lanes in about half
-    that time. Compressors with slack move to a later wave if this saves such steps.
-    The number of waves and PBS stays the same. ``sms=1`` keeps the earliest order.
-    """
+    """Return the waves of ``_dadda_plan`` with the PBS of the input wires ``first``."""
     waves, _ = _dadda_plan(heights)
     start = [((), (wire,)) for wire in first]
     consumed = {wire for wave in waves for inputs, _ in wave for wire in inputs}
@@ -2013,6 +2036,16 @@ def _dadda_waves(heights, first, lanes, sms, small):
         waves = [start, *waves]
     else:
         waves = [start + waves[0], *waves[1:]]
+    return _fill_rotation_steps(waves, lanes, sms, small)
+
+
+def _fill_rotation_steps(waves, lanes, sms, small):
+    """Move tasks with slack to a later wave if this saves rotation steps.
+
+    A task is a pair of input wires and output wires, with one PBS for each output.
+    The GPU rotates one lane per SM at a time, and up to ``small`` lanes in about half
+    that time. The number of waves and PBS stays the same. ``sms=1`` keeps the earliest order.
+    """
     if not 0 < lanes < sms:
         return waves
 
@@ -2030,7 +2063,8 @@ def _dadda_waves(heights, first, lanes, sms, small):
         return min(latest.get(wire, len(waves) - 1) for wire in task[1])
 
     for task in reversed(left):
-        latest.update(dict.fromkeys(task[0], deadline(task) - 1))
+        for wire in task[0]:
+            latest[wire] = min(latest.get(wire, len(waves)), deadline(task) - 1)
     pending = {wire for _, outputs in left for wire in outputs}
     moved = []
     for index in range(len(waves)):
@@ -2488,6 +2522,10 @@ def concatenate(arrays: Sequence[BitArray], axis: int = 0) -> BitArray:
         raise ValueError(f"Mismatched shapes: {shapes}")
 
     data = [x.data for x in arrays]
+    batch = next((x.batch for x in data if hasattr(x, 'batch')), None)
+    if batch is not None:
+        joined = batch._concatenate(arrays, axis)
+        return replace(first, data=joined, l1_norm=max(x.l1_norm for x in arrays))
     encrypted = [isinstance(x, LweSampleArray) for x in data]
     if any(encrypted) != all(encrypted):
         raise TypeError("concatenate cannot join ciphertexts and plaintext phases")

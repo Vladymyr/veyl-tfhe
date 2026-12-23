@@ -1,0 +1,310 @@
+"""CPU tests for veyl_tfhe.integer_batch with the exact plaintext evaluator."""
+
+import gc
+import math
+import weakref
+
+import numpy
+import pytest
+
+import veyl_tfhe
+from veyl_tfhe import integer
+from veyl_tfhe.integer import BitArray, Encoding, NoiseBudgetExceededError, PlaintextSignedEvaluator
+
+
+X = numpy.array([[0, 1, 200], [255, 77, 128]])
+Y = numpy.array([[255, 1, 13], [128, 78, 127]])
+
+
+def _inputs(ev, signed=False, encoding='signed'):
+    offset = 128 if signed else 0
+    return [ev.encrypt_integer(v - offset, 8, signed=signed, encoding=encoding) for v in (X, Y)]
+
+
+def _assert_same(result, expected):
+    for name in ('encoding', 'l1_norm', 'bit_width', 'signed', 'shape'):
+        assert getattr(result, name) == getattr(expected, name), name
+    numpy.testing.assert_array_equal(result.data, expected.data)
+
+
+# Each entry takes an evaluator or a batch and two arrays of the same type.
+_ANY = {
+    'add': integer.add,
+    'sub': lambda e, a, b: integer.sub(e, a, b, output_encoding='boolean'),
+    'mul': integer.mul,
+    'mul_full': lambda e, a, b: integer.mul(e, a, b, full=True),
+    'square': lambda e, a, b: integer.mul(e, a, a, full=True),
+    'mul_public': lambda e, a, b: integer.mul(e, a, 13, full=True),
+    'lt': integer.lt,
+    'lt_tree': lambda e, a, b: integer.lt(e, a, b, mode='tree'),
+    'le_public': lambda e, a, b: integer.le(e, 5, a, output_encoding='boolean'),
+    'eq': integer.eq,
+    'eq_public': lambda e, a, b: integer.eq(e, a, 1),
+    'minimum': integer.minimum,
+    'maximum': integer.maximum,
+    'maximum_public': lambda e, a, b: integer.maximum(e, a, 100),
+    'negative': lambda e, a, b: integer.negative(e, a),
+    'absolute': lambda e, a, b: integer.absolute(e, a),
+    'select': lambda e, a, b: integer.select(e, integer.lt(e, a, b), a, b),
+    'select_broadcast': lambda e, a, b: integer.select(e, integer.lt(e, a, b)[:1], a[0], b),
+    'select_public': lambda e, a, b: integer.select(e, integer.eq(e, a, b), 7, b),
+    'and3': lambda e, a, b: integer.bitwise_and3(e, a, b, a),
+    'or3': lambda e, a, b: integer.bitwise_or3(e, a, b, integer.bitwise_not(e, a)),
+    'not': lambda e, a, b: integer.bitwise_not(e, a, output_encoding='boolean'),
+    'public_array': lambda e, a, b: integer.add(e, a, numpy.array([1, 2, 3])),
+    'constant': lambda e, a, b: integer.add(
+        e, a, integer.constant(e, [3, 2, 1], 8, signed=a.signed)),
+    'to_encoding': lambda e, a, b: integer.to_encoding(e, a, 'boolean'),
+    'to_signed': lambda e, a, b: integer.to_encoding(e, a, 'signed'),
+    'cast_wide': lambda e, a, b: integer.cast(e, a, 12, signed=True),
+    'cast_narrow': lambda e, a, b: integer.cast(e, a, 3, signed=False),
+    'shift_left': lambda e, a, b: integer.shift_left(e, a, 3),
+    'shift_right': lambda e, a, b: integer.shift_right(e, a, 9),
+    'rotate_left': lambda e, a, b: integer.rotate_left(e, a, 3),
+    'rotate_right': lambda e, a, b: integer.rotate_right(e, a, 3),
+    'sum_of': lambda e, a, b: integer.sum_of(e, a, axis=1),
+    'sum_of_list': lambda e, a, b: integer.sum_of(e, [a, b[0], b]),
+    'weighted_sum': lambda e, a, b: integer.weighted_sum(e, [a, b, a[:, :1]], [6, -3, 1], offset=-2),
+    'weighted_sum_power': lambda e, a, b: integer.weighted_sum(e, [a], [4]),
+    'count_ones': lambda e, a, b: integer.count_ones(e, a),
+    'count_flags': lambda e, a, b: integer.count_ones(e, integer.lt(e, a, b), axis=1),
+    'any_of': lambda e, a, b: integer.any_of(e, a),
+    'all_of': lambda e, a, b: integer.all_of(
+        e, [integer.lt(e, a, b), integer.eq(e, a, b)], output_encoding='boolean'),
+    'concatenate': lambda e, a, b: integer.concatenate([a, b[:1], b[:0]]),
+    'concatenate_flags': lambda e, a, b: veyl_tfhe.concatenate(
+        [integer.lt(e, a, b), integer.eq(e, a, b)], axis=-1),
+    'index': lambda e, a, b: a[1, 2],
+    'index_arrays': lambda e, a, b: a[..., numpy.array([2, 0])],
+    'index_mask': lambda e, a, b: b[numpy.array([[True, False, True], [False, True, False]])],
+    'bits_of_integer': lambda e, a, b: integer.bitwise_not(e, BitArray(a.data, a.encoding)),
+    'bits_index': lambda e, a, b: BitArray(a.data, a.encoding)[..., 7],
+    'integer_of_flags': lambda e, a, b: integer.cast(
+        e, BitArray(integer.lt(e, a, b).data, Encoding.SIGNED, bit_width=3), 4),
+    'quotient': lambda e, a, b: integer.divide(e, a, 10)[0],
+    'remainder': lambda e, a, b: integer.divide(e, a, 12, output_encoding='boolean')[1],
+    'floor_divide': lambda e, a, b: integer.floor_divide(e, a, 7),
+    'lookup': lambda e, a, b: integer.lookup(
+        e, [5, -3, 0, 100, 7], integer.cast(e, a, signed=False), output_encoding='boolean'),
+    'pack_flags': lambda e, a, b: integer.sum_of(e, e.pack_bits([integer.lt(e, a, b)]), axis=0),
+}
+for _gate in integer.ALL_TWO_INPUT_GATES:
+    _ANY[_gate] = lambda e, a, b, gate=_gate: integer.bitwise_gate(e, gate, a, b)
+    _ANY[_gate + '_public'] = lambda e, a, b, gate=_gate: integer.bitwise_gate(e, gate, a, 100)
+_UNSIGNED = {name: getattr(integer, name) for name in (
+    'add_uint', 'sub_uint', 'lt_uint', 'le_uint', 'eq_uint', 'mul_uint', 'min_uint', 'max_uint')}
+_UNSIGNED['mul_ripple'] = lambda e, a, b: integer.mul_uint(e, a, b, full=True, mode='ripple')
+
+
+@pytest.mark.parametrize('pending', [False, True])
+@pytest.mark.parametrize('signed,encoding', [(False, 'signed'), (True, 'signed'), (False, 'boolean'), (True, 'boolean')])
+def test_every_function_equals_direct_execution(signed, encoding, pending):
+    ev = PlaintextSignedEvaluator()
+    batch = ev.batch()
+    a, b = _inputs(ev, signed, encoding)
+
+    def build(e, function):
+        x, y = a, b
+        if pending:
+            x = integer.add(e, a, b, output_encoding=encoding)
+            y = integer.bitwise_not(e, b)
+        return function(e, x, y)
+
+    functions = _ANY if signed else {**_ANY, **_UNSIGNED}
+    recorded = [build(batch, function) for function in functions.values()]
+    assert ev.stats['pbs_calls'] == 0
+    results = batch.run(*recorded)
+    for name, result, pending_result in zip(functions, results, recorded):
+        try:
+            _assert_same(result, build(ev, functions[name]))
+            _assert_same(batch.run(pending_result)[0], result)
+        except AssertionError as error:
+            raise AssertionError(name) from error
+
+
+def test_dependent_operations_share_waves():
+    ev = PlaintextSignedEvaluator()
+    a, b = _inputs(ev)
+
+    def total(e):
+        return integer.add(e, integer.add(e, integer.add(e, a, b), a), b)
+
+    batch = ev.batch()
+    unused = integer.mul(batch, a, b)
+    result, less = batch.run(total(batch), integer.lt(batch, a, b, mode='ripple'))
+    assert (ev.stats['pbs_calls'], ev.stats['pbs_per_lane']) == (10, 3 * 15 + 8)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(result), 2 * (X + Y) % 256)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(less), X < Y)
+    assert batch.run() == []
+    numpy.testing.assert_array_equal(ev.decrypt_integer(batch.run(unused)[0]), X * Y % 256)
+
+
+def test_batch_fills_rotation_steps_like_direct_execution(monkeypatch):
+    monkeypatch.setattr(PlaintextSignedEvaluator, '_rotation_widths', lambda self: (16, 8))
+    ev = PlaintextSignedEvaluator()
+    a, b = (ev.encrypt_uint(v, 8) for v in (199, 215))
+    integer.mul(ev, a, b)
+    direct = ev.stats_snapshot()
+    ev.reset_stats()
+    batch = ev.batch()
+    product = integer.mul(batch, a, b)
+    assert ev.decrypt_integer(batch.run(product)[0]) == 199 * 215 % 256
+    assert ev.stats['pbs_calls'] == direct['pbs_calls'] == 8
+    assert ev.stats['pbs_per_lane'] == direct['pbs_per_lane'] == 85
+
+    def steps(stats):
+        return sum(0.5 if n <= 8 else math.ceil(n / 16) for n in stats['waves'])
+    assert steps(ev.stats) <= steps(direct)
+    # Several operations use the same bits, so one bit has several deadlines.
+    mixed = batch.run(integer.add(batch, product, a), integer.lt(batch, product, b),
+                      integer.mul(batch, product, product))
+    assert [int(ev.decrypt_integer(mixed[i])) for i in (0, 2)] == [(33 + 199) % 256, 33 * 33 % 256]
+    assert ev.decrypt_bits(mixed[1])
+
+
+def test_one_array_with_two_interpretations():
+    ev = PlaintextSignedEvaluator()
+    a, _ = _inputs(ev)
+    bits = BitArray(a.data, a.encoding)
+    batch = ev.batch()
+    outputs = [integer.bitwise_not(batch, a), integer.bitwise_not(batch, bits), a, bits]
+    for result, expected in zip(
+            batch.run(*outputs), [integer.bitwise_not(ev, a), integer.bitwise_not(ev, bits), a, bits]):
+        _assert_same(result, expected)
+
+
+def test_outputs_are_independent_copies():
+    ev = PlaintextSignedEvaluator()
+    a, b = _inputs(ev)
+    batch = ev.batch()
+    total, less = integer.add(batch, a, b), integer.lt(batch, a, b)
+    results = batch.run(total, total, less, less, a, integer.cast(batch, a), total[:1])
+    for i, x in enumerate(results):
+        for y in [a, b, *results[:i]]:
+            assert not numpy.shares_memory(x.data, y.data)
+
+
+def test_public_values_are_copied():
+    ev = PlaintextSignedEvaluator()
+    a, b = _inputs(ev)
+    batch = ev.batch()
+    flags, index = numpy.array([True, False, True]), numpy.array([2, 0])
+    outputs = [integer.bitwise_xor(batch, integer.lt(batch, a, b), flags),
+               integer.add(batch, a, b)[:, index]]
+    flags[:], index[:] = False, 1
+    gate, part = batch.run(*outputs)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(gate), (X < Y) ^ [True, False, True])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(part), ((X + Y) % 256)[:, [2, 0]])
+
+
+def test_recording_errors_add_no_work():
+    ev = PlaintextSignedEvaluator(max_gain=4)
+    a, b = _inputs(ev)
+    batch = ev.batch()
+    good = integer.bitwise_and(batch, a, b)
+    with pytest.raises(NoiseBudgetExceededError) as direct:
+        integer.add_uint(ev, a, b)
+    with pytest.raises(NoiseBudgetExceededError) as recorded:
+        integer.add_uint(batch, a, b)
+    assert str(recorded.value) == f"add_uint: {direct.value}"
+    ev.reset_stats()
+    numpy.testing.assert_array_equal(ev.decrypt_integer(batch.run(good)[0]), X & Y)
+    assert ev.stats['waves'] == [8]
+    ev.max_gain = 9
+    with pytest.raises(ValueError, match='max_gain'):
+        batch.run(good)
+
+
+def test_recorded_results_are_refused_elsewhere():
+    ev = PlaintextSignedEvaluator()
+    a, b = _inputs(ev)
+    batch, other = ev.batch(), ev.batch()
+    total = integer.add(batch, a, b)
+    for call in (lambda: integer.add(other, total, a), lambda: other.run(total),
+                 lambda: integer.to_encoding(other, total, 'signed'),
+                 lambda: integer.to_encoding(ev, total, 'signed'),
+                 lambda: integer.concatenate([total, integer.add(other, a, b)])):
+        with pytest.raises(ValueError, match='recorded'):
+            call()
+    ctx = veyl_tfhe.Context(api='CPU')
+    secret_key = ctx.make_key_pair(security_profile=None, lwe_dimension=4, tlwe_polynomial_degree=1024)[0]
+    for call in (total.dumps, total.to_lwe, lambda: ctx.decrypt_integer(secret_key, total),
+                 lambda: ev.decrypt_integer(total), lambda: integer.cast(ev, total),
+                 lambda: integer.add(ev, total, a), lambda: ev.copy_bit(total)):
+        with pytest.raises((TypeError, AttributeError), match='only recorded'):
+            call()
+    with pytest.raises(IndexError):
+        total[2]
+    with pytest.raises(TypeError, match='BitArray'):
+        batch.run([total])
+
+
+def test_values_are_freed_and_groups_are_split(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    a, b = _inputs(ev)
+    batch = ev.batch()
+    product = integer.mul(batch, a, b, full=True)
+    live, peak, computed = {}, [0], [0]
+
+    def watch(name):
+        real = getattr(PlaintextSignedEvaluator, name)
+
+        def call(self, *args, **kwargs):
+            result = real(self, *args, **kwargs)
+            for x in result if isinstance(result, list) else [result]:
+                computed[0] += 1
+                live[computed[0]] = weakref.ref(x.data, lambda _, key=computed[0]: live.pop(key))
+            peak[0] = max(peak[0], len(live))
+            return result
+        monkeypatch.setattr(PlaintextSignedEvaluator, name, call)
+
+    for name in ('linear_comb', 'pbs_wave', 'pack_bits', 'copy_bit', 'negate_bit'):
+        watch(name)
+    monkeypatch.setattr(PlaintextSignedEvaluator, '_wave_width', lambda self, lanes: 60 // lanes)
+    gc.disable()
+    try:
+        result, = batch.run(product)
+        assert len(live) == 1  # the result
+        assert max(ev.stats['waves']) == 10 and ev.stats['pbs_per_lane'] == 176
+        assert peak[0] <= 100 < 176 < computed[0]
+        del result
+        references = [weakref.ref(batch), weakref.ref(product.data.inputs[-1])]
+        del batch, product
+        assert [r() for r in references] == [None, None]
+    finally:
+        gc.enable()
+
+
+@pytest.mark.parametrize('error,kind', [(MemoryError, MemoryError), (ValueError, RuntimeError)])
+def test_retry_after_a_late_failure(monkeypatch, error, kind):
+    ev = PlaintextSignedEvaluator()
+    a, b = _inputs(ev)
+    batch = ev.batch()
+    outputs = [integer.mul(batch, a, b), integer.lt(batch, a, b)]
+    real, calls = PlaintextSignedEvaluator.pbs_wave, []
+
+    def fail(self, items):
+        calls.append(len(items))
+        if len(calls) == 6:
+            raise error('no memory')
+        return real(self, items)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PlaintextSignedEvaluator, 'pbs_wave', fail)
+        with pytest.raises(kind, match=r"failed in mul, lt \(wave 6 of 8\): no memory"):
+            batch.run(*outputs)
+    product, less = batch.run(*outputs)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(product), X * Y % 256)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(less), X < Y)
+
+
+def test_long_chains_need_no_recursion():
+    ev = PlaintextSignedEvaluator()
+    a, _ = _inputs(ev)
+    batch = ev.batch()
+    x, flag = a, integer.lt(batch, a, 3)
+    for _ in range(3001):
+        x, flag = integer.bitwise_not(batch, x), integer.bitwise_not(batch, flag)
+    x, flag = batch.run(x, flag)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(x), 255 - X)
+    numpy.testing.assert_array_equal(ev.decrypt_bits(flag), X >= 3)

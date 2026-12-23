@@ -378,14 +378,108 @@ def test_gpu_lookup(integer_context_and_keys):
     numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, result), [[-100, 127, 31], [-128, 0, 0]])
 
 
+def _mixed_program(ev, a, b):
+    total = integer_mod.add(ev, a, b)
+    return [total, integer_mod.lt(ev, total, b), integer_mod.mul(ev, a, 11),
+            integer_mod.sum_of(ev, [a, total, b]), integer_mod.minimum(ev, a[:, ::-1], b),
+            integer_mod.concatenate([total, a[:1]]), integer_mod.shift_right(ev, b, 2),
+            integer_mod.add(ev, a, [1, 2, 3]), bitwise_gate(ev, 'xor', a, b, output_encoding='boolean')]
+
+
+def _assert_same_ciphertexts(results, expected):
+    for result, want in zip(results, expected, strict=True):
+        assert (result.encoding, result.l1_norm, result.bit_width, result.signed) == (
+            want.encoding, want.l1_norm, want.bit_width, want.signed)
+        assert result.data == want.data
+
+
+def test_gpu_batch_equals_direct_execution(integer_context_and_keys, monkeypatch):
+    import cupy
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    x, y = numpy.array([[-128, -1, 127], [5, -77, 0]]), numpy.array([[1, 2, 3], [-4, 127, -128]])
+    a, b = (ctx.encrypt_integer(sk, v, 8, signed=True) for v in (x, y))
+    expected = _mixed_program(ev, a, b)
+
+    class NoAllocation(cupy.cuda.memory_hook.MemoryHook):
+        name = 'NoAllocation'
+
+        def malloc_preprocess(self, **kwargs):
+            raise AssertionError('GPU allocation during recording')
+
+    ev.reset_stats()
+    pool = ctx.get_memory_pool_statistics()
+    ctx.wait_current_stream()
+    batch = ev.batch()
+    with NoAllocation():
+        recorded = _mixed_program(batch, a, b)
+    assert cupy.cuda.get_current_stream().done
+    assert ctx.get_memory_pool_statistics() == pool and ev.stats['waves'] == []
+    results = batch.run(*recorded, recorded[0])
+    ctx.wait_current_stream()
+    _assert_same_ciphertexts(results, [*expected, expected[0]])
+    assert not cupy.shares_memory(results[0].data.a, results[-1].data.a)
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, results[0]), (x + y + 128) % 256 - 128)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, results[2]), (x * 11 + 128) % 256 - 128)
+
+    # Groups are split before their inputs are built.
+    monkeypatch.setattr(planner, 'MAX_GATE_LANES', 12)
+    ev.reset_stats()
+    _assert_same_ciphertexts(batch.run(*recorded[:3]), expected[:3])
+    assert max(ev.stats['waves']) == 2
+
+
+def test_gpu_batch_streams_and_retry(integer_context_and_keys, monkeypatch):
+    import cupy
+    ctx, sk, ck = integer_context_and_keys
+    a = ctx.encrypt_integer(sk, [[1, 12, 15]], 4)
+    b = ctx.encrypt_integer(sk, [[15, 7, 15]], 4)
+    first = ctx.make_integer_evaluator(ck)
+    expected = _mixed_program(first, a, b)
+    ctx.wait_current_stream()
+
+    producer, consumer = (cupy.cuda.Stream(non_blocking=True) for _ in range(2))
+    with producer:  # the new evaluator uploads its LUTs behind this product
+        mul_uint(first, a, b)
+        ev = ctx.make_integer_evaluator(ck)
+        batch = ev.batch()
+        recorded = _mixed_program(batch, a, b)
+    with consumer:
+        results = batch.run(*recorded)
+        ctx.wait_current_stream()
+        _assert_same_ciphertexts(results, expected)
+
+    original, calls = integer_mod.bootstrap_lut, []
+
+    def fail_late(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 7:
+            raise MemoryError('injected')
+        return original(*args, **kwargs)
+
+    with producer, monkeypatch.context() as patch:
+        patch.setattr(integer_mod, 'bootstrap_lut', fail_late)
+        with pytest.raises(MemoryError, match=r'failed in .+ \(wave \d+ of \d+\): injected'):
+            batch.run(*recorded)
+    with consumer:
+        results = batch.run(*recorded)
+        ctx.wait_current_stream()
+        _assert_same_ciphertexts(results, expected)
+    ctx.thread.synchronize()
+
+
 def test_closed_context_rejects_evaluator(integer_context_and_keys):
     ctx, sk, ck = integer_context_and_keys
     with veyl_tfhe.Context(thread=ctx.thread) as other:
         ev = other.make_integer_evaluator(ck)
         a = encrypt_signed_uint(other.thread, other.rng, sk, [1], 4)
         expr = ev.linear_comb([(1, a)])
+        batch = ev.batch()
+        total = add_uint(batch, a, a)
     for call in (lambda: add_uint(ev, a, a), lambda: ev.pbs_wave([(expr, 'sign_s')]),
                  lambda: ev.pack_bits([a]), lambda: ev.copy_bit(a), lambda: ev.negate_bit(a),
-                 lambda: ev.trivial_constant(True, (1,))):
+                 lambda: ev.trivial_constant(True, (1,)), ev.batch,
+                 lambda: add_uint(batch, a, a), lambda: batch.run(total)):
         with pytest.raises(RuntimeError, match='closed'):
             call()
