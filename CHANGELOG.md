@@ -1,5 +1,86 @@
 # Release notes
 
+## 0.8.0
+
+### Integers
+
+- Signed integers: `encrypt_integer(..., signed=True)` accepts negative numbers.
+  The ciphertext and its file keep the type, and `decrypt_integer` returns `int64`.
+- `integer.add`, `sub`, `mul`, `lt`, `le`, `eq`, `minimum`, `maximum`, `negative`
+  and `absolute` read the type of the operands. The `*_uint` functions stay and
+  accept unsigned integers only.
+- `integer.sum_of` and `weighted_sum` add encrypted integers along a batch axis or
+  from a list, with public integer weights and an offset. The default result width
+  holds every possible sum. On a GTX 1650 Ti, eight 8-bit integers modulo 256 took
+  168 ms, down from 542 ms with separate additions.
+- `integer.count_ones`, `any_of` and `all_of` reduce encrypted bits.
+- `integer.divide` and `floor_divide` divide by a public positive integer and round
+  as Python does. `integer.lookup` reads a public table at an encrypted index.
+- `integer.cast` changes the width or the type. `shift_left`, `shift_right`,
+  `rotate_left` and `rotate_right` move bits by a public amount. They need no
+  bootstrap.
+- `concatenate` also joins encrypted integers.
+- `evaluator.batch()` records operations and runs them in shared steps. Eight
+  different 8-bit operations took 193 ms instead of 480 ms, and `a + b + c + d`
+  took 110 ms instead of 233 ms. It does not help one operation or large arrays.
+  [When a batch helps](docs/performance.md#different-integer-operations-in-one-batch)
+
+### Compact files
+
+- `compact=True` for `make_key_pair`, `make_cloud_key`, `encrypt` and
+  `encrypt_integer` creates much smaller files. A `balanced-128` cloud key takes
+  33 MB instead of 179 MB, and 256 encrypted bits take 1.2 kB instead of 1 MB. The
+  usual load methods read them. They depend on an additional assumption about
+  public seeds, so read [Compact files and public masks](docs/security.md#compact-files-and-public-masks)
+  first. Both sides need 0.8.0.
+
+### Changed behavior
+
+- `if`, `not`, `and` and `or` on a ciphertext raise `TypeError`. Before, a
+  ciphertext was always true, so `if integer.lt_uint(...)` always took the branch.
+  Use `integer.select` for conditions and `is not None` for `None` checks.
+- NumPy functions such as `numpy.sum` raise `TypeError` for ciphertexts. Before,
+  many returned their input or a wrong value.
+- `RingConfig`, `NegacyclicNTT`, `NegacyclicCuFFTMultiplier` and
+  `negacyclic_convolution_reference` reject coefficients that are not integers or do
+  not fit `int64`. Before, they silently returned wrong products.
+- `from veyl_tfhe import *` imports only the documented names, no longer
+  submodules such as `lwe`.
+- Integer evaluators keep exact totals and the sizes of the last 1024 waves.
+  `stats['waves_dropped']` counts the older ones.
+- Unused internal functions, kernels and the `VEYL_BENCH_WARMUP` setting are gone.
+  Two undocumented methods of `NvidiaTGswNTT` went with them:
+  `blind_rotate_from_mu` and `blind_rotate_from_test_vector`.
+
+### Speed and memory
+
+- The first NAND with a saved key and empty kernel caches took 4.6 seconds on a GTX
+  1650 Ti, down from 6.8. Keys in the older `goldilocks` field compile their kernels
+  at the first gate.
+- Key creation with `api='CPU'` takes about half the time and memory. A
+  `balanced-128` key pair took 0.5 seconds and 187 MiB, down from 1.2 seconds and
+  403 MiB.
+- Saving and loading large keys in memory is about 1.7 times faster, with less
+  memory. A false array size in a file no longer reserves memory.
+- Loading a full key made with `api='CPU'` keeps 234 MiB of GPU memory for
+  `balanced-128`, down from 296 MiB.
+- `Context.wait_current_stream()` waits for the GPU without keeping a CPU core busy.
+
+### Compatibility
+
+- Files of all earlier versions load. Files with signed integers and compact files
+  need 0.8.0; older versions reject them. 0.7.0 reads all other new files. Versions
+  0.5.0 and 0.6.0 with `api='CPU'` load new ciphertexts as read-only.
+
+### Documentation and tools
+
+- Type annotations for editors and type checkers (`py.typed`), and
+  `veyl_tfhe.__version__`.
+- [Recipes](docs/recipes.md): tested short programs for totals, decisions, batches,
+  tables, signed numbers, and a client and server.
+- The noise calculator counts bootstraps from the circuits. `check_noise.py` covers
+  the new integer operations and can run in short parts.
+
 ## 0.7.0
 
 ### Security

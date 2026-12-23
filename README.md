@@ -208,8 +208,15 @@ Keep the decrypted result on the client. Never send it or feedback based on
 it to the evaluator. Authenticate the source of files before loading them.
 See [file handling and evaluator trust](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md#serialized-data).
 
-`encrypt_integer` and `decrypt_integer` also work without a GPU. Both contexts use the same parameters and the same random number generator. For
-the same random numbers they create identical keys and ciphertexts.
+To send much less data, add `compact=True` to `make_key_pair`, `encrypt` or
+`encrypt_integer`. A cloud key then takes 33 MB instead of 179 MB, and 256 encrypted
+bits take 1.2 kB instead of 1 MB. `dumps()` and the load methods stay the same. Compact
+files store a public seed and depend on an
+[additional assumption](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md#compact-files-and-public-masks).
+
+`encrypt_integer` and `decrypt_integer` also work without a GPU. Both contexts use the
+same parameters and random number generator. For the same random numbers they create
+identical keys and ciphertexts.
 
 The CPU is somewhat slower. Median of five runs on a Core i5-10300H and a GTX
 1650 Ti, with `balanced-128`:
