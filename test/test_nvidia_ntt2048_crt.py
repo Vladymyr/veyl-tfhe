@@ -351,16 +351,15 @@ def test_crt28_grouped256_occupancy_guard(crt_dispatch_backend, monkeypatch, blo
     backend._grouped_2048_available = backend._grouped_2048_fused_available = False
     backend._grouped_2048_crt28_available = backend._grouped256_2048_crt28_available = False
     backend._external_product_kernel = SimpleNamespace(
-        blind_rotate_chunk_2048_2x2_grouped='g_classic',
-        blind_rotate_chunk_2048_2x2_grouped_fused='g_fused',
         blind_rotate_chunk_2048_2x2_grouped_fused_crt28='g512_crt28',
         blind_rotate_chunk_2048_2x2_grouped256_fused_crt28='g256_crt28',
     )
     set_attr, occ_query = Mock(return_value=(0,)), Mock(return_value=(0, blocks_per_sm))
     monkeypatch.setattr(tgsw.driver, 'cuFuncSetAttribute', set_attr)
     monkeypatch.setattr(tgsw.driver, 'cuOccupancyMaxActiveBlocksPerMultiprocessor', occ_query)
-    backend._enable_grouped_2048()
+    backend._enable_crt28_2048({})
 
+    assert not backend._grouped_2048_available
     assert backend._grouped_2048_crt28_available and backend._grouped256_2048_crt28_available is expected_ok
     occ_query.assert_called_once_with('g256_crt28', 256, 0)
     assert backend._blind_rotate_variant(17, ntt_field=NTT2048_FIELD_CRT28) == (
@@ -442,6 +441,88 @@ def test_crt28_fallbacks_never_drop_to_goldilocks_and_launch_props(crt_dispatch_
     assert not backend._grouped256_2048_crt28_available and not backend._grouped_2048_crt28_available
     with pytest.raises(RuntimeError, match='CRT28'):
         backend._blind_rotate_variant(9, ntt_field=NTT2048_FIELD_CRT28)
+
+
+@pytest.fixture
+def stub_tgsw_compiler(monkeypatch):
+    """Compile no kernels: a kernel handle is its name. Yields the compiled sources."""
+    from veyl_tfhe.nvidia import tgsw
+
+    sources = []
+    monkeypatch.setattr(tgsw, '_compile_module',
+                        lambda device, arch, source, name: (sources.append(source), (object(), str))[1])
+    tgsw._compile_tgsw_kernels.cache_clear()
+    yield tgsw, sources
+    tgsw._compile_tgsw_kernels.cache_clear()
+
+
+_CRT28_KERNEL, _GOLDILOCKS_KERNEL = (
+    'blind_rotate_2048_2x2_coop2_fused_crt28', 'blind_rotate_chunk_2048_2x2')
+
+
+@pytest.mark.parametrize('optin_kib,crt28_builds,variant,has_crt28,has_goldilocks', [
+    (64, True, '2048', True, False),
+    (64, False, '2048', False, True),
+    (48, True, '2048_48k', False, True),
+])
+def test_first_kernels_follow_device_and_crt28_build(
+        stub_tgsw_compiler, monkeypatch, optin_kib, crt28_builds, variant, has_crt28, has_goldilocks):
+    tgsw, _ = stub_tgsw_compiler
+    if not crt28_builds:
+        def compile_module(device, arch, source, name):
+            if _CRT28_KERNEL in source:
+                raise RuntimeError('no CRT28')
+            return object(), str
+        monkeypatch.setattr(tgsw, '_compile_module', compile_module)
+    attrs = {'MaxThreadsPerBlock': 1024, 'MaxSharedMemoryPerBlock': 48 * 1024,
+             'MaxSharedMemoryPerBlockOptin': optin_kib * 1024}
+    selected, kernels = tgsw._select_tgsw_kernels(
+        0, 'stub', VeylParameters(security_profile='balanced-128').tgsw_params, attrs)
+    assert selected == variant and kernels.decompose_tlwe == 'decompose_tlwe'
+    assert (kernels.blind_rotate_2048_2x2_coop2_fused_crt28 is not None) == has_crt28
+    for name in (_GOLDILOCKS_KERNEL, _GOLDILOCKS_KERNEL + '_48k'):
+        assert getattr(kernels, name) == (name if has_goldilocks else None)
+
+
+def test_goldilocks_load_failure_publishes_nothing_and_retries(stub_tgsw_compiler, crt_dispatch_backend, monkeypatch):
+    tgsw, sources = stub_tgsw_compiler
+    _, backend, _, _ = crt_dispatch_backend
+    initial = tgsw._compile_tgsw_kernels(0, 'stub', 2048, NTT2048_FIELD_CRT28)
+    backend.__dict__.update(
+        ntt=SimpleNamespace(device_id=0, _arch='stub'), _external_product_kernel=initial,
+        _diagnostic_device_attrs={'CooperativeLaunch': 1, 'MultiProcessorCount': 4},
+        _goldilocks_2048_pending=True, _grouped_2048_available=False, _grouped_2048_fused_available=False,
+        _coop_2048_tile_batch=0, _coop_2048_fused_tile_batch=0, _coop_2048_sample_capacity=0,
+        # A rejected launch turned these CRT28 kernels off.
+        _grouped256_2048_crt28_available=False, _coop_2048_crt28_tile_batch=0)
+    monkeypatch.setattr(tgsw.driver, 'cuFuncSetAttribute', Mock(return_value=(0,)))
+
+    compile_module = tgsw._compile_module
+    # One block per SM for the classic kernel, two for the fused one.
+    blocks = {'blind_rotate_2048_2x2_coop2': (0, 1), 'blind_rotate_2048_2x2_coop2_fused': (0, 2)}
+    occupancy = Mock(side_effect=lambda function, *args: blocks[function])
+    monkeypatch.setattr(tgsw.driver, 'cuOccupancyMaxActiveBlocksPerMultiprocessor', occupancy)
+    for failure in ('compile', 'occupancy'):
+        if failure == 'compile':
+            monkeypatch.setattr(tgsw, '_compile_module', Mock(side_effect=RuntimeError('compile')))
+        else:
+            monkeypatch.setattr(tgsw, '_compile_module', compile_module)
+            occupancy.side_effect = _driver.CudaDriverError(999, 'cuOccupancyMaxActiveBlocksPerMultiprocessor')
+        with pytest.raises(RuntimeError):
+            backend._load_goldilocks_2048()
+        assert backend._external_product_kernel is initial and backend._goldilocks_2048_pending
+        assert not backend._grouped_2048_available and backend._coop_2048_fused_tile_batch == 0
+
+    occupancy.side_effect = lambda function, *args: blocks[function]
+    for _ in range(2):
+        backend._load_goldilocks_2048()
+    kernels = backend._external_product_kernel
+    assert len(sources) == 2 and _CRT28_KERNEL not in sources[1]
+    assert kernels.blind_rotate_chunk_2048_2x2 and kernels.decompose_tlwe is initial.decompose_tlwe
+    assert kernels.blind_rotate_2048_2x2_coop2_fused_crt28 == _CRT28_KERNEL
+    assert backend._grouped_2048_available and backend._grouped_2048_fused_available
+    assert (backend._coop_2048_tile_batch, backend._coop_2048_fused_tile_batch) == (2, 4)
+    assert not backend._grouped256_2048_crt28_available and backend._coop_2048_crt28_tile_batch == 0
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +695,7 @@ def test_gpu_goldilocks_and_crt28_failure_isolation(monkeypatch):
 
     params = VeylParameters(security_profile='balanced-128')
     backend = _nvidia_tgsw_backend(params.tgsw_params, device_id=0)
+    backend._load_goldilocks_2048()
     if backend.diagnostics()['grouped_2048_crt28_available']:
         crt28_batch, g256_avail = backend._coop_2048_crt28_tile_batch, backend._grouped256_2048_crt28_available
         saved = {name: getattr(backend, name) for name in (
@@ -699,3 +781,132 @@ def test_gpu_crt28_interleaved_coop2_and_grouped256(monkeypatch):
             numpy.testing.assert_array_equal(out.get(), reference[:len(out)])
     finally:
         backend.close()
+
+
+def _rotation_keys(monkeypatch, backend, raw):
+    """Return the serialized Goldilocks and CRT28 transforms of ``raw``."""
+    records = {}
+    for field in (NTT2048_FIELD_GOLDILOCKS, NTT2048_FIELD_CRT28):
+        monkeypatch.setenv(NTT2048_FIELD_ENV, field)
+        buf = io.BytesIO()
+        backend.transform_samples(raw).dump(buf)
+        records[field] = buf.getvalue()
+    monkeypatch.delenv(NTT2048_FIELD_ENV)
+    return records
+
+
+@pytest.mark.gpu
+def test_gpu_goldilocks_kernels_load_once_on_first_use(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    import cupy
+    from veyl_tfhe.nvidia import decompose_tlwe_samples, tgsw
+
+    params = VeylParameters(security_profile='balanced-128').tgsw_params
+    rng = numpy.random.default_rng(80801)
+    batch, steps, threads = 2, 3, 4
+    raw = rng.integers(-(1 << 31), 1 << 31, (steps, 2, 2, 2, 2048), dtype=numpy.int32)
+    accum = rng.integers(-(1 << 31), 1 << 31, (batch, 2, 2048), dtype=numpy.int32)
+    powers = rng.integers(0, 4096, (batch, steps), dtype=numpy.int32)
+    monkeypatch.setenv('VEYL_NVIDIA_COOP_2048', '1')
+    real_compile, built, broken = tgsw._compile_module, [], [False]
+
+    def compile_module(device, arch, source, name):
+        if broken[0]:
+            raise RuntimeError('mocked compile failure')
+        built.append('crt28' if _CRT28_KERNEL in source else 'goldilocks')
+        return real_compile(device, arch, source, name)
+
+    monkeypatch.setattr(tgsw, '_compile_module', compile_module)
+    tgsw._compile_tgsw_kernels.cache_clear()
+    backend = tgsw.NvidiaTGswNTT(params)
+    try:
+        keys = {field: tgsw.NvidiaTransformedTGswSampleArray.load(io.BytesIO(record))
+                for field, record in _rotation_keys(monkeypatch, backend, raw).items()}
+        goldilocks = keys[NTT2048_FIELD_GOLDILOCKS]
+        # Without a cooperative CRT28 launch, the cached workspace has no exchange buffers.
+        backend._coop_2048_crt28_tile_batch = 0
+        expected = backend.blind_rotate(accum.copy(), keys[NTT2048_FIELD_CRT28], powers)
+        decompose_tlwe_samples(params, cupy.asarray(accum))
+        assert built == ['crt28'] and backend._external_product_kernel.blind_rotate_chunk_2048_2x2 is None
+
+        broken[0] = True
+        with pytest.raises(RuntimeError, match='mocked compile failure'):
+            backend.blind_rotate(accum.copy(), goldilocks, powers)
+        numpy.testing.assert_array_equal(
+            backend.blind_rotate(accum.copy(), keys[NTT2048_FIELD_CRT28], powers), expected)
+        broken[0] = False
+
+        # The main thread uses the stream of the cached CRT28 workspace.
+        start = Barrier(threads + 1)
+
+        def rotate():
+            start.wait(10)
+            return backend.blind_rotate(accum.copy(), goldilocks, powers)
+
+        with ThreadPoolExecutor(threads) as executor:
+            jobs = [executor.submit(rotate) for _ in range(threads)]
+            outputs = [rotate(), *(job.result() for job in jobs)]
+        for output in outputs:
+            numpy.testing.assert_array_equal(output, expected)
+        assert built == ['crt28', 'goldilocks'] and backend._coop_2048_crt28_tile_batch == 0
+        backend.blind_rotate(accum.copy(), goldilocks, powers)
+        assert backend._last_blind_rotate_variant == backend._blind_rotate_variant(batch)
+    finally:
+        backend.close()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('order', [(NTT2048_FIELD_GOLDILOCKS, NTT2048_FIELD_CRT28),
+                                   (NTT2048_FIELD_CRT28, NTT2048_FIELD_GOLDILOCKS)])
+def test_gpu_loaded_keys_of_both_fields_rotate_in_any_order(monkeypatch, order):
+    from veyl_tfhe.nvidia import tgsw
+
+    params = VeylParameters(security_profile='balanced-128').tgsw_params
+    rng = numpy.random.default_rng(80802)
+    raw = rng.integers(-(1 << 31), 1 << 31, (2, 2, 2, 2, 2048), dtype=numpy.int32)
+    accum = rng.integers(-(1 << 31), 1 << 31, (1, 2, 2048), dtype=numpy.int32)
+    powers = rng.integers(0, 4096, (1, 2), dtype=numpy.int32)
+    diff = numpy.empty_like(accum[0])
+    expected = accum[0].copy()
+    for row, power in zip(raw, powers[0]):
+        for poly in range(2):
+            diff[poly] = numpy.roll(numpy.concatenate([expected[poly], -expected[poly]]), power)[:2048]
+        expected += crt28_external_product_cpu(diff - expected, crt28_transform_poly_cpu(row), params)
+    backend = tgsw.NvidiaTGswNTT(params)
+    try:
+        records = _rotation_keys(monkeypatch, backend, raw)
+        for field in order:
+            key = tgsw.NvidiaTransformedTGswSampleArray.load(io.BytesIO(records[field]))
+            assert key.ntt_field == field
+            numpy.testing.assert_array_equal(backend.blind_rotate(accum.copy(), key, powers)[0], expected)
+            assert backend._last_blind_rotate_variant.endswith('_crt28') == (field == NTT2048_FIELD_CRT28)
+    finally:
+        backend.close()
+
+
+@pytest.mark.gpu
+def test_gpu_48k_backend_loads_goldilocks_at_start(monkeypatch):
+    from veyl_tfhe.nvidia import tgsw
+
+    params = VeylParameters(security_profile='balanced-128').tgsw_params
+    rng = numpy.random.default_rng(80803)
+    raw = rng.integers(-(1 << 31), 1 << 31, (3, 2, 2, 2, 2048), dtype=numpy.int32)
+    accum = rng.integers(-(1 << 31), 1 << 31, (2, 2, 2048), dtype=numpy.int32)
+    powers = rng.integers(0, 4096, (2, 3), dtype=numpy.int32)
+    outputs = []
+    for variant in ('2048', '2048_48k'):
+        monkeypatch.setattr(tgsw, 'monolithic_variant', lambda *args: variant)
+        backend = tgsw.NvidiaTGswNTT(params)
+        try:
+            if variant == '2048_48k':
+                assert backend._external_product_kernel.blind_rotate_chunk_2048_2x2_48k is not None
+                assert not backend._goldilocks_2048_pending
+            key = backend.transform_samples(raw, return_device=True)
+            assert key.ntt_field == (NTT2048_FIELD_CRT28 if variant == '2048' else NTT2048_FIELD_GOLDILOCKS)
+            outputs.append(backend.blind_rotate(accum.copy(), key, powers))
+            assert variant == '2048' or backend._last_blind_rotate_variant == '2048_48k'
+        finally:
+            backend.close()
+    numpy.testing.assert_array_equal(outputs[1], outputs[0])

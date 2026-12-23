@@ -43,7 +43,9 @@ file:
 
 The backend compiles only the kernels of its degree, and compiles the gate
 primitives at the same time on a second CPU core. A process that uses two
-degrees compiles two modules.
+degrees compiles two modules. At degree 2048, the first gate of a key in the
+`goldilocks` field compiles the rotations of that field. Keys in the default
+`crt28` field do not need them.
 
 Conditions: GTX 1650 Ti, driver 595.99.02, 2026-12-22, source `f749ddf` with the
 0.7.0 working changes. Each value is one run. CPU temperature changes them by

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from functools import lru_cache, wraps
 import logging
 import math
@@ -3947,11 +3947,13 @@ def _shared_ntt_8192_fused_device_tables(device_id: int):
         ))
 
 
-def _tgsw_module_source(degree: int | None = None, *, include_crt28: bool = True) -> str:
+def _tgsw_module_source(degree: int | None = None, *, include_crt28: bool = True,
+                        include_goldilocks: bool = True) -> str:
     """Source of the kernels for one ring degree, or for all degrees with ``None``."""
     include_crt28 = include_crt28 and degree in (None, 2048)
+    selected = (degree or 0) if include_goldilocks else -1
     return (
-        f'#define VEYL_HAS_DEGREE(n) ({degree or 0} == 0 || {degree or 0} == (n))\n'
+        f'#define VEYL_HAS_DEGREE(n) ({selected} == 0 || {selected} == (n))\n'
         + GOLDILOCKS_PRELUDE
         + NTT2048_CORE_SOURCE
         + (NTT2048_CRT28_CORE_SOURCE if include_crt28 else '')
@@ -3965,25 +3967,30 @@ def _tgsw_module_source(degree: int | None = None, *, include_crt28: bool = True
 
 
 @cached_kernel_compiler
-def _compile_tgsw_kernels(device_id: int, arch: str, degree: int | None = None):
-    def build(include_crt28):
+def _compile_tgsw_kernels(device_id: int, arch: str, degree: int | None = None,
+                          field_2048: str | None = None):
+    """``field_2048`` limits a degree-2048 module to the rotations of one NTT field."""
+    def build(include_crt28, include_goldilocks):
         return _compile_module(
-            device_id, arch, _tgsw_module_source(degree, include_crt28=include_crt28),
-            'veyl_tgsw_external_product.cu')
+            device_id, arch, _tgsw_module_source(
+                degree, include_crt28=include_crt28, include_goldilocks=include_goldilocks),
+            'veyl_tgsw_goldilocks_2048.cu' if field_2048 == NTT2048_FIELD_GOLDILOCKS
+            else 'veyl_tgsw_external_product.cu')
 
     # CRT28 kernels are optional: without them, keys fall back to Goldilocks.
-    include_crt28 = degree in (None, 2048)
+    include_crt28 = degree in (None, 2048) and field_2048 != NTT2048_FIELD_GOLDILOCKS
+    include_goldilocks = field_2048 != NTT2048_FIELD_CRT28
     try:
-        module, load = build(include_crt28)
+        module, load = build(include_crt28, include_goldilocks)
     except Exception as error:
         if not include_crt28:
             raise
         _log_nvidia(logging.WARNING, 'CRT28 kernels unavailable: %s', error)
-        include_crt28 = False
-        module, load = build(False)
+        include_crt28, include_goldilocks = False, True
+        module, load = build(include_crt28, include_goldilocks)
 
     def load_for(kernel_degree, name):
-        return load(name) if degree in (None, kernel_degree) else None
+        return load(name) if include_goldilocks and degree in (None, kernel_degree) else None
 
     def optional(name):
         if not include_crt28:
@@ -4026,6 +4033,21 @@ def _compile_tgsw_kernels(device_id: int, arch: str, degree: int | None = None):
         blind_rotate_4096_3x2_coop16_fused=load_for(4096, 'blind_rotate_4096_3x2_coop16_fused'),
         blind_rotate_8192_3x2_coop16_fused=load_for(8192, 'blind_rotate_8192_3x2_coop16_fused'),
         )
+
+
+def _select_tgsw_kernels(device_id: int, arch: str, params: 'TGswParams', device_attrs):
+    """Return the rotation variant for ``params`` and the kernels to load first."""
+    tlwe_params = params.tlwe_params
+    degree = tlwe_params.polynomial_degree
+    variant = monolithic_variant(
+        degree, tlwe_params.mask_size + 1, params.decomp_length, device_attrs)
+    # Only the 64 KiB variant has CRT28 rotations. The backend adds the Goldilocks
+    # rotations to it when a key needs them.
+    field_2048 = None
+    if degree == 2048:
+        field_2048 = (
+            NTT2048_FIELD_GOLDILOCKS if variant == '2048_48k' else NTT2048_FIELD_CRT28)
+    return variant, _compile_tgsw_kernels(device_id, arch, degree, field_2048)
 
 
 def _get_array_module(array):
@@ -4078,10 +4100,9 @@ def decompose_tlwe_samples(params: 'TGswParams', accum, *, out=None):
             result = cupy.asarray(out, dtype=cupy.int32)
             result = cupy.ascontiguousarray(result).reshape(
                 batch_len, output_polynomials, decomp_length, polynomial_degree)
-        kernels = _compile_tgsw_kernels(
-            cupy.cuda.runtime.getDevice(),
-            f'compute_{cupy.cuda.Device().compute_capability[0]}{cupy.cuda.Device().compute_capability[1]}',
-            polynomial_degree)
+        device = cupy.cuda.Device()
+        _, kernels = _select_tgsw_kernels(
+            device.id, f'compute_{device.compute_capability}', params, device.attributes)
         stream_ptr = int(cupy.cuda.get_current_stream().ptr)
 
         _launch_1d(
@@ -4402,15 +4423,15 @@ class NvidiaTGswNTT:
         self._device_id = self.ntt.device_id
         self._closed = False
         self._close_lock = Lock()
+        device_attrs = cupy.cuda.Device(self.ntt.device_id).attributes
         # The first gate needs the primitives too. Compile both modules at the same time.
         # A failure there is not cached: the first use compiles again and raises it.
         with ThreadPoolExecutor(1) as executor:
             executor.submit(_compile_primitives, self.ntt.device_id, self.ntt._arch)
-            self._external_product_kernel = _compile_tgsw_kernels(
-                self.ntt.device_id, self.ntt._arch, self.ring.degree)
+            self._monolithic_blind_rotate_variant, self._external_product_kernel = (
+                _select_tgsw_kernels(self.ntt.device_id, self.ntt._arch, params, device_attrs))
         self._use_specialized_accumulate = (
             self.params.tlwe_params.mask_size + 1 == 2 and self.params.decomp_length == 2)
-        device_attrs = cupy.cuda.Device(self.ntt.device_id).attributes
         self._diagnostic_device_attrs = {
             'MaxThreadsPerBlock': int(device_attrs.get('MaxThreadsPerBlock', 0)),
             'MaxSharedMemoryPerBlock': int(device_attrs.get('MaxSharedMemoryPerBlock', 0)),
@@ -4431,6 +4452,7 @@ class NvidiaTGswNTT:
         self._coop_1024_fused_tile_batch = 0
         self._coop_1024_sm_count = 0
         self._shared_ntt_1024_fused_tables = None
+        self._goldilocks_2048_pending = False
         self._grouped_2048_available = False
         self._grouped_2048_fused_available = False
         self._grouped_2048_crt28_available = False
@@ -4453,8 +4475,6 @@ class NvidiaTGswNTT:
         self._last_blind_rotate_variant = None
         self._last_blind_rotate_mode = None
         self._last_blind_rotate_fallback = False
-        self._monolithic_blind_rotate_variant = monolithic_variant(
-            self.ring.degree, tlwe_params.mask_size + 1, params.decomp_length, device_attrs)
         self._use_monolithic_blind_rotate = self._monolithic_blind_rotate_variant is not None
         if self._monolithic_blind_rotate_variant == '1024':
             self._shared_ntt_tables = _shared_ntt_1024_device_tables(self.ntt.device_id)
@@ -4469,12 +4489,16 @@ class NvidiaTGswNTT:
                 self.ntt.device_id)
             self._shared_ntt_2048_crt28_tables = _shared_ntt_2048_crt28_device_tables(
                 self.ntt.device_id)
+            self._goldilocks_2048_pending = True
+            self._enable_crt28_2048(device_attrs)
             try:
-                self._configure_2048_function(
-                    self._external_product_kernel.blind_rotate_chunk_2048_2x2)
-            except Exception as error:
-                if isinstance(error, CudaDriverError) and error.code not in (1, 701, 801):
+                if (not self._grouped_2048_crt28_available
+                        or self._external_product_kernel.transform_tgsw_2048_crt28 is None):
+                    self._load_goldilocks_2048()
+            except CudaDriverError as error:
+                if error.code not in (1, 701, 801):
                     raise
+                self._goldilocks_2048_pending = False
                 _log_nvidia(
                     logging.WARNING,
                     "Disabling 2048 monolithic kernel after cuFuncSetAttribute failure",
@@ -4484,8 +4508,6 @@ class NvidiaTGswNTT:
                 self._shared_ntt_tables = None
                 self._shared_ntt_2048_fused_tables = None
                 self._shared_ntt_2048_crt28_tables = None
-            if self._use_monolithic_blind_rotate:
-                self._enable_grouped_2048()
         elif self._monolithic_blind_rotate_variant == '2048_48k':
             self._shared_ntt_tables = _shared_ntt_2048_device_tables(self.ntt.device_id)
         elif self._monolithic_blind_rotate_variant == '4096':
@@ -4553,9 +4575,6 @@ class NvidiaTGswNTT:
                         exc_info=True)
                     self._coop_1024_fused_tile_batch = 0
 
-        if self._grouped_2048_available and device_attrs.get('CooperativeLaunch', 0) >= 1:
-            self._enable_coop_2048(device_attrs)
-
         if not self._use_monolithic_blind_rotate and self.ring.degree in (4096, 8192):
             self._enable_fused_large_ntt(device_attrs)
             if self._fused_large_ntt_available:
@@ -4607,6 +4626,49 @@ class NvidiaTGswNTT:
         self._grouped_2048_failures += 1
         _log_nvidia(logging.WARNING, 'Disabling grouped 2048 blind rotation: %s', reason)
 
+    def _load_key_rotations(self, bootstrap_key, batch_len):
+        # The load can change the cooperative limits: call this before choosing a workspace.
+        if (getattr(self, '_goldilocks_2048_pending', False) and batch_len
+                and bootstrap_key.ntt_field == NTT2048_FIELD_GOLDILOCKS):
+            self._load_goldilocks_2048()
+
+    def _load_goldilocks_2048(self):
+        """Load the Goldilocks rotations once. The caller holds the workspace lock."""
+        if not self._goldilocks_2048_pending:
+            return
+        previous = kernels = self._external_product_kernel
+        if kernels.blind_rotate_chunk_2048_2x2 is None:
+            added = _compile_tgsw_kernels(
+                self.ntt.device_id, self.ntt._arch, 2048, NTT2048_FIELD_GOLDILOCKS)
+            kernels = replace(
+                kernels, module=(kernels.module, added.module),
+                **{item.name: getattr(added, item.name) for item in fields(kernels)
+                   if getattr(kernels, item.name) is None})
+        self._configure_2048_function(kernels.blind_rotate_chunk_2048_2x2)
+        self._external_product_kernel = kernels
+        try:
+            self._enable_grouped_2048()
+            if (self._grouped_2048_available
+                    and self._diagnostic_device_attrs['CooperativeLaunch'] >= 1):
+                self._enable_coop_2048(self._diagnostic_device_attrs)
+        except BaseException:
+            # The next Goldilocks rotation tries again.
+            self._external_product_kernel = previous
+            self._grouped_2048_available = self._grouped_2048_fused_available = False
+            self._coop_2048_tile_batch = self._coop_2048_fused_tile_batch = 0
+            raise
+        self._goldilocks_2048_pending = False
+        # A workspace of a CRT28 key has no exchange buffers if only the Goldilocks
+        # kernels can run its batch cooperatively.
+        capacity = max(self._coop_2048_tile_batch, self._coop_2048_fused_tile_batch)
+        for group in tuple(getattr(self, '_workspace_group_order', ())):
+            blind, owner, batch_len, power_count = group
+            workspace = self._blind_rotate_workspace_cache.get((owner, batch_len, power_count, 0))
+            if (blind and batch_len <= capacity and workspace is not None
+                    and workspace.coop_exchange_u64 is None):
+                self._workspace_group_order.remove(group)
+                self._evict_workspace_group(group)
+
     def _enable_grouped_2048(self):
         try:
             self._configure_2048_function(
@@ -4617,23 +4679,34 @@ class NvidiaTGswNTT:
                 raise
             self._disable_grouped_2048('function attribute setup failed')
             return
-        for fn_name, flag_attr in (
-                ('blind_rotate_chunk_2048_2x2_grouped_fused', '_grouped_2048_fused_available'),
-                ('blind_rotate_chunk_2048_2x2_grouped_fused_crt28', '_grouped_2048_crt28_available')):
-            fused_fn = getattr(self._external_product_kernel, fn_name, None)
-            if fused_fn is not None:
-                try:
-                    self._configure_2048_function(fused_fn)
-                    setattr(self, flag_attr, True)
-                except Exception as error:
-                    if isinstance(error, CudaDriverError) and error.code not in (1, 701, 801):
-                        raise
-                    setattr(self, flag_attr, False)
+        self._grouped_2048_fused_available = self._configure_optional_2048(
+            'blind_rotate_chunk_2048_2x2_grouped_fused')
+
+    def _configure_optional_2048(self, name):
+        function = getattr(self._external_product_kernel, name, None)
+        if function is None:
+            return False
+        try:
+            self._configure_2048_function(function)
+        except Exception as error:
+            if isinstance(error, CudaDriverError) and error.code not in (1, 701, 801):
+                raise
+            return False
+        return True
+
+    def _enable_crt28_2048(self, device_attrs):
+        self._grouped_2048_crt28_available = self._configure_optional_2048(
+            'blind_rotate_chunk_2048_2x2_grouped_fused_crt28')
+        if not self._grouped_2048_crt28_available:
+            return
+        if device_attrs.get('CooperativeLaunch', 0) >= 1:
+            self._coop_2048_crt28_tile_batch = self._fused_coop_2048_tile(
+                'blind_rotate_2048_2x2_coop2_fused_crt28', device_attrs)
         grouped256_fn = getattr(
             self._external_product_kernel,
             'blind_rotate_chunk_2048_2x2_grouped256_fused_crt28',
             None)
-        if getattr(self, '_grouped_2048_crt28_available', False) and grouped256_fn is not None:
+        if grouped256_fn is not None:
             try:
                 _check_cuda(
                     driver.cuFuncSetAttribute(
@@ -4666,23 +4739,24 @@ class NvidiaTGswNTT:
                 raise
             self._disable_coop_2048(str(error))
             return
-        sms = int(device_attrs.get('MultiProcessorCount', 0))
-        for fn_name, tile_attr in (
-                ('blind_rotate_2048_2x2_coop2_fused', '_coop_2048_fused_tile_batch'),
-                ('blind_rotate_2048_2x2_coop2_fused_crt28', '_coop_2048_crt28_tile_batch')):
-            fn = getattr(self._external_product_kernel, fn_name, None)
-            if fn is None:
-                continue
-            try:
-                result = driver.cuOccupancyMaxActiveBlocksPerMultiprocessor(
-                    fn, _COOP_2048_BLOCK_SIZE, 0)
-                _check_cuda(result, 'cuOccupancyMaxActiveBlocksPerMultiprocessor')
-                cap = int(result[1]) * sms // _COOP_2048_BLOCKS_PER_SAMPLE
-                setattr(self, tile_attr, min(cap, _COOP_2048_MAX_BATCH))
-            except Exception as error:
-                if isinstance(error, CudaDriverError) and error.code not in (1, 2, 701, 801):
-                    raise
-                setattr(self, tile_attr, 0)
+        self._coop_2048_fused_tile_batch = self._fused_coop_2048_tile(
+            'blind_rotate_2048_2x2_coop2_fused', device_attrs)
+
+    def _fused_coop_2048_tile(self, name, device_attrs):
+        function = getattr(self._external_product_kernel, name, None)
+        if function is None:
+            return 0
+        try:
+            result = driver.cuOccupancyMaxActiveBlocksPerMultiprocessor(
+                function, _COOP_2048_BLOCK_SIZE, 0)
+            _check_cuda(result, 'cuOccupancyMaxActiveBlocksPerMultiprocessor')
+        except Exception as error:
+            if isinstance(error, CudaDriverError) and error.code not in (1, 2, 701, 801):
+                raise
+            return 0
+        capacity = (int(result[1]) * int(device_attrs.get('MultiProcessorCount', 0))
+                    // _COOP_2048_BLOCKS_PER_SAMPLE)
+        return min(capacity, _COOP_2048_MAX_BATCH)
 
     def _disable_coop_2048(self, reason):
         self._coop_2048_tile_batch = 0
@@ -6852,6 +6926,7 @@ class NvidiaTGswNTT:
             return accum_arr if return_device else cupy.asnumpy(accum_arr)
         with self._workspace_lock:
             with self._workspace_submission(self._use_monolithic_blind_rotate, batch_len, steps):
+                self._load_key_rotations(bootstrap_key, batch_len)
                 workspace_factory = (
                     self._blind_rotate_workspace
                     if self._use_monolithic_blind_rotate
@@ -6959,6 +7034,7 @@ class NvidiaTGswNTT:
 
         with self._workspace_lock:
             with self._workspace_submission(self._use_monolithic_blind_rotate, batch_len, steps):
+                self._load_key_rotations(bootstrap_key, batch_len)
                 workspace_factory = (
                     self._blind_rotate_workspace_on_device
                     if self._use_monolithic_blind_rotate
@@ -7046,6 +7122,7 @@ class NvidiaTGswNTT:
 
         with self._workspace_lock:
             with self._workspace_submission(self._use_monolithic_blind_rotate, batch_len, steps):
+                self._load_key_rotations(bootstrap_key, batch_len)
                 workspace_factory = (
                     self._blind_rotate_workspace_on_device
                     if self._use_monolithic_blind_rotate

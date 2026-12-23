@@ -48,8 +48,10 @@ def test_offline_compile(tgsw_ptx):
     assert b'.entry transform_tgsw_2048_crt28(' not in fallback
 
 
-@pytest.mark.parametrize('degree', [512, 1024, 2048, 4096, 8192])
-def test_backend_module_holds_only_the_kernels_of_its_degree(monkeypatch, degree):
+@pytest.mark.parametrize('degree,field,count', [
+    (512, None, 4), (1024, None, 8), (2048, None, 14), (2048, 'crt28', 8), (2048, 'goldilocks', 10),
+    (4096, None, 8), (8192, None, 7)])
+def test_backend_module_holds_only_the_kernels_of_its_degree(monkeypatch, degree, field, count):
     from veyl_tfhe.nvidia import tgsw
 
     entries, loaded = set(), set()
@@ -62,12 +64,13 @@ def test_backend_module_holds_only_the_kernels_of_its_degree(monkeypatch, degree
     build = tgsw._compile_tgsw_kernels
     build.cache_clear()
     try:
-        build(0, 'offline', degree)
+        build(0, 'offline', degree, field)
     finally:
         build.cache_clear()
     assert loaded == {name for name in entries if not name.startswith(('cache_nonce', 'test_'))}
     assert {int(size) for name in loaded for size in re.findall(r'1024|2048|4096|8192', name)} <= {degree}
-    assert len(loaded) == {512: 4, 1024: 8, 2048: 14, 4096: 8, 8192: 7}[degree]
+    assert len(loaded) == count
+    assert any('crt28' in name for name in loaded) == (degree == 2048 and field != 'goldilocks')
 
 
 @pytest.fixture(scope='module')

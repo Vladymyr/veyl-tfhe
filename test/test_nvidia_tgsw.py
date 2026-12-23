@@ -191,6 +191,7 @@ def _grouped_rotation_case(monkeypatch, *, batch, steps, seed, profile=None, chu
     monkeypatch.setenv('VEYL_NVIDIA_FUSED_2048', '0')
     backend = NvidiaTGswNTT(VeylParameters(tlwe_polynomial_degree=2048, security_profile=profile).tgsw_params)
     try:
+        backend._load_goldilocks_2048()
         if not backend._grouped_2048_available:
             pytest.skip('Grouped degree-2048 kernel is not available')
         backend._monolithic_chunk_size = chunk
@@ -272,6 +273,7 @@ def _coop_2048_rotation_case(monkeypatch, *, batch, steps, seed, stress_kernel=N
     monkeypatch.setenv('VEYL_NVIDIA_FUSED_2048', '0')
     backend = NvidiaTGswNTT(VeylParameters(security_profile='conservative-128').tgsw_params)
     try:
+        backend._load_goldilocks_2048()
         if backend._coop_2048_tile_batch < batch:
             pytest.skip('Cooperative degree-2048 capacity is below this batch')
         if stress_kernel is not None:
@@ -336,6 +338,7 @@ def test_fused_monolithic_exact_accumulator(monkeypatch, degree, batch, steps, c
               else VeylParameters(security_profile=None, tlwe_polynomial_degree=1024)).tgsw_params
     backend = NvidiaTGswNTT(params)
     try:
+        backend._load_goldilocks_2048()
         avail = backend._grouped_2048_fused_available if degree == 2048 else backend._chunk_1024_fused_available
         if not avail:
             pytest.skip(f'Fused degree-{degree} kernel is not available')
@@ -441,6 +444,8 @@ def test_supported_device_uses_fast_paths(monkeypatch, options, field, disabled,
         monkeypatch.setenv(disabled, '0')
     backend = NvidiaTGswNTT(VeylParameters(**{'security_profile': None, **options}).tgsw_params)
     try:
+        if field == 'goldilocks':
+            backend._load_goldilocks_2048()
         # Each multiprocessor holds at least one block of the kernels that use two blocks per sample.
         batch = min(8, attrs['MultiProcessorCount'] // 2) if 'coop2' in small else 1
         assert [backend._blind_rotate_variant(size, ntt_field=field) for size in (1, batch, 10_000)] == [

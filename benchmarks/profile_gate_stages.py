@@ -240,6 +240,10 @@ def static_attributes(backend, params, device_id):
     for owner, name, explicit_function, threads, dynamic_bytes in kernels:
         if owner is bundle and f"_{degree}_" not in name:
             continue
+        # A CRT28 key does not load the Goldilocks rotations.
+        if (owner is bundle and getattr(backend, "_goldilocks_2048_pending", False)
+                and not name.endswith("_crt28")):
+            continue
         record = {"block_threads": threads, "dynamic_shared_bytes": dynamic_bytes,
                   "handle_source": "backend._external_product_kernel" if owner is bundle
                   else "_primitives_for_device(device_id)._kernels", "errors": {}}

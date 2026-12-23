@@ -49,7 +49,7 @@ def test_cuda_balanced_profile_dispatch(monkeypatch):
         secret, cloud = ctx.make_key_pair(security_profile='balanced-128')
         vm = ctx.make_virtual_machine(cloud)
         backend = _nvidia_tgsw_backend(cloud.bootstrap_key.tgsw.params, device_id=ctx.thread.device_id)
-        if backend.diagnostics()['coop_2048_tile_batch'] < 4:
+        if backend.diagnostics()['coop_2048_crt28_tile_batch'] < 4:
             pytest.skip('Device occupancy does not support cooperative batch four')
         for batch in (1, 4, 32):
             lhs = numpy.resize([False, False, True, True], batch)
@@ -162,6 +162,7 @@ def test_cuda_classic_2048_grouped_and_coop_fallbacks(monkeypatch):
         secret, cloud = ctx.make_key_pair(security_profile='conservative-128')
         vm = ctx.make_virtual_machine(cloud)
         backend = _nvidia_tgsw_backend(cloud.bootstrap_key.tgsw.params, device_id=ctx.thread.device_id)
+        backend._load_goldilocks_2048()
         if not backend._grouped_2048_available:
             pytest.skip('Grouped degree-2048 kernel is not available')
         monkeypatch.setattr(backend, '_coop_2048_tile_batch', backend._coop_2048_tile_batch)
