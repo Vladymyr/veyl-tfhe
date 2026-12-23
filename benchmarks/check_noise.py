@@ -324,6 +324,7 @@ def _check_circuit(ctx, secret_key, cloud_key, operands, circuit, expected):
 
     def pbs_wave(items):
         results = submit(items)
+        ctx.wait_current_stream()  # Decryption waits with a busy CPU core, which heats a laptop.
         for (expr, lut), result in zip(items, results):
             centers, l1_norm, radius, exact_lut, output = next(trace)
             if (expr.l1_norm, lut) != (l1_norm, exact_lut):
