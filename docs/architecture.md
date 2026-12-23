@@ -13,8 +13,8 @@ bootstrapping. The CUDA backend uses CuPy arrays and compiled kernels.
 
 `Context` selects a device and provides key creation, encryption, and decryption.
 With `api='CPU'` it uses a `CpuThread` and keeps all arrays in NumPy. Both backends
-run the same key generation and encryption code. The only separate part is the
-product with the ring key. A cloud key made on the CPU stores `int32` torus
+run the same key generation and encryption code. The separate parts are the
+product with the ring key and the bodies of the key-switch key. A cloud key made on the CPU stores `int32` torus
 coefficients, and `VeylCloudKey.load` transforms them on the GPU.
 It creates a `VirtualMachine` from a cloud key.
 The VM dispatches `gate_*` calls to [`gates.py`](../veyl_tfhe/gates.py).

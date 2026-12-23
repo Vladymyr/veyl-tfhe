@@ -7,10 +7,10 @@ import math
 import numpy
 import random
 
-from concurrent.futures import ThreadPoolExecutor
-from os import cpu_count, urandom
+from os import urandom
 
 from .numeric_functions import Torus32, Int32
+from .utils import run_in_threads
 
 
 # Used to generate uniform floats.
@@ -22,6 +22,7 @@ RECIP_BPF = 2**(-BPF)
 
 
 _RANDOM_CHUNK_BYTES = 4 * 1024**2
+_GAUSS_CHUNK = 2**15  # Fits the CPU cache. Even, because samples come in pairs.
 
 
 def _random_bytes(size):
@@ -34,10 +35,7 @@ def _random_bytes(size):
         stop = min(start + _RANDOM_CHUNK_BYTES, size)
         result[start:stop] = numpy.frombuffer(urandom(stop - start), numpy.uint8)
 
-    # The system call releases the interpreter lock.
-    with ThreadPoolExecutor(min(4, cpu_count() or 1)) as executor:
-        for _ in executor.map(fill, range(0, size, _RANDOM_CHUNK_BYTES)):
-            pass  # Raises the error of a failed chunk.
+    run_in_threads(fill, range(0, size, _RANDOM_CHUNK_BYTES))
     return result
 
 
@@ -128,12 +126,28 @@ class SecureRNG:
 # Gaussian sample centered in message, with standard deviation sigma
 def _rand_gaussian_torus32(rng, message: Torus32, sigma: float, shape, centered=False):
     # Attention: all the implementation will use the stdev instead of the gaussian fourier param
+    # Only SecureRNG has no state, so its samples do not depend on the chunks and their order.
+    if type(rng) is SecureRNG and not centered and math.prod(shape) > _GAUSS_CHUNK:
+        result = numpy.empty(math.prod(shape), Torus32)
+
+        def fill(start):
+            chunk = result[start:start + _GAUSS_CHUNK]
+            chunk[...] = _torus_units(rng.gauss(chunk.shape, sigma))
+            chunk += Torus32(message)
+
+        run_in_threads(fill, range(0, result.size, _GAUSS_CHUNK))
+        return result.reshape(shape)
+
     rfloats = rng.gauss(shape, sigma)
     if centered:
         rfloats -= rfloats.mean()
+    return Torus32(message) + _torus_units(rfloats)
+
+
+def _torus_units(rfloats):
     # Truncation reduces the intended noise, especially near one torus unit.
     units = numpy.rint((rfloats - numpy.rint(rfloats)) * 2**32)
-    return Torus32(message) + units.astype(numpy.int64).astype(Torus32)
+    return units.astype(numpy.int64).astype(Torus32)
 
 
 def rand_uniform_bool(thr, rng, shape):

@@ -2,6 +2,7 @@ from decimal import Decimal
 from fractions import Fraction
 import io
 import pickle
+import tracemalloc
 
 import numpy
 import pytest
@@ -49,6 +50,33 @@ def test_binary_key_multiplier_is_exact(degree):
     products = binary_key_multiplier(key)(coeffs).astype(numpy.uint32).view(numpy.int32)
     expected = [[_exact_product(poly, key[i]) for i, poly in enumerate(row)] for row in coeffs]
     numpy.testing.assert_array_equal(products, expected)
+
+
+@pytest.mark.parametrize('shape', [
+    (64,), (1, 64), (2, 64), (0, 2, 64), (8, 2, 64), (9, 2, 64), (17, 1, 64), (33, 3, 2, 64), (17, 3, 1, 64)])
+def test_binary_key_multiplier_broadcasts(shape):
+    rng = numpy.random.RandomState(5)
+    coeffs = rng.randint(-2**31, 2**31, shape, dtype=numpy.int32)
+    key = rng.randint(0, 2, (2, 64), dtype=numpy.int32)
+    products = binary_key_multiplier(key)(coeffs)
+    left, right = numpy.broadcast_arrays(coeffs, key)
+    assert products.shape == left.shape
+    for index in numpy.ndindex(left.shape[:-1]):
+        numpy.testing.assert_array_equal(
+            products[index].astype(numpy.uint32).view(numpy.int32), _exact_product(left[index], right[index]))
+
+
+def test_key_generation_memory():
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        ctx.make_key_pair(**_SMALL)  # imports
+        tracemalloc.start()
+        try:
+            keys = ctx.make_key_pair(security_profile=None)  # held for the size
+            size, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    del keys
+    assert peak < 2 * size
 
 
 @pytest.mark.parametrize('mask_size', [1, 2])

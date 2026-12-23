@@ -613,6 +613,16 @@ class LweKeyswitchKey:
             build_bodies(bodies, seed, out_key.key, in_key.key)
             return SeededLweKeyswitchKey(out_key.params, seed, bodies)
 
+        if xp is numpy:
+            b = rand_gaussian_torus32(thr, rng, 0, noise, (input_size, ks_decomp_length))
+            # The random words become the mask. A copy would double the memory.
+            a = numpy.require(
+                rng.uniform_torus32((input_size, ks_decomp_length, output_size)), Torus32, 'CW')
+            b += _mask_key_product(a, out_key)
+            b += _wrap_torus32(
+                in_key.key[:, None] * 2**(31 - numpy.arange(ks_decomp_length, dtype=numpy.int64)))
+            return cls(LweSampleArray(out_key.params, a, b, numpy.full(b.shape, noise**2, ErrorFloat)))
+
         lwe = LweSampleArray.empty(thr, out_key.params, (input_size, ks_decomp_length))
 
         with keygen_scratch(xp):

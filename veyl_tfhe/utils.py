@@ -1,6 +1,20 @@
 import sys
 
+from concurrent.futures import ThreadPoolExecutor
+from os import cpu_count
+
 import numpy
+
+
+def run_in_threads(function, items):
+    """Call ``function`` with each item. For work that releases the interpreter lock."""
+    if len(items) < 2:
+        for item in items:
+            function(item)
+        return
+    with ThreadPoolExecutor(min(4, cpu_count() or 1)) as executor:
+        for _ in executor.map(function, items):
+            pass  # Raises the error of a failed item.
 
 
 def array_module(array):

@@ -4,6 +4,8 @@ from functools import lru_cache
 
 import numpy
 
+from .utils import run_in_threads
+
 
 class CpuThread:
     """
@@ -30,6 +32,7 @@ class CpuThread:
 
 
 _MAX_DEGREE = 65536
+_CHUNK_ROWS = 8  # Fits the CPU cache at degree 2048.
 
 
 @lru_cache(maxsize=4)
@@ -54,8 +57,22 @@ def binary_key_multiplier(key):
     key_transformed = numpy.fft.fft(key * twist)
 
     def multiply(coeffs):
+        # The key broadcasts against the last axes. Only an additional first axis has independent rows.
+        if coeffs.ndim <= key.ndim or len(coeffs) <= _CHUNK_ROWS:
+            return multiply_chunk(coeffs)
+        result = numpy.empty(
+            coeffs.shape[:1] + numpy.broadcast_shapes(coeffs.shape[1:], key.shape), numpy.int32)
+
+        def fill(start):
+            rows = slice(start, start + _CHUNK_ROWS)
+            result[rows] = multiply_chunk(coeffs[rows])
+
+        run_in_threads(fill, range(0, len(coeffs), _CHUNK_ROWS))
+        return result
+
+    def multiply_chunk(coeffs):
         low = coeffs.astype(numpy.int16)
-        high = (coeffs.astype(numpy.int64) - low) >> 16
+        high = (coeffs >> 16) + ((coeffs >> 15) & 1)
         packed = numpy.empty(coeffs.shape, numpy.complex128)
         packed.real = low
         packed.imag = high
@@ -64,6 +81,6 @@ def binary_key_multiplier(key):
         product *= twist.conj()
         result = numpy.rint(product.imag).astype(numpy.int64) << 16
         result += numpy.rint(product.real).astype(numpy.int64)
-        return result
+        return result.astype(numpy.int32)
 
     return multiply

@@ -41,6 +41,19 @@ def test_random_chunks(monkeypatch, size):
     assert random_numbers._random_bytes(size).tobytes() == b''.join(chunks)
 
 
+@pytest.mark.parametrize('size', [0, 1, 3, 4, 5, 7, 8, 9, 13])
+def test_gaussian_chunks(monkeypatch, size):
+    # The bytes depend only on the requested amount, so the threads can run in any order.
+    monkeypatch.setattr(random_numbers, 'urandom', lambda count: numpy.random.RandomState(count).bytes(count))
+    monkeypatch.setattr(random_numbers, '_GAUSS_CHUNK', 4)
+    rng = veyl_tfhe.SecureRNG()
+    samples = [rng.gauss((n,), 0.1) for n in [4] * (size // 4) + [size % 4]]
+    expected = numpy.rint(numpy.concatenate(samples) * 2**32).astype(numpy.int64) + 5
+    actual = random_numbers._rand_gaussian_torus32(rng, 5, 0.1, (size, 1))
+    assert actual.dtype == numpy.int32
+    numpy.testing.assert_array_equal(actual[:, 0], expected)
+
+
 def test_random_chunk_failure(monkeypatch):
     def fail(count):
         if count < 8:
@@ -51,6 +64,10 @@ def test_random_chunk_failure(monkeypatch):
     monkeypatch.setattr(random_numbers, 'urandom', fail)
     with pytest.raises(OSError, match='no entropy'):
         random_numbers._random_bytes(20)
+    monkeypatch.setattr(random_numbers, '_GAUSS_CHUNK', 2)
+    monkeypatch.setattr(random_numbers, 'urandom', lambda count: fail(7))
+    with pytest.raises(OSError, match='no entropy'):
+        random_numbers._rand_gaussian_torus32(veyl_tfhe.SecureRNG(), 0, 1.0, (5,))
 
 
 def test_gaussian_noise_rounds_symmetrically_and_wraps_modulo_the_torus():
@@ -103,6 +120,26 @@ def test_secure_rng_distributions(monkeypatch):
     for bound, probability in ((1, 0.317311), (2, 0.045500), (3, 0.002700)):
         deviation = (probability * (1 - probability) / size)**0.5
         assert abs((abs(normal) > bound).mean() - probability) < 6 * deviation
+
+
+@pytest.mark.parametrize('extra', [0, 1])
+def test_secure_noise_distribution(extra):
+    chunk, sigma = random_numbers._GAUSS_CHUNK, 2.0**-20
+    size = 4 * chunk + extra
+    samples = random_numbers._rand_gaussian_torus32(veyl_tfhe.SecureRNG(), 0, sigma, (size,))
+    normal = samples / 2**32 / sigma
+    # Seven standard deviations, because the random bytes differ in each run.
+    assert abs(normal.mean()) < 7 / size**0.5
+    assert abs(normal.std() - 1) < 7 / (2 * size)**0.5
+    for bound, probability in ((1, 0.3173105), (2, 0.0455003), (3, 0.0026998), (4, 6.334e-5)):
+        limit = 7 * (probability * (1 - probability) / size)**0.5
+        assert abs((normal > bound).mean() - probability / 2) < limit
+        assert abs((normal < -bound).mean() - probability / 2) < limit
+    assert 4 < abs(normal).max() < 9
+    # Chunks and the two halves of a chunk are independent.
+    parts = normal[:4 * chunk].reshape(8, -1)
+    correlation = numpy.corrcoef(parts) - numpy.eye(8)
+    assert abs(correlation).max() < 7 / parts.shape[1]**0.5
 
 
 def test_secret_key_and_encryption_use_secure_random_values():
