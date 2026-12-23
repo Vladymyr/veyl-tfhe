@@ -168,6 +168,20 @@ unsigned, with the same width. A public operand takes the type of the ciphertext
 
 .. autofunction:: veyl_tfhe.integer.absolute
 
+Totals, scores with public weights, and counts reduce a batch axis, a list or the bits of
+each integer. They need fewer waves than repeated calls of
+:py:func:`~veyl_tfhe.integer.add`.
+
+.. autofunction:: veyl_tfhe.integer.sum_of
+
+.. autofunction:: veyl_tfhe.integer.weighted_sum
+
+.. autofunction:: veyl_tfhe.integer.count_ones
+
+.. autofunction:: veyl_tfhe.integer.any_of
+
+.. autofunction:: veyl_tfhe.integer.all_of
+
 These functions need no bootstraps:
 
 .. autofunction:: veyl_tfhe.integer.cast

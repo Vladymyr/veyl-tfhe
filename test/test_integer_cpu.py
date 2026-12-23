@@ -1111,3 +1111,173 @@ def test_concatenate():
             integer.concatenate(arrays, axis=axis)
     with pytest.raises(ValueError, match='out'):
         veyl_tfhe.concatenate([a, a], out=a)
+
+
+def _total(ev, result, expected):
+    """Check values and that the default type is the smallest one for the ``expected`` values."""
+    low, high = min(expected), max(expected)
+    signed = low < 0
+    width = next(w for w in range(1, 65) if -signed << (w - 1) <= low and high < 1 << (w - signed))
+    assert (result.signed, result.bit_width) == (signed, width)
+    assert ev.decrypt_integer(result).tolist() == expected
+
+
+@pytest.mark.parametrize('out_enc', ['signed', 'boolean'])
+@pytest.mark.parametrize('weights, offset', [
+    ((1, 1, 1), 0), ((1, 1, 1), -9), ((0, 0, 0), 0), ((0, 0, 0), -1), ((0, 0, 0), -8), ((0, 0, 0), 8),
+    ((0, 4, 0), 0), ((0, -4, 0), 0), ((0, 0, -3), 0), ((3, -7, 5), 11), ((1, -1, 1), -100),
+    ((-2, 0, 1), 300), ((23, 45, -90), -1)])
+def test_weighted_sum_exhaustive(weights, offset, out_enc):
+    ev = PlaintextSignedEvaluator()
+    values = list(itertools.product(range(-2, 2), range(8), range(-1, 1)))
+    a, b, c = (ev.encrypt_integer(v, width, signed=signed, encoding=encoding) for v, width, signed, encoding
+               in zip(zip(*values), (2, 3, 1), (True, False, True), ('signed', 'boolean', 'signed')))
+    b.l1_norm = 2
+    expected = [sum(w * v for w, v in zip(weights, row)) + offset for row in values]
+    _total(ev, integer.weighted_sum(ev, [a, b, c], weights, offset=offset, output_encoding=out_enc), expected)
+    for width in (1, 2, 5, 64):
+        # Equal weights and offsets modulo 2**width give the same wrapped sum.
+        for shift in (0, 1 << width, -3 << 70):
+            result = integer.weighted_sum(
+                ev, [a, b, c], [w + shift for w in weights], offset=offset - shift, bit_width=width,
+                output_encoding=out_enc)
+            assert result.encoding == out_enc and result.bit_width == width
+            if shift == 0:
+                assert result.signed is (min(expected) < 0)
+            wrapped = [v % (1 << width) for v in ev.decrypt_integer(result).tolist()]
+            assert wrapped == [v % (1 << width) for v in expected]
+
+
+def test_sum_axes_and_lists():
+    ev = PlaintextSignedEvaluator()
+    values = numpy.arange(-12, 12).reshape(2, 3, 4)
+    x = ev.encrypt_integer(values, 5, signed=True)
+    for axis in (0, 1, 2, -1, -3):
+        count = values.shape[axis]
+        result = integer.sum_of(ev, x, axis)
+        assert (result.signed, result.bit_width) == (True, 5 + (count - 1).bit_length())
+        numpy.testing.assert_array_equal(ev.decrypt_integer(result), values.sum(axis))
+        weights = numpy.array([5, 0, -3, 1], dtype=numpy.int8)[:count]
+        result = integer.weighted_sum(ev, x, weights, axis, 7)
+        numpy.testing.assert_array_equal(
+            ev.decrypt_integer(result), numpy.moveaxis(values, axis, -1) @ weights.astype(int) + 7)
+
+    # Operands of a list broadcast, also if they repeat or have the weight zero.
+    row = ev.encrypt_integer([1, 2, 3, 0], 2)
+    result = integer.weighted_sum(ev, [row, x, row, x[:, :1]], [1, 1, -1, 0])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(result), values)
+    # Zero lanes are valid if there is an operand.
+    assert ev.decrypt_integer(integer.sum_of(ev, x[:, :0], axis=0)).shape == (0, 4)
+    assert ev.decrypt_bits(integer.any_of(ev, x[:0])).shape == (0, 3, 4)
+
+
+def test_sum_circuits():
+    ev = PlaintextSignedEvaluator()
+    x = ev.encrypt_integer([[200], [255], [1], [2], [3], [4], [5], [6]], 8)
+    for width, rotations in ((None, 116), (8, 101)):
+        ev.reset_stats()
+        integer.sum_of(ev, x, bit_width=width)
+        assert ev.stats['pbs_per_lane'] == rotations
+    # One operand with a power of two needs no bootstrap in any type.
+    ev.reset_stats()
+    for signed in (False, True):
+        one = ev.encrypt_integer([[5, 7]], 4, signed=signed)
+        for width in (None, 2, 6, 64):
+            result = integer.weighted_sum(ev, one, [4], bit_width=width)
+            assert result.data.shape == (2, width or 6)
+    assert ev.stats['waves'] == []
+
+
+def test_sum_64_bit_limits():
+    ev = PlaintextSignedEvaluator()
+    top = ev.encrypt_integer([2**63 - 1, 0], 63)
+    result = integer.weighted_sum(ev, [top, top], [1, 1], offset=1)
+    assert (result.signed, result.bit_width) == (False, 64)
+    assert ev.decrypt_integer(result).tolist() == [2**64 - 1, 1]
+    result = integer.weighted_sum(ev, [top], [-1], offset=-1)
+    assert (result.signed, result.bit_width) == (True, 64)
+    assert ev.decrypt_integer(result).tolist() == [-2**63, -1]
+    result = integer.weighted_sum(ev, [top], [0], offset=-2**63)
+    assert ev.decrypt_integer(result).tolist() == [-2**63] * 2
+    for weights, offset in (([1, 1], 2), ([1, 1], -1), ([-1, -1], 0), ([0, 0], 2**64), ([0, 0], -2**63 - 1)):
+        with pytest.raises(ValueError, match='bit_width'):
+            integer.weighted_sum(ev, [top, top], weights, offset=offset)
+        wrapped = integer.weighted_sum(ev, [top, top], weights, offset=offset, bit_width=64)
+        assert [v % 2**64 for v in ev.decrypt_integer(wrapped).tolist()] == [
+            (sum(weights) * v + offset) % 2**64 for v in (2**63 - 1, 0)]
+
+
+@pytest.mark.parametrize('out_enc', ['signed', 'boolean'])
+@pytest.mark.parametrize('count', [1, 2, 3, 4, 5, 7, 8])
+def test_flag_reductions_exhaustive(count, out_enc):
+    values = numpy.array(list(itertools.product([False, True], repeat=count)))
+    for encoding, norm in (('signed', 1), ('boolean', 1), ('boolean', 2)):
+        ev = PlaintextSignedEvaluator()
+        flags = ev.encrypt_bits(values, encoding=encoding)
+        flags.l1_norm = norm
+        numbers = BitArray(flags.data, encoding, l1_norm=norm, bit_width=count, signed=True)
+        mixed = [flags[:, i] for i in range(count)]
+        mixed[0] = ev.encrypt_bits(values[:, 0])
+        for args in ((flags, 1), (flags, -1), (numbers,), (mixed,)):
+            result = integer.count_ones(ev, *args, output_encoding=out_enc)
+            assert (result.bit_width, result.signed) == (count.bit_length(), False)
+            numpy.testing.assert_array_equal(ev.decrypt_integer(result), values.sum(axis=1))
+            for op, expected in ((integer.any_of, values.any(axis=1)), (integer.all_of, values.all(axis=1))):
+                result = op(ev, *args, output_encoding=out_enc)
+                assert result.encoding == out_enc
+                numpy.testing.assert_array_equal(ev.decrypt_bits(result), expected)
+    wide = integer.all_of(ev, [flags, ev.encrypt_bits([[True]])])
+    numpy.testing.assert_array_equal(ev.decrypt_bits(wide), values)
+
+
+def test_reduction_errors(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    x, flags = ev.encrypt_integer([[1, 2, 3]], 4), ev.encrypt_bits([[True, False]])
+    reductions = [integer.sum_of, integer.count_ones, integer.any_of, integer.all_of]
+    for op in reductions:
+        data = x if op is integer.sum_of else flags
+        for empty in ([], data[:0]):
+            with pytest.raises(ValueError, match='at least one operand'):
+                op(ev, empty)
+        for axis, error in ((2, ValueError), (-3, ValueError), (True, TypeError), (0.0, TypeError)):
+            with pytest.raises(error, match='axis|integer'):
+                op(ev, data, axis)
+        with pytest.raises(ValueError, match='axis'):
+            op(ev, data[0, 0])
+        for axis in (1, -1, False):
+            with pytest.raises(ValueError, match='axis must be 0'):
+                op(ev, [data], axis)
+        with pytest.raises(TypeError, match='list of BitArray'):
+            op(ev, [data, 1])
+    for op in reductions[1:]:
+        with pytest.raises(ValueError, match='axis must be 0'):
+            op(ev, x, 1)
+        with pytest.raises(TypeError, match='not integers'):
+            op(ev, [x, x])
+        with pytest.raises(ValueError, match='Mismatched shapes'):
+            op(ev, [flags, ev.encrypt_bits([True] * 3)])
+    with pytest.raises(TypeError, match='integers'):
+        integer.sum_of(ev, flags)
+    with pytest.raises(ValueError, match='Mismatched shapes'):
+        integer.sum_of(ev, [x, x[:, :2]])
+    for bad in (True, numpy.True_, 1.0, 0.5, '1', None, numpy.timedelta64(1, 's'), x):
+        with pytest.raises(ValueError, match='weight must be a public integer'):
+            integer.weighted_sum(ev, x, [bad])
+        with pytest.raises(ValueError, match='offset must be a public integer'):
+            integer.weighted_sum(ev, x, [1], offset=bad)
+    for weights in ([], [1, 2]):
+        with pytest.raises(ValueError, match='one for each operand'):
+            integer.weighted_sum(ev, x, weights)
+    for width in (0, 65, True, 2.0):
+        with pytest.raises(ValueError, match='bit_width'):
+            integer.sum_of(ev, x, bit_width=width)
+
+    # The limits apply before the operands are unpacked.
+    monkeypatch.setattr(ev, 'unpack_bits', None)
+    huge = BitArray(numpy.broadcast_to(numpy.int32(SIGNED_THETA), (1 << 40, 8)), 'signed', bit_width=8)
+    with pytest.raises(ValueError, match='the limit is 65536'):
+        integer.sum_of(ev, huge)
+    with pytest.raises(ValueError, match='the limit is 65536'):
+        integer.sum_of(ev, huge[:1 << 14])
+    with pytest.raises(ValueError, match='device memory'):
+        integer.sum_of(ev, [huge, huge])

@@ -656,6 +656,9 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
     def _rotation_widths(self):
         return 1, 0
 
+    def _bit_capacity(self):
+        return 1 << 30
+
     def encrypt_bits(self, bits, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
         enc = _as_encoding(encoding)
         return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=None)
@@ -712,7 +715,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
         return replace(arr, data=data)
 
     def negate_bit(self, arr: BitArray) -> BitArray:
-        neg = (numpy.uint32(0) - arr.data.view(numpy.uint32)).view(Torus32)
+        neg = (-arr.data.astype(numpy.int64)).astype(Torus32)
         return replace(arr, data=neg)
 
     def trivial_constant(
@@ -954,6 +957,16 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
     def _rotation_widths(self):
         return _planner().rotation_widths(
             self.cloud_key.bootstrap_key, getattr(self.thr, 'device_id', None))
+
+    def _bit_capacity(self):
+        """Return the number of encrypted bits that fill half of the device memory.
+
+        The keys and the inputs of a reduction need the rest.
+        """
+        from .nvidia._workspace import device_info
+        device = device_info(getattr(self.thr, 'device_id', None) or 0)
+        bit_bytes = 4 * (self.params.in_out_params.size + 2)
+        return (device.total_global_mem if device else 1 << 32) // (2 * bit_bytes)
 
     def _ciphertext(self, arr: BitArray) -> LweSampleArray:
         ciphertext = arr.to_lwe()
@@ -1769,6 +1782,18 @@ def eq_uint(
     return eq(ev, a, b, output_encoding=output_encoding)
 
 
+def _threshold_tree(ev, terms, sign: int, out_enc: Encoding) -> BitArray:
+    """Return the AND (``sign`` is -1) or the OR (1) of unit signed terms with three-input gates."""
+    while len(terms) > 1:
+        lut = _lut_name('sign', out_enc if len(terms) <= 3 else Encoding.SIGNED)
+        groups = [terms[i:i + 3] for i in range(0, len(terms), 3)]
+        alone = groups.pop() if len(groups[-1]) == 1 else []
+        terms = [(1, bit) for bit in ev.pbs_wave([
+            (ev.linear_comb(group, constant_t32=sign * (len(group) - 1) * SIGNED_THETA), lut)
+            for group in groups])] + alone
+    return terms[0][1]
+
+
 def eq(ev, a, b, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """``a == b`` for two signed or two unsigned integers, as a scalar :py:class:`BitArray`.
 
@@ -1788,14 +1813,7 @@ def eq(ev, a, b, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArr
         terms = [(1, bit) for bit in ev.pbs_wave([
             _two_input_expr_and_lut(ev, 'xnor', ai, bi, enc)
             for ai, bi in zip(ev.unpack_bits(a), ev.unpack_bits(b))])]
-    while len(terms) > 1:
-        lut = _lut_name('sign', out_enc if len(terms) <= 3 else Encoding.SIGNED)
-        groups = [terms[i:i + 3] for i in range(0, len(terms), 3)]
-        alone = groups.pop() if len(groups[-1]) == 1 else []
-        terms = [(1, bit) for bit in ev.pbs_wave([
-            (ev.linear_comb(group, constant_t32=(1 - len(group)) * SIGNED_THETA), lut)
-            for group in groups])] + alone
-    return terms[0][1]
+    return _threshold_tree(ev, terms, -1, out_enc)
 
 
 def _broadcast_condition(ev, cond, *branches) -> tuple[BitArray, ...]:
@@ -2168,6 +2186,35 @@ def _final_column_add(
     return ev.pack_bits(out_bits)
 
 
+def _signed_digits(value: int):
+    """Write ``value`` as pairs ``(shift, 1 or -1)``: in binary, and with the fewest digits."""
+    binary = [(j, 1 if value > 0 else -1)
+              for j in range(abs(value).bit_length()) if abs(value) >> j & 1]
+    naf = []
+    while value:
+        shift = (value & -value).bit_length() - 1
+        digit = 2 - ((value >> shift) & 3)
+        naf.append((shift, digit))
+        value -= digit << shift
+    return binary, naf
+
+
+def _digit_corrections(bit_width: int, signed: bool) -> dict[int, int]:
+    """Return for each digit how much too large ``digit * x`` becomes with NOT for each -x_i.
+
+    -x_i * 2^k = (NOT x_i) * 2^k - 2^k
+    """
+    sign_weight = 1 << (bit_width - 1) if signed else 0
+    return {1: sign_weight, -1: (1 << bit_width) - 1 - sign_weight}
+
+
+def _append_multiple(cols, x_bits, shifts, signed: bool):
+    """Append ``x`` times a public factor to the columns, without the corrections."""
+    for shift, digit in shifts:
+        for i, (col, bit) in enumerate(zip(cols[shift:], x_bits), 1):
+            col.append((-digit if signed and i == len(x_bits) else digit, bit))
+
+
 def _public_factor(bits, bit_width: int, width: int, signed: bool):
     """Write a public factor as signed powers of two with the smaller Dadda plan.
 
@@ -2179,20 +2226,9 @@ def _public_factor(bits, bit_width: int, width: int, signed: bool):
     value = sum(1 << j for j, bit in enumerate(bits) if bit)
     if signed and bits[-1]:
         value -= 1 << bit_width
-    binary = [(j, 1 if value > 0 else -1)
-              for j in range(abs(value).bit_length()) if abs(value) >> j & 1]
-    naf = []
-    while value:
-        shift = (value & -value).bit_length() - 1
-        digit = 2 - ((value >> shift) & 3)
-        naf.append((shift, digit))
-        value -= digit << shift
-
-    # -x_i * 2^k = (NOT x_i) * 2^k - 2^k
-    sign_weight = 1 << (bit_width - 1) if signed else 0
-    corrections = {1: sign_weight, -1: (1 << bit_width) - 1 - sign_weight}
+    corrections = _digit_corrections(bit_width, signed)
     candidates = []
-    for shifts in (binary, naf):
+    for shifts in _signed_digits(value):
         constant = sum(-corrections[digit] << j for j, digit in shifts) % (1 << width)
         invert_top = signed and constant >> (width - 1) == 1
         if invert_top:
@@ -2218,9 +2254,7 @@ def _public_product(ev, x, bits, width: int, out_enc) -> BitArray:
     x_bits = ev.unpack_bits(x)
     shifts, constant, invert_top = _public_factor(bits, x.bit_width, width, full_signed)
     cols = [[True] if constant >> c & 1 else [] for c in range(width)]
-    for shift, digit in shifts:
-        for i, (col, bit) in enumerate(zip(cols[shift:], x_bits), 1):
-            col.append((-digit if full_signed and i == x.bit_width else digit, bit))
+    _append_multiple(cols, x_bits, shifts, full_signed)
     return _dadda_product(
         ev, cols, x.batch_shape, out_enc, signed=x.signed, invert_top=invert_top)
 
@@ -2424,13 +2458,7 @@ def concatenate(arrays: Sequence[BitArray], axis: int = 0) -> BitArray:
     for name in ('bit_width', 'signed', 'encoding'):
         if any(getattr(x, name) != getattr(first, name) for x in arrays):
             raise ValueError(f"concatenate requires arrays with the same {name}")
-    rank = len(first.batch_shape)
-    if isinstance(axis, (bool, numpy.bool_)):
-        raise TypeError("axis must be an integer")
-    axis = operator.index(axis)
-    if not -rank <= axis < rank:
-        raise ValueError(f"axis {axis} is out of range for batch shape {first.batch_shape}")
-    axis %= rank
+    axis = _batch_axis(axis, first.batch_shape)
     if any(x.batch_shape[:axis] + x.batch_shape[axis + 1:]
            != first.batch_shape[:axis] + first.batch_shape[axis + 1:] for x in arrays):
         shapes = ' vs '.join(str(x.batch_shape) for x in arrays)
@@ -2451,6 +2479,204 @@ def concatenate(arrays: Sequence[BitArray], axis: int = 0) -> BitArray:
     return replace(first, data=joined, l1_norm=max(x.l1_norm for x in arrays))
 
 
+# ---------------------------------------------------------------------------
+# Reductions: totals, public weights, counts, any, all
+# ---------------------------------------------------------------------------
+
+
+# The wiring of a reduction is a Python list with one entry for each added bit.
+_MAX_REDUCTION_BITS = 1 << 16
+
+
+def _batch_axis(axis, batch_shape) -> int:
+    if isinstance(axis, (bool, numpy.bool_)):
+        raise TypeError("axis must be an integer")
+    axis, rank = operator.index(axis), len(batch_shape)
+    if not -rank <= axis < rank:
+        raise ValueError(f"axis {axis} is out of range for batch shape {batch_shape}")
+    return axis % rank
+
+
+def _check_reduction_size(ev, bits: int, batch_shape=()):
+    if bits > _MAX_REDUCTION_BITS:
+        raise ValueError(
+            f"The reduction adds {bits} bits for each result, but the limit is "
+            f"{_MAX_REDUCTION_BITS}; reduce parts and then their results")
+    lanes = math.prod(batch_shape)
+    if bits * lanes > ev._bit_capacity():
+        raise ValueError(
+            f"The reduction adds {bits} bits for each of {lanes} results, which needs too much "
+            "device memory; use smaller batches")
+
+
+def _require_axis_zero(axis, name: str):
+    if isinstance(axis, (bool, numpy.bool_)) or axis != 0:
+        raise ValueError(f"axis must be 0 for {name}, got {axis!r}")
+
+
+def _reduction_operands(ev, x, axis) -> list[BitArray]:
+    """Return the elements of a list, or the slices of a ``BitArray`` along a batch axis."""
+    if isinstance(x, BitArray):
+        axis = _batch_axis(axis, x.batch_shape)
+        count = x.batch_shape[axis]
+        _check_reduction_size(ev, count)
+        operands = [x[(slice(None),) * axis + (i,)] for i in range(count)]
+    else:
+        operands = list(x)
+        if not all(isinstance(v, BitArray) for v in operands):
+            raise TypeError("Expected a BitArray or a list of BitArray")
+        _require_axis_zero(axis, "a list")
+    if not operands:
+        raise ValueError("A reduction needs at least one operand")
+    return operands
+
+
+def _reduction_shape(operands) -> tuple[int, ...]:
+    shapes = {v.batch_shape for v in operands}
+    try:
+        return numpy.broadcast_shapes(*shapes)
+    except ValueError:
+        raise ValueError(f"Mismatched shapes: {' vs '.join(map(str, sorted(shapes)))}") from None
+
+
+def _public_integer(value, name: str) -> int:
+    if (isinstance(value, (bool, numpy.timedelta64))
+            or not isinstance(value, (int, numpy.integer))):
+        raise ValueError(f"{name} must be a public integer, got {value!r}")
+    return int(value)
+
+
+def sum_of(
+        ev, x, axis: int = 0, bit_width: int | None = None, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Sum of encrypted integers. See :py:func:`weighted_sum` for ``x`` and the result type."""
+    operands = _reduction_operands(ev, x, axis)
+    return weighted_sum(
+        ev, operands, [1] * len(operands), bit_width=bit_width, output_encoding=output_encoding)
+
+
+def weighted_sum(
+        ev, x, weights, axis: int = 0, offset: int = 0, bit_width: int | None = None, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``sum(weights[i] * x[i]) + offset`` with public integers ``weights`` and ``offset``.
+
+    ``x`` is a :py:class:`BitArray` of integers, reduced along the batch axis ``axis``, or a
+    list of them. The integers in a list can have different widths and types, and their
+    batch shapes broadcast. Zero operands raise ``ValueError``. ``ev.pack_bits([flags])``
+    makes 1-bit integers of encrypted bits.
+
+    The result is signed if the ranges of the operands allow a negative sum. By default it has
+    the smallest width that holds every possible sum. A larger sum than 64 bits needs
+    ``bit_width``. Then the result is the sum modulo ``2**bit_width``.
+    """
+    operands = [_encrypted_integer(v) for v in _reduction_operands(ev, x, axis)]
+    out_enc = _as_encoding(output_encoding)
+    weights = [_public_integer(w, "Each weight") for w in weights]
+    if len(weights) != len(operands):
+        raise ValueError(f"Expected {len(operands)} weights, one for each operand, got {len(weights)}")
+    low = high = offset = _public_integer(offset, "offset")
+    for weight, v in zip(weights, operands):
+        smallest = -1 << (v.bit_width - 1) if v.signed else 0
+        ends = weight * smallest, weight * (smallest + (1 << v.bit_width) - 1)
+        low, high = low + min(ends), high + max(ends)
+    signed = low < 0
+    if bit_width is not None:
+        width = _check_width(bit_width)
+    else:
+        width = (1 + max((~low).bit_length(), max(high, 0).bit_length()) if signed
+                 else max(high.bit_length(), 1))
+        if width > 64:
+            raise ValueError(
+                f"The sum needs {width} bits, but integers have at most 64; "
+                "pass bit_width to get the sum modulo 2**bit_width")
+
+    batch_shape = _reduction_shape(operands)
+    half = 1 << (width - 1)
+    multiples = []
+    for weight, v in zip(weights, operands):
+        # Weights are equal modulo 2**width. The smallest has the fewest digits.
+        shifts = min(_signed_digits((weight + half) % (2 * half) - half), key=len)
+        if shifts:
+            multiples.append((v, shifts))
+    _check_reduction_size(
+        ev, sum(min(v.bit_width, width - shift) for v, shifts in multiples for shift, _ in shifts),
+        batch_shape)
+    if len(multiples) == 1 and offset % (2 * half) == 0 and [d for _, d in multiples[0][1]] == [1]:
+        # A power of two only moves the bits of the extended operand.
+        v, shifts = multiples[0]
+        multiples = [(cast(ev, v, width, signed=False), shifts)]
+
+    constant = offset - sum(
+        _digit_corrections(v.bit_width, v.signed)[digit] << shift
+        for v, shifts in multiples for shift, digit in shifts)
+    # A 1 in the highest column only inverts the highest bit.
+    cols = [[True] if constant >> c & 1 and c < width - 1 else [] for c in range(width)]
+    for v, shifts in multiples:
+        bits = ev.unpack_bits(v)
+        if v.batch_shape != batch_shape:
+            bits[:width] = [ev.copy_bit(bit, batch_shape) for bit in bits[:width]]
+        _append_multiple(cols, bits, shifts, v.signed)
+    return _dadda_product(
+        ev, cols, batch_shape, out_enc, signed=signed, invert_top=constant >> (width - 1) & 1 == 1)
+
+
+def _reduction_flags(ev, x, axis) -> tuple[list[BitArray], tuple[int, ...]]:
+    """Return the bits of each integer, or the flags along an axis or in a list, and their shape."""
+    if isinstance(x, BitArray) and x.bit_width is not None:
+        _require_axis_zero(axis, "integers, because the reduction is over their bits")
+        flags = ev.unpack_bits(x)
+    else:
+        flags = _reduction_operands(ev, x, axis)
+        if any(flag.bit_width is not None for flag in flags):
+            raise TypeError("A list must contain encrypted bits, not integers")
+    batch_shape = _reduction_shape(flags)
+    _check_reduction_size(ev, len(flags), batch_shape)
+    return [flag if flag.shape == batch_shape else ev.copy_bit(flag, batch_shape)
+            for flag in flags], batch_shape
+
+
+def count_ones(
+        ev, x, axis: int = 0, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Number of 1 bits as an unsigned integer with the smallest width for every possible count.
+
+    For encrypted integers this counts the bits of each integer. For encrypted bits, such as
+    comparison results, it counts along the batch axis ``axis``, or over a list of them.
+    Zero bits raise ``ValueError``.
+    """
+    flags, batch_shape = _reduction_flags(ev, x, axis)
+    cols = [[] for _ in range(len(flags).bit_length())]
+    cols[0] = [(1, flag) for flag in flags]
+    return _dadda_product(ev, cols, batch_shape, _as_encoding(output_encoding))
+
+
+def _combine_flags(ev, x, axis, gate: str, sign: int, output_encoding) -> BitArray:
+    out_enc = _as_encoding(output_encoding)
+    flags, batch_shape = _reduction_flags(ev, x, axis)
+    terms = [(1, flag) for flag in flags]
+    if len(terms) == 1:
+        return _term_bits(ev, terms, batch_shape, out_enc)[0]
+    if any(flag.encoding is Encoding.BOOLEAN for flag in flags):
+        # Three raw Boolean bits would exceed the noise limit.
+        enc = out_enc if len(flags) == 2 else Encoding.SIGNED
+        terms = [(1, bit) for bit in ev.pbs_wave([
+            _two_input_expr_and_lut(ev, gate, *flags[i:i + 2], enc) if i + 1 < len(flags)
+            else _refresh_item(ev, terms[i], enc)
+            for i in range(0, len(flags), 2)])]
+    return _threshold_tree(ev, terms, sign, out_enc)
+
+
+def any_of(
+        ev, x, axis: int = 0, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Encrypted bit that is 1 if at least one bit is 1. See :py:func:`count_ones` for ``x``."""
+    return _combine_flags(ev, x, axis, 'or', 1, output_encoding)
+
+
+def all_of(
+        ev, x, axis: int = 0, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """Encrypted bit that is 1 if every bit is 1. See :py:func:`count_ones` for ``x``."""
+    return _combine_flags(ev, x, axis, 'and', -1, output_encoding)
+
+
 __all__ = [
     'ALL_TWO_INPUT_GATES',
     'BOOLEAN_MU',
@@ -2464,6 +2690,8 @@ __all__ = [
     'absolute',
     'add',
     'add_uint',
+    'all_of',
+    'any_of',
     'bitwise_and',
     'bitwise_and3',
     'bitwise_andny',
@@ -2483,6 +2711,7 @@ __all__ = [
     'concatenate',
     'constant',
     'constant_uint',
+    'count_ones',
     'decode_bits_t32',
     'decrypt_integer',
     'decrypt_signed_bits',
@@ -2518,5 +2747,7 @@ __all__ = [
     'split_uint_to_bits',
     'sub',
     'sub_uint',
+    'sum_of',
     'to_encoding',
+    'weighted_sum',
 ]

@@ -325,6 +325,38 @@ def test_gpu_free_integer_operations(integer_context_and_keys):
     assert ev.stats['waves'] == []
 
 
+@pytest.mark.parametrize('name', ['sum_of', 'weighted_sum', 'count_ones', 'any_of', 'all_of'])
+def test_gpu_reductions(integer_context_and_keys, name):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    op = getattr(integer_mod, name)
+
+    def check(result, expected):
+        decrypt = ctx.decrypt if result.bit_width is None else ctx.decrypt_integer
+        numpy.testing.assert_array_equal(decrypt(sk, result), expected)
+
+    if name in ('sum_of', 'weighted_sum'):
+        x, y = numpy.array([[-8, -1, 7], [5, -7, 0]]), numpy.array([[1], [3]])
+        a = ctx.encrypt_integer(sk, x, 4, signed=True)
+        b = encrypt_signed_uint(ctx.thread, ctx.rng, sk, y, 2, encoding=Encoding.BOOLEAN)
+        if name == 'sum_of':
+            check(op(ev, a, axis=1), x.sum(1))
+            check(op(ev, a[:, :0], axis=0), numpy.zeros(0))
+            check(op(ev, [a, b, a], bit_width=3, output_encoding='boolean'), (2 * x + y + 4) % 8 - 4)
+        else:
+            score = op(ev, [a, b, a], [6, -3, 1], offset=-2)
+            check(score, 7 * x - 3 * y - 2)
+            check(select(ev, integer_mod.lt(ev, 0, score), score, 0), numpy.maximum(7 * x - 3 * y - 2, 0))
+        return
+    flags = numpy.array([[0, 1, 1, 1, 0], [1, 1, 1, 1, 1], [0, 0, 0, 0, 0]], dtype=bool)
+    expected = {'count_ones': flags.sum, 'any_of': flags.any, 'all_of': flags.all}[name]
+    check(op(ev, encrypt_signed_bits(ctx.thread, ctx.rng, sk, flags), axis=1), expected(axis=1))
+    boolean = BitArray.from_boolean_ciphertext(ctx.encrypt(sk, flags), l1_norm=1)
+    check(op(ev, boolean), expected(axis=0))
+    numbers = BitArray(boolean.data, Encoding.BOOLEAN, bit_width=5)
+    check(op(ev, numbers, output_encoding='boolean'), expected(axis=1))
+
+
 def test_closed_context_rejects_evaluator(integer_context_and_keys):
     ctx, sk, ck = integer_context_and_keys
     with veyl_tfhe.Context(thread=ctx.thread) as other:
