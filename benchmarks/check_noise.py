@@ -209,6 +209,10 @@ def _integer_cases(rng, samples):
     flags[0] = False
     weights, offset = [7, -5, -7, 3, 6], -11
     score = 6 * x - 5 * y + 3 * (x >> 3) + offset
+    table = numpy.array([12, -5, 0, 100, 127, 3, 3, 77, -128, 9, 31, 64, 1, -2, 100, 17])
+    entry = rng.integers(0, 64, samples)
+    entry[::2] %= 16
+    found = numpy.where(entry < 16, table[entry % 16], 0)
     m_bits = ((m[:, None] >> numpy.arange(4)) & 1).astype(bool)
 
     def signed(ev, a, b):
@@ -225,6 +229,13 @@ def _integer_cases(rng, samples):
         sign = integer.shift_right(ev, x, 3)
         score = integer.weighted_sum(ev, [x, y, x, sign, integer.cast(ev, x, 6)], weights, offset=offset)
         return [score, integer.select(ev, integer.lt(ev, 0, score), score, 0)]
+
+    def division(ev, a, m):
+        return [*integer.divide(ev, a, 10), *integer.divide(ev, m, 3)]
+
+    def tables(ev, entry):
+        value = integer.lookup(ev, table, entry)
+        return [value, integer.add(ev, value, value)]
 
     def totals(ev, eight, other):
         total = integer.sum_of(ev, eight, axis=1)
@@ -249,6 +260,9 @@ def _integer_cases(rng, samples):
         'flags16': ([('signed', flags, None, False)],
                     lambda ev, x: [integer.count_ones(ev, x, 1), integer.any_of(ev, x, 1), integer.all_of(ev, x, 1)],
                     [flags.sum(axis=1), flags.any(axis=1), flags.all(axis=1)]),
+        'divide_public': ([('signed', a, 8, True), ('mux', m, 4, True)], division,
+                          [a // 10, a % 10, m // 3, m % 3]),
+        'lookup16': ([('signed', entry, 6, False)], tables, [found, wrap(2 * found, 8)]),
     }
 
 

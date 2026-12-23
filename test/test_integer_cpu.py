@@ -1,9 +1,11 @@
 """CPU unit and exhaustive 8-bit functional tests for veyl_tfhe.integer."""
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import io
 import itertools
 import pickle
+import random
 import time
 from types import SimpleNamespace
 
@@ -1281,3 +1283,137 @@ def test_reduction_errors(monkeypatch):
         integer.sum_of(ev, huge[:1 << 14])
     with pytest.raises(ValueError, match='device memory'):
         integer.sum_of(ev, [huge, huge])
+
+
+def _python_division(ev, values, width, signed, divisor, *, encoding='signed', l1_norm=1, out_enc='signed'):
+    x = ev.encrypt_integer(values, width, signed=signed, encoding=encoding)
+    x.l1_norm = l1_norm
+    quotient, remainder = integer.divide(ev, x, divisor, output_encoding=out_enc)
+    assert ev.decrypt_integer(remainder).tolist() == [v % divisor for v in values]
+    largest = divisor - 1 if signed else min(divisor, 1 << width) - 1
+    assert (remainder.signed, remainder.bit_width) == (False, max(1, largest.bit_length()))
+    for result in (quotient, integer.floor_divide(ev, x, divisor, output_encoding=out_enc)):
+        assert ev.decrypt_integer(result).tolist() == [v // divisor for v in values]
+        assert (result.signed, result.bit_width) == (signed, width)
+        assert result.encoding == remainder.encoding == out_enc
+
+
+@pytest.mark.parametrize('signed', [False, True])
+@pytest.mark.parametrize('width', [1, 2, 3, 4, 8])
+def test_division_exhaustive(width, signed):
+    ev = PlaintextSignedEvaluator()
+    low = -1 << (width - 1) if signed else 0
+    values = list(range(low, low + (1 << width)))
+    small = range(1, (1 << width) + 3) if width < 8 else (
+        1, 2, 3, 7, 10, 31, 96, 127, 128, 129, 171, 200, 254, 255, 256, 257)
+    for i, divisor in enumerate((*small, 1000, 2**40 + 1, 2**63, 2**64 - 1, 2**64)):
+        for j, (encoding, norm) in enumerate((('signed', 1), ('boolean', 1), ('boolean', 2))):
+            if width < 4 or j == i % 3:
+                _python_division(ev, values, width, signed, divisor, encoding=encoding, l1_norm=norm,
+                                 out_enc=('signed', 'boolean')[(i + j) % 2])
+
+
+@pytest.mark.parametrize('signed', [False, True])
+@pytest.mark.parametrize('width', [16, 31, 32, 63, 64])
+def test_division_wide(width, signed):
+    ev, rng = PlaintextSignedEvaluator(), random.Random(width)
+    low = -1 << (width - 1) if signed else 0
+    high = low + (1 << width) - 1
+    half = 1 << (width - 1)
+    for divisor in (3, 10, 641, half - 1, half, half + 1, 2 * half - 1, 2**40 + 1, 2**64 - 1,
+                    *(rng.getrandbits(rng.randint(2, width)) + 1 for _ in range(4))):
+        values = {low, low + 1, -1, 0, 1, high, *(rng.randint(low, high) for _ in range(20))}
+        for q in (low // divisor, -1, 0, 1, high // divisor, *(v // divisor for v in tuple(values))):
+            values |= {q * divisor - 1, q * divisor, q * divisor + divisor - 1}
+        _python_division(ev, [v for v in sorted(values) if low <= v <= high], width, signed, divisor)
+
+
+def test_division_circuits_and_errors():
+    ev = PlaintextSignedEvaluator()
+    unsigned, signed = ev.encrypt_integer([[200]], 8), ev.encrypt_integer([[-7]], 8, signed=True)
+    for op, rotations in ((integer.divide, 46), (integer.floor_divide, 38)):
+        ev.reset_stats()
+        op(ev, unsigned, 10)
+        assert ev.stats['pbs_per_lane'] == rotations
+    ev.reset_stats()
+    for x in (unsigned, signed):
+        for divisor in (1, 2, 128, 2**20, 2**64):
+            integer.divide(ev, x, divisor)
+    integer.divide(ev, unsigned, 3**50)
+    # The remainder of -7 has 65 bits, but the quotient is -1.
+    assert ev.decrypt_integer(integer.floor_divide(ev, signed, 2**64 + 1)).tolist() == [[-1]]
+    assert ev.stats['waves'] == []
+    with pytest.raises(ValueError, match='use floor_divide'):
+        integer.divide(ev, signed, 2**64 + 1)
+
+    for op in (integer.divide, integer.floor_divide):
+        for divisor in (True, 2.0, '2', None, [2], unsigned):
+            with pytest.raises(ValueError, match='divisor must be a public integer'):
+                op(ev, unsigned, divisor)
+        for divisor in (0, -3):
+            with pytest.raises(ValueError, match='must be positive'):
+                op(ev, unsigned, divisor)
+        for x in (5, ev.encrypt_bits([True])):
+            with pytest.raises(TypeError, match='BitArray of integers'):
+                op(ev, x, 2)
+
+
+@pytest.mark.parametrize('table', [
+    [0], [7], [-1], [3, 1], [0, 0, 0], [1, 1], [-8, 5, 7], [0, 2**64 - 1, 1], [-2**63, 2**63 - 1, 0, -1],
+    [1] * 16, [12, 5, 0, 200, 255, 3, 3, 77, 128, 9, 31, 64, 1, 254, 100, 17], list(range(-9, 10)),
+    [(37 * j) % 101 for j in range(33)]])
+def test_lookup(table):
+    ev = PlaintextSignedEvaluator()
+    signed = min(table) < 0
+    bits = max(1, max(v.bit_length() if v >= 0 else (~v).bit_length() for v in table) + signed)
+    needed = max(1, (len(table) - 1).bit_length())
+    for i, width in enumerate((needed, needed + 1, needed + 2, 9, 64)):
+        indices = list(range(min(1 << width, 512)))
+        # Indices with high bits, and low bits that are in the table.
+        indices += [1 << k | j for k in range(needed, width) for j in (0, len(table) - 1)] + [(1 << width) - 1]
+        for j, (encoding, norm) in enumerate((('signed', 1), ('boolean', 1), ('boolean', 2))):
+            index = ev.encrypt_integer(indices, width, encoding=encoding)
+            index.l1_norm = norm
+            out_enc = ('signed', 'boolean')[(i + j) % 2]
+            result = integer.lookup(ev, table, index, output_encoding=out_enc)
+            assert (result.signed, result.bit_width, result.encoding) == (signed, bits, out_enc)
+            assert ev.decrypt_integer(result).tolist() == [
+                table[v] if v < len(table) else 0 for v in indices]
+
+
+def test_lookup_circuits_and_errors(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    index = ev.encrypt_integer([[1, 9]], 4)
+    table = [12, 5, 0, 200, 255, 3, 3, 77, 128, 9, 31, 64, 1, 254, 100, 17]
+    assert ev.decrypt_integer(integer.lookup(ev, numpy.array(table, dtype=numpy.uint8), index)).tolist() == [[5, 9]]
+    assert ev.stats['pbs_calls'] == 4 and ev.stats['pbs_per_lane'] <= 52
+    # A wide index of a short table decodes two bits and compares the others with zero.
+    ev.reset_stats()
+    integer.lookup(ev, [-8, 5, 7], ev.encrypt_integer([2], 64))
+    assert ev.stats['pbs_per_lane'] <= 45
+
+    monkeypatch.setattr(ev, 'unpack_bits', None)
+    with pytest.raises(ValueError, match='at least one entry'):
+        integer.lookup(ev, [], index)
+    for entry in (True, 1.0, None, '1', [1], numpy.array([1, 2])):
+        with pytest.raises(ValueError, match='entry must be a public integer'):
+            integer.lookup(ev, [1, entry], index)
+    for entries in ([2**64], [-1, 2**63], [-2**63 - 1]):
+        with pytest.raises(ValueError, match='65 bits'):
+            integer.lookup(ev, entries, index)
+    with pytest.raises(ValueError, match='reaches only 16'):
+        integer.lookup(ev, [0] * 17, index)
+    with pytest.raises(ValueError, match='index must be unsigned'):
+        integer.lookup(ev, [1], replace(index, signed=True))
+    with pytest.raises(TypeError, match='public integers'):
+        integer.lookup(ev, index, index)
+    with pytest.raises(TypeError, match='BitArray of integers'):
+        integer.lookup(ev, [1, 2], 1)
+    # The limits apply before anything is built.
+    wide = BitArray(numpy.broadcast_to(numpy.int32(SIGNED_THETA), (1 << 26, 32)), 'signed', bit_width=32)
+    with pytest.raises(ValueError, match='the limit is 65536'):
+        integer.lookup(ev, range(1 << 31), wide)
+    with pytest.raises(ValueError, match='terms for each result, but the limit is 65536'):
+        integer.lookup(ev, range(1 << 15), wide)
+    with pytest.raises(ValueError, match='device memory'):
+        integer.lookup(ev, range(64), wide)

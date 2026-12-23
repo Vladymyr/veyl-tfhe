@@ -357,6 +357,27 @@ def test_gpu_reductions(integer_context_and_keys, name):
     check(op(ev, numbers, output_encoding='boolean'), expected(axis=1))
 
 
+def test_gpu_divide(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    x = numpy.array([[-128, -11, -10], [-1, 9, 127]])
+    a = ctx.encrypt_integer(sk, x, 8, signed=True)
+    quotient, remainder = integer_mod.divide(ev, a, 10, output_encoding='boolean')
+    assert quotient.encoding is remainder.encoding is Encoding.BOOLEAN
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, quotient), x // 10)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, remainder), x % 10)
+
+
+def test_gpu_lookup(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    table = numpy.array([-100, 5, 0, 127, -1, 3, 3, 77, -128, 9, 31])
+    # Index 21 has the low bits of the entry 5.
+    index = ctx.encrypt_integer(sk, [[0, 3, 10], [8, 11, 21]], 6)
+    result = integer_mod.lookup(ev, table, index)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, result), [[-100, 127, 31], [-128, 0, 0]])
+
+
 def test_closed_context_rejects_evaluator(integer_context_and_keys):
     ctx, sk, ck = integer_context_and_keys
     with veyl_tfhe.Context(thread=ctx.thread) as other:

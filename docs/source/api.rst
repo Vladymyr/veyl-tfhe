@@ -201,6 +201,14 @@ each integer. They need fewer waves than repeated calls of
 
 .. autofunction:: veyl_tfhe.integer.all_of
 
+Division and tables need a public divisor and a public table:
+
+.. autofunction:: veyl_tfhe.integer.divide
+
+.. autofunction:: veyl_tfhe.integer.floor_divide
+
+.. autofunction:: veyl_tfhe.integer.lookup
+
 These functions need no bootstraps:
 
 .. autofunction:: veyl_tfhe.integer.cast

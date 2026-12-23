@@ -48,6 +48,7 @@ def test_integer_128_signed_bit_contract_clears_128_bits():
     rotations = signed['operation_rotations']
     assert (rotations['add8_ripple'], rotations['lt16_tree'], rotations['mul16_full_dadda']) == (15, 27, 736)
     assert (rotations['sum_of_eight8'], rotations['mul8_full_signed']) == (116, 176)
+    assert (rotations['divide8_by_10'], rotations['lookup16_of_8_bits']) == (46, 39)
     assert math.isclose(per_pbs['boolean_threshold_gain16_r1s8'], -198.02, abs_tol=0.01)
     assert math.isclose(per_pbs['boolean_xor_gain64_r1s4'], -209.74, abs_tol=0.01)
     assert signed['most_rotations_below_2^-128'] == 546708

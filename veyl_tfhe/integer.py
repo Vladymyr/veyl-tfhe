@@ -1306,6 +1306,14 @@ def _term_bits(ev, terms, batch_shape, out_enc: Encoding) -> list[BitArray]:
     return bits
 
 
+def _unit_signed(ev, x: BitArray) -> BitArray:
+    """Return the integer ``x`` itself if its bits are signed with unit noise, else refresh them."""
+    if _is_unit_signed(x):
+        return x
+    return ev.pack_bits(ev.pbs_wave([
+        _refresh_item(ev, (1, bit), Encoding.SIGNED) for bit in ev.unpack_bits(x)]), signed=x.signed)
+
+
 def _bitwise_public(ev, gate, x, bits, public_first, out_enc) -> BitArray:
     """Each output bit is 0, 1, the input bit or its complement."""
     terms = []
@@ -1782,16 +1790,26 @@ def eq_uint(
     return eq(ev, a, b, output_encoding=output_encoding)
 
 
-def _threshold_tree(ev, terms, sign: int, out_enc: Encoding) -> BitArray:
-    """Return the AND (``sign`` is -1) or the OR (1) of unit signed terms with three-input gates."""
-    while len(terms) > 1:
-        lut = _lut_name('sign', out_enc if len(terms) <= 3 else Encoding.SIGNED)
-        groups = [terms[i:i + 3] for i in range(0, len(terms), 3)]
-        alone = groups.pop() if len(groups[-1]) == 1 else []
-        terms = [(1, bit) for bit in ev.pbs_wave([
-            (ev.linear_comb(group, constant_t32=sign * (len(group) - 1) * SIGNED_THETA), lut)
-            for group in groups])] + alone
-    return terms[0][1]
+def _threshold_trees(ev, trees, sign: int, out_enc: Encoding) -> list[tuple[int, BitArray]]:
+    """Return the AND (``sign`` is -1) or the OR (1) of each nonempty list of unit signed terms.
+
+    All trees share the waves of three-input gates. A list of one term gives this term, whatever
+    its encoding.
+    """
+    trees = list(trees)
+    while any(len(terms) > 1 for terms in trees):
+        items, layout = [], []
+        for terms in trees:
+            lut = _lut_name('sign', out_enc if len(terms) <= 3 else Encoding.SIGNED)
+            groups = [terms[i:i + 3] for i in range(0, len(terms), 3)]
+            alone = groups.pop() if len(groups[-1]) == 1 else []
+            items += [
+                (ev.linear_comb(group, constant_t32=sign * (len(group) - 1) * SIGNED_THETA), lut)
+                for group in groups]
+            layout.append((len(groups), alone))
+        outputs = iter(ev.pbs_wave(items))
+        trees = [[(1, next(outputs)) for _ in range(count)] + alone for count, alone in layout]
+    return [terms[0] for terms in trees]
 
 
 def eq(ev, a, b, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
@@ -1813,7 +1831,7 @@ def eq(ev, a, b, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArr
         terms = [(1, bit) for bit in ev.pbs_wave([
             _two_input_expr_and_lut(ev, 'xnor', ai, bi, enc)
             for ai, bi in zip(ev.unpack_bits(a), ev.unpack_bits(b))])]
-    return _threshold_tree(ev, terms, -1, out_enc)
+    return _threshold_trees(ev, [terms], -1, out_enc)[0][1]
 
 
 def _broadcast_condition(ev, cond, *branches) -> tuple[BitArray, ...]:
@@ -2035,17 +2053,20 @@ def _dadda_waves(heights, first, lanes, sms, small):
     return moved if sum(map(steps, moved)) < sum(map(steps, waves)) else waves
 
 
-def _dadda_product(ev, sources, batch_shape, out_enc, *, signed=False, invert_top=False):
+def _dadda_product(ev, sources, batch_shape, out_enc, *, signed=False, invert_top=False, skip=0):
     """Add the columns of ``sources``. ``invert_top`` inverts the highest bit of the sum.
 
-    A source is a term, or a two-input gate name with two encrypted bits.
+    A source is a term, or a two-input gate name with two encrypted bits. The lowest ``skip``
+    bits of the sum are not computed. The result starts with the next bit.
     """
     heights = tuple(map(len, sources))
     _, result = _dadda_plan(heights)
-    final = set(result)
+    final, unused = set(result), set(result[:skip])
     wires, first = {}, {}
     negated = {}
     for wire, source in enumerate(source for col in sources for source in col):
+        if wire in unused:
+            continue
         # Output bits that no compressor changes get the output encoding directly.
         enc = out_enc if wire in final else Encoding.SIGNED
         if isinstance(source, bool):
@@ -2072,13 +2093,15 @@ def _dadda_product(ev, sources, batch_shape, out_enc, *, signed=False, invert_to
                 [(1, wires.pop(wire)) for wire in inputs],
                 constant_t32=-SIGNED_THETA if len(inputs) == 2 else 0)
             for kind, wire in zip(('parity', 'sign'), outputs):
+                if wire in unused:
+                    continue
                 enc = out_enc if wire in final else Encoding.SIGNED
                 items.append((expr, _lut_name(kind, enc)))
                 destinations.append(wire)
         wires.update(zip(destinations, ev.pbs_wave(items)))
     bits = [
         wires[wire] if wire is not None else ev.trivial_constant(False, batch_shape, encoding=out_enc)
-        for wire in result]
+        for wire in result[skip:]]
     if invert_top:
         bits[-1] = ev.negate_bit(bits[-1])
     return ev.pack_bits(bits, signed=signed)
@@ -2546,6 +2569,13 @@ def _public_integer(value, name: str) -> int:
     return int(value)
 
 
+def _integer_type(low: int, high: int) -> tuple[bool, int]:
+    """Return ``(signed, bit_width)`` of the smallest type for integers from ``low`` to ``high``."""
+    if low < 0:
+        return True, 1 + max((~low).bit_length(), max(high, 0).bit_length())
+    return False, max(high.bit_length(), 1)
+
+
 def sum_of(
         ev, x, axis: int = 0, bit_width: int | None = None, *,
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
@@ -2579,16 +2609,13 @@ def weighted_sum(
         smallest = -1 << (v.bit_width - 1) if v.signed else 0
         ends = weight * smallest, weight * (smallest + (1 << v.bit_width) - 1)
         low, high = low + min(ends), high + max(ends)
-    signed = low < 0
+    signed, width = _integer_type(low, high)
     if bit_width is not None:
         width = _check_width(bit_width)
-    else:
-        width = (1 + max((~low).bit_length(), max(high, 0).bit_length()) if signed
-                 else max(high.bit_length(), 1))
-        if width > 64:
-            raise ValueError(
-                f"The sum needs {width} bits, but integers have at most 64; "
-                "pass bit_width to get the sum modulo 2**bit_width")
+    elif width > 64:
+        raise ValueError(
+            f"The sum needs {width} bits, but integers have at most 64; "
+            "pass bit_width to get the sum modulo 2**bit_width")
 
     batch_shape = _reduction_shape(operands)
     half = 1 << (width - 1)
@@ -2662,7 +2689,7 @@ def _combine_flags(ev, x, axis, gate: str, sign: int, output_encoding) -> BitArr
             _two_input_expr_and_lut(ev, gate, *flags[i:i + 2], enc) if i + 1 < len(flags)
             else _refresh_item(ev, terms[i], enc)
             for i in range(0, len(flags), 2)])]
-    return _threshold_tree(ev, terms, sign, out_enc)
+    return _threshold_trees(ev, [terms], sign, out_enc)[0][1]
 
 
 def any_of(
@@ -2675,6 +2702,206 @@ def all_of(
         ev, x, axis: int = 0, *, output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Encrypted bit that is 1 if every bit is 1. See :py:func:`count_ones` for ``x``."""
     return _combine_flags(ev, x, axis, 'and', -1, output_encoding)
+
+
+# ---------------------------------------------------------------------------
+# Division by a public integer and lookup in a public table
+# ---------------------------------------------------------------------------
+
+
+def _division_factors(bit_width: int, signed: bool, divisor: int):
+    """Return ``(shift, factors, first, last)`` for an odd divisor above 1.
+
+    Each constant from ``first`` to ``last`` gives
+    ``x // divisor == (sum(factors[i] * x_i) + constant) >> shift`` for every ``x``.
+
+    Let ``w_i`` be the weight of the bit ``x_i``, ``error_i = divisor * factors[i] - w_i * 2**shift``
+    and ``x = divisor * q + r``. Then ``divisor`` times the sum is
+    ``divisor * q * 2**shift + r * 2**shift + (errors of the 1 bits) + divisor * constant``.
+    The shift gives ``q`` if everything after the first term is at least 0 and less than
+    ``divisor * 2**shift`` for ``r = 0`` and ``r = divisor - 1`` with the extreme errors.
+    """
+    weights = [1 << i for i in range(bit_width)]
+    if signed:
+        weights[-1] = -weights[-1]
+    shift = divisor.bit_length()
+    while True:
+        factors = [((w << (shift + 1)) + divisor) // (2 * divisor) for w in weights]  # nearest
+        errors = [divisor * factor - (w << shift) for factor, w in zip(factors, weights)]
+        first = -(sum(e for e in errors if e < 0) // divisor)
+        last = ((1 << shift) - 1 - sum(e for e in errors if e > 0)) // divisor
+        if first <= last:
+            return shift, factors, first, last
+        shift += 1
+
+
+def _quotient(ev, x, divisor: int, out_enc: Encoding) -> BitArray:
+    """``x // divisor`` with only the bits that this quotient needs."""
+    if divisor >= 1 << (x.bit_width - x.signed):
+        if not x.signed:
+            return ev.trivial_constant(False, x.batch_shape + (1,), encoding=out_enc, bit_width=1)
+        power, divisor = x.bit_width - 1, 1  # 0 or -1, a copy of the sign
+    else:
+        power = (divisor & -divisor).bit_length() - 1
+        divisor >>= power
+    if power:
+        x = ev.pack_bits(ev.unpack_bits(x)[power:], signed=x.signed)
+    if divisor == 1:
+        return to_encoding(ev, x, out_enc)
+
+    low = -1 << (x.bit_width - 1) if x.signed else 0
+    _, width = _integer_type(low // divisor, (low + (1 << x.bit_width) - 1) // divisor)
+    shift, factors, first, last = _division_factors(x.bit_width, x.signed, divisor)
+    width += shift
+    digits = [[(j, digit) for j, digit in min(_signed_digits(factor), key=len) if j < width]
+              for factor in factors]
+    _check_reduction_size(ev, sum(map(len, digits)), x.batch_shape)
+    # A term with a negative weight is -b = NOT b - 1.
+    correction = sum(1 << j for terms in digits for j, digit in terms if digit < 0)
+    start = (first - correction) % (1 << width)
+    constant = start + last - first
+    while constant and constant & (constant - 1) >= start:  # fewest 1 bits in the range
+        constant &= constant - 1
+    # A 1 in the highest column only inverts the highest bit.
+    cols = [[True] if constant >> c & 1 and c < width - 1 else [] for c in range(width)]
+    for bit, terms in zip(ev.unpack_bits(_unit_signed(ev, x)), digits):
+        for j, digit in terms:
+            cols[j].append((digit, bit))
+    return _dadda_product(
+        ev, cols, x.batch_shape, out_enc, signed=x.signed,
+        invert_top=constant >> (width - 1) & 1 == 1, skip=shift)
+
+
+def _division_operands(x, divisor) -> tuple[BitArray, int]:
+    x, divisor = _encrypted_integer(x), _public_integer(divisor, "The divisor")
+    if divisor < 1:
+        raise ValueError(f"The divisor must be positive, got {divisor}")
+    return x, divisor
+
+
+def floor_divide(
+        ev, x: BitArray, divisor: int, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``x // divisor`` for one public positive integer ``divisor``, rounded down as in Python.
+
+    The result has the width and the type of ``x``. A power of two only moves bits.
+    """
+    x, divisor = _division_operands(x, divisor)
+    return cast(ev, _quotient(ev, x, divisor, _as_encoding(output_encoding)), x.bit_width)
+
+
+def divide(
+        ev, x: BitArray, divisor: int, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> tuple[BitArray, BitArray]:
+    """Return ``(x // divisor, x % divisor)`` for one public positive integer ``divisor``.
+
+    The rounding is that of Python: -7 divided by 10 gives -1 and 3. The quotient has the width
+    and the type of ``x``. The remainder is unsigned and has the smallest width for every
+    possible remainder. If this is more than 64 bits, which needs a signed ``x`` and a divisor
+    above ``2**64``, this raises ``ValueError``. :py:func:`floor_divide` returns only the
+    quotient with fewer bootstraps.
+    """
+    x, divisor = _division_operands(x, divisor)
+    out_enc = _as_encoding(output_encoding)
+    below = not x.signed and divisor >= 1 << x.bit_width  # x is the remainder
+    _, width = _integer_type(0, (1 << x.bit_width if below else divisor) - 1)
+    if width > 64:
+        raise ValueError(
+            f"The remainder needs {width} bits, but integers have at most 64; "
+            "use floor_divide for the quotient")
+    if below or divisor & (divisor - 1) == 0:
+        # Both results are copies of the bits of x.
+        x = to_encoding(ev, x, out_enc)
+        quotient = _quotient(ev, x, divisor, out_enc)
+    else:
+        x = _unit_signed(ev, x)
+        quotient = _quotient(ev, x, divisor, Encoding.SIGNED)
+    weights = [0, 0] if divisor == 1 else [1, 0 if below else -divisor]
+    remainder = weighted_sum(
+        ev, [x, quotient], weights, bit_width=width, output_encoding=out_enc)
+    return (cast(ev, to_encoding(ev, quotient, out_enc), x.bit_width),
+            replace(remainder, signed=False))
+
+
+def lookup(
+        ev, table: Sequence[int], index: BitArray, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``table[index]`` for a public table of integers and an encrypted unsigned ``index``.
+
+    An index beyond the table gives 0. The result has the smallest width for all entries and is
+    signed if an entry is negative. The evaluator can read the table.
+
+    The cost grows with the length of the table times the width of the result. Only the lowest
+    index bits that the table needs are decoded. The higher bits are only compared with zero.
+    A table with entries that the index cannot reach, or one that needs more than 65536 terms,
+    raises ``ValueError``.
+    """
+    index, out_enc = _encrypted_integer(index), _as_encoding(output_encoding)
+    if index.signed:
+        raise ValueError("The index must be unsigned; use cast to convert it")
+    if isinstance(table, (BitArray, LweSampleArray)):
+        raise TypeError("The table must contain public integers")
+    size = len(table)
+    if size < 1:
+        raise ValueError("The table needs at least one entry")
+    if size > 1 << index.bit_width:
+        raise ValueError(
+            f"The table has {size} entries, but an index of {index.bit_width} bits reaches only "
+            f"{1 << index.bit_width}")
+    if size > _MAX_REDUCTION_BITS:
+        raise ValueError(f"The table has {size} entries, but the limit is {_MAX_REDUCTION_BITS}")
+    entries = [_public_integer(value, "Each table entry") for value in table]
+    signed, width = _integer_type(min(entries), max(entries))
+    if width > 64:
+        raise ValueError(f"The table needs {width} bits, but integers have at most 64")
+
+    # An output bit is the OR of the index values with a 1, or NOT the OR of those with a 0.
+    low_width = (size - 1).bit_length()
+    rows = numpy.zeros((1 << low_width, width), dtype=bool)
+    rows[:size] = _split_integers(entries, width, signed)
+    inverted = 2 * rows.sum(axis=0) > len(rows)
+    chosen = rows != inverted
+    terms = int(chosen.sum())
+    if terms > _MAX_REDUCTION_BITS:
+        raise ValueError(
+            f"The lookup needs {terms} terms for each result, but the limit is "
+            f"{_MAX_REDUCTION_BITS}; use a smaller table")
+    _check_reduction_size(ev, terms, index.batch_shape)
+
+    bits = ev.unpack_bits(_unit_signed(ev, index)) if terms or inverted.any() else []
+    low, high = bits[:low_width], bits[low_width:]
+    # Decode groups of low bits, so that a value and "high bits are 0" are at most three terms.
+    parts = [part.tolist() for part in numpy.array_split(range(low_width), 2 if high else 3) if part.size]
+    values = numpy.flatnonzero(chosen.any(axis=1)).tolist()
+    groups = {}
+    for value in values:
+        for part in parts:
+            key = tuple((i, value >> i & 1) for i in part)
+            groups[key] = [(1 if bit else -1, low[i]) for i, bit in key]
+    trees = [*groups.values(), *([[(-1, bit) for bit in high]] if high else [])]
+    decoded = _threshold_trees(ev, trees, -1, Encoding.SIGNED)
+    in_range = decoded[len(groups):]
+    decoded = dict(zip(groups, decoded))
+    matches = dict(zip(values, _threshold_trees(ev, [
+        [decoded[tuple((i, value >> i & 1) for i in part)] for part in parts] + in_range
+        for value in values], -1, Encoding.SIGNED)))
+
+    # Equal columns share a tree.
+    columns = [(bool(invert), tuple(numpy.flatnonzero(column).tolist()))
+               for invert, column in zip(inverted, chosen.T)]
+    outside = [(-sign, bit) for sign, bit in in_range]
+    trees = {column: [matches[value] for value in column[1]] + (outside if column[0] else [])
+             for column in columns}
+    trees = {column: tree for column, tree in trees.items() if tree}
+    merged = dict(zip(trees, _threshold_trees(ev, trees.values(), 1, out_enc)))
+    results = []
+    for column in columns:
+        if column not in merged:
+            results.append(column[0])
+        else:
+            sign, bit = merged[column]
+            results.append((-sign if column[0] else sign, bit))
+    return ev.pack_bits(_term_bits(ev, results, index.batch_shape, out_enc), signed=signed)
 
 
 __all__ = [
@@ -2717,6 +2944,7 @@ __all__ = [
     'decrypt_signed_bits',
     'decrypt_signed_phases',
     'decrypt_signed_uint',
+    'divide',
     'encode_bits_t32',
     'encoding_amplitude',
     'encrypt_integer',
@@ -2724,8 +2952,10 @@ __all__ = [
     'encrypt_signed_uint',
     'eq',
     'eq_uint',
+    'floor_divide',
     'le',
     'le_uint',
+    'lookup',
     'lt',
     'lt_uint',
     'max_uint',

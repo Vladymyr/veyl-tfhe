@@ -87,6 +87,10 @@ def trace_operations(degree):
         x = number(ev, 8, signed=True)
         return integer.mul(ev, x, x, full=True)
 
+    def lookup(width):
+        table = [12, 5, 0, 200, 255, 3, 3, 77, 128, 9, 31, 64, 1, 254, 100, 17]
+        return lambda ev: integer.lookup(ev, table, number(ev, width))
+
     signed, mux = {'signed': True}, {'encoding': 'boolean', 'l1_norm': 2}
     operations = {
         'add8_ripple': pair(integer.add, 8),
@@ -117,6 +121,10 @@ def trace_operations(degree):
             integer.weighted_sum, 8, [12, -7, 3, 0, 25, -1, 9, -14], 1, -150, signed=True, shape=(8,)),
         'count_ones32': one(integer.count_ones, 32),
         'any_of32': one(integer.any_of, 32),
+        'divide8_by_10': one(integer.divide, 8, 10),
+        'divide8_by_10_signed': one(integer.divide, 8, 10, signed=True),
+        'lookup16_of_8_bits': lookup(4),
+        'lookup16_of_8_bits_index8': lookup(8),
     }
     result = {}
     for name, operation in operations.items():
