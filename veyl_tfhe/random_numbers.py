@@ -160,12 +160,17 @@ def _torus_units(rfloats):
     return units.astype(numpy.int64).astype(Torus32)
 
 
+def owned_sample(rng, sample):
+    """Copy a sample of a custom generator, which can return a buffer that it uses again."""
+    return sample if type(rng) in (SecureRNG, DeterministicRNG) else numpy.array(sample)
+
+
 def rand_uniform_bool(thr, rng, shape):
-    return thr.to_device(rng.uniform_bool(shape))
+    return thr.to_device(owned_sample(rng, rng.uniform_bool(shape)))
 
 
 def rand_uniform_torus32(thr, rng, shape):
-    return thr.to_device(rng.uniform_torus32(shape))
+    return thr.to_device(owned_sample(rng, rng.uniform_torus32(shape)))
 
 
 def rand_gaussian_torus32(thr, rng, message: Torus32, sigma: float, shape, centered=False):

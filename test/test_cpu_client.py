@@ -566,18 +566,28 @@ def test_compact_budget_counts_idle_pool_memory():
         pool.free_all_blocks()
 
 
-def test_cloud_key_does_not_share_the_buffer_of_a_generator():
+def test_keys_do_not_share_the_buffer_of_a_generator():
     class Reusing(veyl_tfhe.DeterministicRNG):
-        def uniform_torus32(self, shape):
-            sample = super().uniform_torus32(shape)
-            if not hasattr(self, 'buffer') or self.buffer.size < sample.size:
-                self.buffer = numpy.empty(max(sample.size, 2**16), sample.dtype)
-            view = self.buffer[:sample.size].reshape(shape)
+        buffer = numpy.empty(2**16, numpy.int32)
+
+        def reuse(self, sample):
+            view = self.buffer[:sample.size].reshape(sample.shape)
             view[...] = sample
             return view
 
+        def uniform_bool(self, shape):
+            return self.reuse(super().uniform_bool(shape))
+
+        def uniform_torus32(self, shape):
+            return self.reuse(super().uniform_torus32(shape))
+
     with veyl_tfhe.Context(api='CPU', rng=Reusing(3)) as ctx:
-        secret_key, cloud_key = ctx.make_key_pair(**_SMALL)
+        secret_key = ctx.make_secret_key(**_SMALL)
+        saved = secret_key.dumps()
+        bits = [True, False] * 25
+        ciphertext = ctx.encrypt(secret_key, bits)
+        cloud_key = ctx.make_cloud_key(secret_key)
         before = cloud_key.dumps()
-        ctx.encrypt(secret_key, [True] * 50)
-        assert cloud_key.dumps() == before
+        ctx.encrypt(secret_key, bits)
+        assert secret_key.dumps() == saved and cloud_key.dumps() == before
+        assert ctx.decrypt(secret_key, ciphertext).tolist() == bits
