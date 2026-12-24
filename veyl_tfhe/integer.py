@@ -131,7 +131,7 @@ def encode_bits_t32(
     return numpy.where(_plaintext_bits(bits), amp, -amp).astype(Torus32)
 
 
-def decode_bits_t32(phases: Integers) -> NDArray[numpy.bool_]:
+def decode_bits_t32(phases: Integers) -> NDArray[numpy.bool_] | Any:
     """Decode symmetric Torus32 phases (boolean or signed) into a boolean array."""
     return numpy.asarray(phases, dtype=Torus32) > 0
 
@@ -481,7 +481,7 @@ def encrypt_signed_bits(
 
 
 def decrypt_signed_bits(
-        thr: Thread, secret_key: VeylSecretKey, bit_array: BitArray) -> NDArray[numpy.bool_]:
+        thr: Thread, secret_key: VeylSecretKey, bit_array: BitArray) -> NDArray[numpy.bool_] | Any:
     """Decrypt a :py:class:`BitArray` into a boolean NumPy array."""
     with _thread_device(thr):
         phases = lwe_decrypt(thr, bit_array.to_lwe(), secret_key.lwe_key)
@@ -560,7 +560,7 @@ def decrypt_signed_phases(
 def phase_error_signed_torus(
         phases: Integers,
         expected_bits: Bits,
-        encoding: Encoding | str = Encoding.SIGNED) -> NDArray[numpy.float64]:
+        encoding: Encoding | str = Encoding.SIGNED) -> NDArray[numpy.float64] | Any:
     """Signed torus phase error in ``[-0.5, 0.5)`` against ``+/- amp(encoding)``."""
     expected_t32 = encode_bits_t32(expected_bits, encoding)
     raw = numpy.asarray(phases, dtype=Torus32).view(numpy.uint32)
@@ -698,7 +698,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
         enc = _as_encoding(encoding)
         return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=None)
 
-    def decrypt_bits(self, arr: BitArray) -> NDArray[numpy.bool_]:
+    def decrypt_bits(self, arr: BitArray) -> NDArray[numpy.bool_] | Any:
         """The analogue of :py:func:`decrypt_signed_bits`."""
         return decode_bits_t32(arr.data)
 

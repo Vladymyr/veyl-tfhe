@@ -15,7 +15,7 @@ def boolean_gates(ctx: veyl_tfhe.Context) -> None:
     vm = ctx.make_virtual_machine(cloud_key)
     result = vm.gate_nand(lhs, rhs, dest=vm.empty_ciphertext((2, 2)))
     joined = veyl_tfhe.concatenate([result, vm.gate_constant([[1, 0]])], axis=0)
-    bits: np.ndarray[Any, np.dtype[np.bool_]] = ctx.decrypt(secret_key, joined[0])
+    bits: np.ndarray[Any, np.dtype[np.bool_]] = ctx.decrypt(secret_key, joined[:1])
     print(bits, joined.shape[0], secret_key == ctx.load_secret_key(secret_key.dumps()))
 
 
@@ -52,7 +52,7 @@ def integers(ctx: veyl_tfhe.Context) -> None:
     more = ctx.encrypt_integer(secret_key, [np.int64(1), np.int64(2)], bit_width=8)
     signed = ctx.encrypt_integer(secret_key, np.array([-1, 2]), bit_width=8, signed=True)
     joined: integer.BitArray = veyl_tfhe.concatenate([prices, more])
-    first: integer.BitArray = joined[0]
+    first: integer.BitArray = joined[:1]
     numbers: np.ndarray[Any, Any] = ctx.decrypt_integer(secret_key, first)
     print(evaluator, signed, numbers, prices.bit_width)
 
