@@ -18,7 +18,7 @@ from .random_numbers import SecureRNG, _rand_gaussian_torus32
 from .tgsw import TGswKey, TGswSampleArray, _borrow_nvidia_tgsw_backend
 from .utils import host_array
 from ._keygen import BOOTSTRAP_LOAD_CHUNK_BYTES, keygen_chunk_size
-from ._serialization import HEADER_BYTES, _Reader, dump_object
+from ._serialization import HEADER_BYTES, _Reader, dump_object, write_all
 
 
 def _scratch(rows, width):
@@ -138,8 +138,8 @@ def _words(data, dtype, shape):
 
 
 def _write(file_obj, seed, bodies):
-    file_obj.write(seed.astype('<u4', copy=False).tobytes())
-    file_obj.write(bodies.astype('<i4', copy=False).tobytes())
+    write_all(file_obj, seed.astype('<u4', copy=False).tobytes())
+    write_all(file_obj, bodies.astype('<i4', copy=False).tobytes())
 
 
 def _check_shapes(stored, expected):

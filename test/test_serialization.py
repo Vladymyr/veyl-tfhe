@@ -139,6 +139,42 @@ def test_truncated_file(protocol, kept):
         load_array(io.BytesIO(data), numpy.int32)
 
 
+def test_no_data_is_an_eof_error_with_text():
+    with pytest.raises(EOFError, match='Incomplete key or ciphertext file'):
+        load_object(io.BytesIO())
+
+
+class _ShortWrites(io.RawIOBase):
+    """A raw file that accepts ``limit`` bytes per call."""
+
+    def __init__(self, limit):
+        self.data, self.limit = bytearray(), limit
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        if self.limit is None:
+            return None
+        self.data += data[:self.limit]
+        return min(len(data), self.limit)
+
+
+def test_short_writes_do_not_lose_data():
+    with Context(api='CPU') as ctx:
+        secret_key = ctx.make_secret_key(
+            security_profile=None, lwe_dimension=17, tlwe_polynomial_degree=64)
+        for value in (secret_key, ctx.encrypt(secret_key, [True] * 100),
+                      ctx.encrypt(secret_key, [True] * 100, compact=True)):
+            stream = _ShortWrites(64)
+            value.dump(stream)
+            loads = ctx.load_secret_key if value is secret_key else ctx.load_ciphertext
+            assert loads(bytes(stream.data)) == loads(value.dumps())
+            for limit in (0, None):
+                with pytest.raises(OSError, match='accepts no more data'):
+                    value.dump(_ShortWrites(limit))
+
+
 def _peak_memory(function):
     tracemalloc.start()
     try:

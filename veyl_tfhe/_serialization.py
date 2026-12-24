@@ -230,16 +230,31 @@ class _Reader:
         return data
 
 
+def write_all(file_obj, data):
+    """Write all ``data``. A raw file or a pipe can accept only a part of it in one call."""
+    count = file_obj.write(data)
+    if count is None and isinstance(file_obj, io.RawIOBase):
+        count = 0  # A raw file that would block.
+    if not isinstance(count, int):
+        return  # Some file-like objects return nothing.
+    view = memoryview(data)
+    while count < len(view):
+        if count < 1:
+            raise OSError("The output file accepts no more data")
+        view = view[count:]
+        count = file_obj.write(bytes(view[:_PIECE_BYTES])) or 0
+
+
 class _Writer:
     """Copies array data in pieces. The pickler would give the file a view of the live array."""
 
     def __init__(self, file_obj):
-        self._write = file_obj.write
+        self._file_obj = file_obj
 
     def write(self, data):
         view = pickle.PickleBuffer(data).raw()
         for start in range(0, len(view), _PIECE_BYTES):
-            self._write(bytes(view[start:start + _PIECE_BYTES]))
+            write_all(self._file_obj, bytes(view[start:start + _PIECE_BYTES]))
 
 
 class _Unpickler(pickle._Unpickler):
@@ -307,7 +322,7 @@ def dump_object(value, file_obj):
         value.flags.writeable = False
         pickle.dump(value, _Writer(file_obj), 5)
     else:
-        pickle.dump(value, file_obj)
+        pickle.dump(value, _Writer(file_obj))
 
 
 def load_object(file_obj, *, limit=None):
@@ -315,6 +330,8 @@ def load_object(file_obj, *, limit=None):
     unpickler = _Unpickler(_Reader(file_obj, limit))
     try:
         return _build(unpickler.load())
+    except EOFError as error:  # The pickle module gives no message.
+        raise EOFError("Incomplete key or ciphertext file") from error
     except (AttributeError, LookupError, OverflowError, TypeError, struct.error) as error:
         raise ValueError("Invalid key or ciphertext file") from error
 
