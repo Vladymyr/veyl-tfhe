@@ -43,6 +43,7 @@ jobs:
           test/test_integer_cpu.py
           test/test_integer_batch.py
           test/test_keyswitch_naf_cpu.py
+          test/test_seeded_keyswitch.py
           test/test_benchmark_cuda_gates.py
           test/test_multibit_cpu.py
           test/test_api_low_level.py

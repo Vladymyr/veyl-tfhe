@@ -28,7 +28,7 @@ def openssl_mask(seed, j, level, size, counter=0, domain=b'KSK1'):
 
 
 def test_chacha20_mask_block_matches_openssl_without_device(tmp_path):
-    from veyl_tfhe.nvidia.seeded_keyswitch import _CHACHA20_SOURCE
+    from veyl_tfhe._seeded import _CHACHA20_SOURCE
 
     compiler = shutil.which('c++')
     if compiler is None:
