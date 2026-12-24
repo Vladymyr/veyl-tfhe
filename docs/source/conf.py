@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from veyl_tfhe import _typing
+from veyl_tfhe import _typing, integer
 
 project = "veyl-tfhe"
 copyright = "2026, Vladymyr"
@@ -37,6 +37,9 @@ def typehints_formatter(annotation, config):
         return "booleans, numbers or an array of them"
     if annotation is _typing.Thread:
         return ":py:class:`~veyl_tfhe.CpuThread` or ``NvidiaThread``"
+    if annotation is integer.Evaluator:
+        return (":py:class:`~veyl_tfhe.integer.SignedIntegerEvaluator` or "
+                ":py:class:`~veyl_tfhe.integer.PlaintextSignedEvaluator`")
     origin = typing.get_origin(annotation)
     if origin in (ndarray, NDArray):  # NDArray is an alias object since NumPy 2.5
         dtype = typing.get_args(annotation)[-1]
@@ -49,8 +52,15 @@ def typehints_formatter(annotation, config):
 # External standard-library and NumPy references emitted by sphinx_autodoc_typehints.
 nitpick_ignore = [
     ("py:data", "Ellipsis"),
+    ("py:data", "False"),
+    ("py:data", "True"),
     ("py:data", "typing.Any"),
     ("py:data", "typing.Literal"),
     ("py:data", "typing.Optional"),
+    ("py:data", "typing.Union"),
+    ("py:class", "numpy.bool"),
+    ("py:class", "numpy.integer"),
     ("py:class", "numpy.ndarray"),
 ]
+# Sphinx cannot store the function `typehints_formatter` in its cache.
+suppress_warnings = ["config.cache"]
