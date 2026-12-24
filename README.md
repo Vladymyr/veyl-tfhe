@@ -144,12 +144,13 @@ Integers have 1 to 64 bits. Results wrap modulo `2**bit_width`, so 250 + 10 give
 | Read a public table at an encrypted index | `lookup` |
 | Join batches | `concatenate([first, second])` |
 
-Operands follow NumPy broadcasting rules and need the same width and type. One
-operand can be a public integer or array, which the evaluator can read. A public
-value must fit the type of the encrypted operand. For example, `256` or `-1` with
-unsigned eight-bit integers raises `ValueError`. If both branches of `select` are
-public, wrap one with `constant(evaluator, value, bit_width)`. The names from
-earlier versions, such as `add_uint`, still work for unsigned integers.
+Operands follow NumPy broadcasting rules. In operations on two integers they need
+the same width and type. One operand can be a public integer or array, which the
+evaluator can read. A public value must fit the type of the encrypted operand.
+For example, `256` or `-1` with unsigned eight-bit integers raises `ValueError`.
+If both branches of `select` are public, wrap one with
+`constant(evaluator, value, bit_width)`. The names from earlier versions, such as
+`add_uint`, still work for unsigned integers.
 
 This continues the example above:
 
@@ -162,8 +163,10 @@ This continues the example above:
     print(ctx.decrypt_integer(secret_key, capped))  # [100  80 100]
 ```
 
-`sum_of` returns enough bits for the exact total. On a GTX 1650 Ti, the sum of
-eight 8-bit integers modulo 256 took 168 ms, and separate additions took 542 ms.
+`sum_of` returns enough bits for the exact total. If that takes more than 64
+bits, pass `bit_width` to get the total modulo `2**bit_width`. On a GTX 1650 Ti,
+the sum of eight 8-bit integers modulo 256 took 168 ms, and separate additions
+took 542 ms.
 
 A single public number such as `100` makes multiplication, comparisons,
 `minimum`, `maximum`, `select` and the bitwise functions faster. With 0.6.0, one

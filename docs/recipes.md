@@ -37,6 +37,7 @@ print(ctx.decrypt_integer(secret_key, count))  # [1 2]
 
 `sum_of` returns enough bits for every possible total, so the total is exact.
 Pass `bit_width` to get the total modulo `2**bit_width` with fewer bootstraps.
+It is required if the possible totals need more than 64 bits.
 `weighted_sum` also multiplies each integer by a public weight. The average is the
 total divided by the public number of readings:
 

@@ -92,7 +92,7 @@ cannot establish a rare-failure rate.
 ### Integer circuits
 
 Use `ctx.make_key_pair(security_profile="integer-128")` with
-`ctx.make_integer_evaluator()`, which checks cloud parameters because PBS noise
+`ctx.make_integer_evaluator(cloud_key)`, which checks cloud parameters because PBS noise
 depends on encoding and linear-combination gain (`allow_unaudited_params=True`
 bypasses this for research). Signed bits encode 0 and 1 at `+/-round(2**32 / 12)`
 (`+/-357913941` in `Torus32`). In `BitArray.from_boolean_ciphertext(ct, l1_norm=...)`,
@@ -183,12 +183,14 @@ Leave secret keys and sensitive data out of reports.
 
 ## Client without a GPU
 
-`Context(api='CPU')` uses the same parameters, `SecureRNG` and noise as the GPU.
-Only the polynomial product differs: a floating-point FFT on 16-bit halves of the
-coefficients, rounded to the exact integer result. For a fixed random stream, the
-tests compare its keys and ciphertexts with the GPU bit by bit. The older on-demand seeded
-key-switch mode still requires a GPU for key generation. The secret key is never written to the cloud
-key file. Neither implementation was reviewed for timing or other side channels.
+`Context(api='CPU')` uses the same parameters, `SecureRNG` and noise as the GPU. Two
+products have their own implementation. The product with the ring key is a
+floating-point FFT on 16-bit halves of the coefficients, rounded to the exact
+integer result. The bodies of the key-switch key use NumPy integer arithmetic. For a
+fixed random stream, the tests compare its keys and ciphertexts with the GPU bit by
+bit. The older on-demand seeded key-switch mode still requires a GPU for key
+generation. The secret key is never written to the cloud key file. Neither
+implementation was reviewed for timing or other side channels.
 
 Across processes, keep the secret key on the client and send
 only the cloud key and ciphertexts to the evaluator. Stored objects embed their

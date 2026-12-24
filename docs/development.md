@@ -120,7 +120,7 @@ calls scope allocations and launches to their owning device and restore the
 caller's current device on exit. When passing keys or ciphertexts between
 streams, order the producer and consumer with a CUDA event or stream
 synchronization. veyl-tfhe tracks pooled operands through submission, including copies,
-gathers and integer stacks. Keep keys, unpooled inputs and owners of raw CuPy
+gathers and integer stacks. Keep keys, integer evaluators, unpooled inputs and owners of raw CuPy
 arrays used outside veyl-tfhe alive until their last consumer finishes. Pooled operands retire behind completion events, and idle per-stream pool buckets and slabs are reclaimed
 once their completion events finish under the pool's retained stream and byte
 caps.
@@ -202,8 +202,8 @@ When the NVIDIA backend loads, `veyl_tfhe/cuda_env.py` reads `CUDA_PATH`, then `
 | `VEYL_NVIDIA_FUSED_COOP_1024`, `VEYL_NVIDIA_FUSED_CHUNK_1024` | Unset: follow `VEYL_NVIDIA_FUSED_1024`; `0`/`1` per kernel | Per call |
 | `VEYL_NVIDIA_GROUPED_2048` | On when eligible; `0`: use the non-grouped degree-2048 64 KiB kernel (Goldilocks keys only) | Once per blind rotation |
 | `VEYL_NVIDIA_NTT2048_FIELD` | Unset: two-prime `crt28` when the decomposition fits, else `goldilocks`; set `crt28` or `goldilocks` to force one | Key transform |
-| `VEYL_NVIDIA_FUSED_2048` | On; `0`: classic degree-2048 NTT core in both kernels (Goldilocks keys only) | Per call |
-| `VEYL_NVIDIA_FUSED_COOP_2048`, `VEYL_NVIDIA_FUSED_GROUPED_2048` | Unset: follow `VEYL_NVIDIA_FUSED_2048`; `0`/`1` per kernel | Per call |
+| `VEYL_NVIDIA_FUSED_2048` | On; `0`: classic degree-2048 NTT core in both kernels for Goldilocks keys, no two-block dispatch for CRT28 keys | Per call |
+| `VEYL_NVIDIA_FUSED_COOP_2048`, `VEYL_NVIDIA_FUSED_GROUPED_2048` | Unset: follow `VEYL_NVIDIA_FUSED_2048`; `0`/`1` per kernel. For CRT28 keys only the first one matters: `0` disables two-block dispatch | Per call |
 | `VEYL_NVIDIA_COOP_2048` | On when eligible; `0`: disable two-block degree-2048 dispatch; internal batch cap is 8 | Once per blind rotation |
 | `VEYL_NVIDIA_FUSED_LARGE_NTT` | On; `0`: per-stage NTT kernels at degrees 4096 and 8192 | Per call |
 | `VEYL_NVIDIA_COOP_LARGE` | On; `0`: two-kernel fused path at small batches for degrees 4096 and 8192 | Per call |

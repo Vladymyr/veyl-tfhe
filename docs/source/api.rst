@@ -179,11 +179,11 @@ thread and select the encoding.
 .. autofunction:: veyl_tfhe.integer.decrypt_signed_uint
 
 The operations take an evaluator as ``ev`` and return a new
-:py:class:`~veyl_tfhe.integer.BitArray`. An operand is a
-:py:class:`~veyl_tfhe.integer.BitArray`, one public integer, or an array or nested list of
-them, but at least one operand must be encrypted. Batch shapes follow NumPy broadcasting
-rules. Operands with different widths or types and public values outside the range raise
-``ValueError``.
+:py:class:`~veyl_tfhe.integer.BitArray`, or two for :py:func:`~veyl_tfhe.integer.divide`.
+An operand is a :py:class:`~veyl_tfhe.integer.BitArray`, one public integer, or an array
+or nested list of them, but at least one operand must be encrypted. Batch shapes follow
+NumPy broadcasting rules. Public values outside the range raise ``ValueError``. So do two
+operands with different widths or types, except in ``sum_of`` and ``weighted_sum``.
 
 The following functions read the type of the operands. Both must be signed or both
 unsigned, with the same width. A public operand takes the type of the ciphertext.
@@ -212,7 +212,7 @@ With ``output_encoding='boolean'``, Boolean gates accept the result of
 .. autofunction:: veyl_tfhe.integer.absolute
 
 Totals, scores with public weights, and counts reduce a batch axis, a list or the bits of
-each integer. They need fewer waves than repeated calls of
+each integer. With three or more integers they can need fewer waves than repeated calls of
 :py:func:`~veyl_tfhe.integer.add`.
 
 .. autofunction:: veyl_tfhe.integer.sum_of

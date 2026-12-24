@@ -11,8 +11,8 @@
   accept unsigned integers only.
 - `integer.sum_of` and `weighted_sum` add encrypted integers along a batch axis or
   from a list, with public integer weights and an offset. The default result width
-  holds every possible sum. On a GTX 1650 Ti, eight 8-bit integers modulo 256 took
-  168 ms, down from 542 ms with separate additions.
+  holds every possible sum, up to 64 bits. On a GTX 1650 Ti, eight 8-bit integers
+  modulo 256 took 168 ms, down from 542 ms with separate additions.
 - `integer.count_ones`, `any_of` and `all_of` reduce encrypted bits.
 - `integer.divide` and `floor_divide` divide by a public positive integer and round
   as Python does. `integer.lookup` reads a public table at an encrypted index.
@@ -50,7 +50,12 @@
   `stats['waves_dropped']` counts the older ones.
 - Unused internal functions, kernels and the `VEYL_BENCH_WARMUP` setting are gone.
   Two undocumented methods of `NvidiaTGswNTT` went with them:
-  `blind_rotate_from_mu` and `blind_rotate_from_test_vector`.
+  `blind_rotate_from_mu` and `blind_rotate_from_test_vector`. The modules
+  `polynomial_transform`, `polynomial_transform_fft` and `polynomial_transform_ntt`
+  are gone too. The reference transforms are in `veyl_tfhe.transform.fft` and
+  `veyl_tfhe.transform.ntt`.
+- `dump` writes everything to raw files and pipes that accept only a part of the
+  data in one call. Before, the file could be incomplete without an error.
 
 ### Speed and memory
 
