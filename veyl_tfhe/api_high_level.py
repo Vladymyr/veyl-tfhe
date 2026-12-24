@@ -11,7 +11,7 @@ from .cpu_client import CpuThread
 from ._serialization import DEFAULT_MAX_BYTES, open_source, write_all
 from ._typing import Bits, Integers, Shape, Source, Thread, WritableFile
 from .integer import BitArray, SignedIntegerEvaluator
-from .lwe import LweSampleArray
+from .lwe import LweSampleArray, _Ciphertext
 from .api_low_level import (
     VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
     _require_key, encrypt, decrypt, empty_ciphertext)
@@ -190,7 +190,7 @@ class CompactCloudKey(_Transport):
 
 
 @dataclass(frozen=True, slots=True)
-class CompactCiphertext(_Transport):
+class CompactCiphertext(_Transport, _Ciphertext):
     """Fresh encrypted bits for transport. Shape matches the plaintext."""
 
     shape: Shape
@@ -201,7 +201,7 @@ class CompactCiphertext(_Transport):
 
 
 @dataclass(frozen=True, slots=True)
-class CompactInteger(_Transport):
+class CompactInteger(_Transport, _Ciphertext):
     """Fresh encrypted integers for transport. The last axis of ``shape`` holds the bits."""
 
     shape: Shape

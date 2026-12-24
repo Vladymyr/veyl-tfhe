@@ -314,6 +314,8 @@ def _raise_noise_count(dest, *sources):
 class _Ciphertext:
     """Prevent implicit truth tests and NumPy's fallback to an object scalar."""
 
+    __slots__ = ()
+
     def __bool__(self) -> NoReturn:
         raise TypeError(
             "Encrypted data has no truth value. Use integer.select or an encrypted gate. "

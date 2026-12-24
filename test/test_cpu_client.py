@@ -591,3 +591,14 @@ def test_keys_do_not_share_the_buffer_of_a_generator():
         ctx.encrypt(secret_key, bits)
         assert secret_key.dumps() == saved and cloud_key.dumps() == before
         assert ctx.decrypt(secret_key, ciphertext).tolist() == bits
+
+
+def test_compact_inputs_have_no_truth_value():
+    context = veyl_tfhe.Context(api='CPU')
+    secret_key = context.make_secret_key(**_SMALL)
+    for item in (context.encrypt(secret_key, False, compact=True),
+                 context.encrypt_integer(secret_key, 0, 8, allow_unaudited_params=True, compact=True)):
+        for call in (bool, numpy.asarray, numpy.sum, lambda x: numpy.add(x, 1)):
+            with pytest.raises(TypeError):
+                call(item)
+        assert numpy.shape(item) == item.shape and item == copy.copy(item)
