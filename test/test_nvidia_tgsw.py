@@ -184,6 +184,11 @@ def test_transform_rows_uses_one_field_and_matches_the_whole_key(monkeypatch, de
         assert actual == expected
         with pytest.raises(ValueError, match='Expected samples of shape'):
             backend.transform_rows(2, lambda start, stop: cupy.asarray(samples[:3]))
+        one = samples[:1]
+        for out in (cupy.empty(one.shape + (2,), cupy.uint64)[..., 0], cupy.empty(one.shape, cupy.int64),
+                    numpy.empty(one.shape, numpy.uint64)):
+            with pytest.raises(ValueError, match='contiguous uint64 output'):
+                backend.transform_samples(one, return_device=True, out=out)
     finally:
         backend.close()
 
