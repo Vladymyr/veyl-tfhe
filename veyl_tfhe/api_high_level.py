@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 
 from .cuda_env import thread_device as _thread_device
 from .cpu_client import CpuThread
-from ._serialization import DEFAULT_MAX_BYTES, open_source, write_all
+from ._serialization import DEFAULT_MAX_BYTES, Writer, open_source
 from ._typing import Bits, Integers, Shape, Source, Thread, WritableFile
 from .integer import BitArray, SignedIntegerEvaluator
 from .lwe import LweSampleArray, _Ciphertext
@@ -165,7 +165,7 @@ class _Transport:
 
     def dump(self, file_obj: WritableFile) -> None:
         """Write the complete snapshot to a binary stream."""
-        write_all(file_obj, self._data)
+        Writer(file_obj).write(self._data)
 
     def dumps(self) -> bytes:
         """Return the original immutable bytes."""

@@ -46,7 +46,10 @@ class ReadableFile(Protocol):
 
 
 class WritableFile(Protocol):
-    """A file open for writing in binary mode."""
+    """
+    A file open for writing in binary mode. ``write`` returns the number of accepted bytes.
+    ``None`` means that it accepted everything, except for a raw file, which would block.
+    """
 
     def write(self, data: bytes, /) -> object: ...
 

@@ -11,7 +11,7 @@ import numpy
 import pytest
 
 from veyl_tfhe import Context, VeylCloudKey, VeylParameters, VeylSecretKey
-from veyl_tfhe._serialization import dump_object, load_array, load_object
+from veyl_tfhe._serialization import Writer, dump_object, load_array, load_object
 from veyl_tfhe.api_low_level import _check_cloud_key
 from veyl_tfhe.lwe import LweParams, LweSampleArray
 from utils import HostThread
@@ -145,34 +145,49 @@ def test_no_data_is_an_eof_error_with_text():
 
 
 class _ShortWrites(io.RawIOBase):
-    """A raw file that accepts ``limit`` bytes per call."""
+    """A raw file that accepts ``limit`` bytes per call and returns ``result(count, size)``."""
 
-    def __init__(self, limit):
-        self.data, self.limit = bytearray(), limit
+    def __init__(self, limit, result=lambda count, size: count):
+        self.data, self.limit, self.result = bytearray(), limit, result
 
     def writable(self):
         return True
 
     def write(self, data):
-        if self.limit is None:
-            return None
         self.data += data[:self.limit]
-        return min(len(data), self.limit)
+        return self.result(min(len(data), self.limit), len(data))
 
 
-def test_short_writes_do_not_lose_data():
+def test_writes_to_unusual_files():
     with Context(api='CPU') as ctx:
         secret_key = ctx.make_secret_key(
             security_profile=None, lwe_dimension=17, tlwe_polynomial_degree=64)
         for value in (secret_key, ctx.encrypt(secret_key, [True] * 100),
                       ctx.encrypt(secret_key, [True] * 100, compact=True)):
-            stream = _ShortWrites(64)
-            value.dump(stream)
             loads = ctx.load_secret_key if value is secret_key else ctx.load_ciphertext
-            assert loads(bytes(stream.data)) == loads(value.dumps())
-            for limit in (0, None):
-                with pytest.raises(OSError, match='accepts no more data'):
-                    value.dump(_ShortWrites(limit))
+            for stream in (_ShortWrites(64), _ShortWrites(64, lambda count, size: numpy.int64(count)),
+                           _ShortWrites(2**20, lambda count, size: True),
+                           _ShortWrites(2**20, lambda count, size: 'done')):
+                value.dump(stream)
+                assert loads(bytes(stream.data)) == loads(value.dumps())
+            for result in (0, None, False, -1, 2**20):
+                with pytest.raises(OSError, match='The output file accepted'):
+                    value.dump(_ShortWrites(1, lambda count, size: result))
+
+
+def test_none_from_other_files_means_everything():
+    results = [3, None, None]
+    data = bytearray()
+
+    def write(piece):
+        result = results.pop(0)
+        data.extend(piece[:result])
+        return result
+
+    writer = Writer(SimpleNamespace(write=write))
+    writer.write(b'one piece')
+    writer.write(b' and more')
+    assert data == b'one piece and more'
 
 
 def _peak_memory(function):

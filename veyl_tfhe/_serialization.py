@@ -7,6 +7,7 @@ parameter objects are built from these records afterwards, from checked values.
 
 import io
 import math
+import operator
 import os
 import pickle
 import re
@@ -230,23 +231,12 @@ class _Reader:
         return data
 
 
-def write_all(file_obj, data):
-    """Write all ``data``. A raw file or a pipe can accept only a part of it in one call."""
-    count = file_obj.write(data)
-    if count is None and isinstance(file_obj, io.RawIOBase):
-        count = 0  # A raw file that would block.
-    if not isinstance(count, int):
-        return  # Some file-like objects return nothing.
-    view = memoryview(data)
-    while count < len(view):
-        if count < 1:
-            raise OSError("The output file accepts no more data")
-        view = view[count:]
-        count = file_obj.write(bytes(view[:_PIECE_BYTES])) or 0
+class Writer:
+    """
+    Writes data in pieces and repeats the part that a raw file or a pipe did not accept.
 
-
-class _Writer:
-    """Copies array data in pieces. The pickler would give the file a view of the live array."""
+    The pieces are copies. The pickler would give the file a view of the live array.
+    """
 
     def __init__(self, file_obj):
         self._file_obj = file_obj
@@ -254,7 +244,22 @@ class _Writer:
     def write(self, data):
         view = pickle.PickleBuffer(data).raw()
         for start in range(0, len(view), _PIECE_BYTES):
-            write_all(self._file_obj, bytes(view[start:start + _PIECE_BYTES]))
+            self._write_piece(bytes(view[start:start + _PIECE_BYTES]))
+
+    def _write_piece(self, piece):
+        while piece:
+            count = self._file_obj.write(piece)
+            if count is None and isinstance(self._file_obj, io.RawIOBase):
+                count = 0  # The file would block.
+            if count is None or count is True:
+                return
+            try:
+                count = operator.index(count)
+            except TypeError:
+                return  # Not a count. As for None, the file accepted everything.
+            if not 0 < count <= len(piece):
+                raise OSError(f"The output file accepted {count} of {len(piece)} bytes")
+            piece = piece[count:]
 
 
 class _Unpickler(pickle._Unpickler):
@@ -320,9 +325,9 @@ def dump_object(value, file_obj):
         # Version 0.7.0 loads the data of a read-only array with one copy less.
         value = value.view()
         value.flags.writeable = False
-        pickle.dump(value, _Writer(file_obj), 5)
+        pickle.dump(value, Writer(file_obj), 5)
     else:
-        pickle.dump(value, _Writer(file_obj))
+        pickle.dump(value, Writer(file_obj))
 
 
 def load_object(file_obj, *, limit=None):
