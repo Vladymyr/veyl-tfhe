@@ -182,8 +182,9 @@ The operations take an evaluator as ``ev`` and return a new
 :py:class:`~veyl_tfhe.integer.BitArray`, or two for :py:func:`~veyl_tfhe.integer.divide`.
 An operand is a :py:class:`~veyl_tfhe.integer.BitArray`, one public integer, or an array
 or nested list of them, but at least one operand must be encrypted. Batch shapes follow
-NumPy broadcasting rules. Public values outside the range raise ``ValueError``. So do two
-operands with different widths or types, except in ``sum_of`` and ``weighted_sum``.
+NumPy broadcasting rules. Arithmetic, comparisons, bitwise operations and ``select`` raise
+``ValueError`` if two encrypted integers have different widths or types, or if a public
+operand does not fit the type of the encrypted one.
 
 The following functions read the type of the operands. Both must be signed or both
 unsigned, with the same width. A public operand takes the type of the ciphertext.
