@@ -99,21 +99,22 @@ bypasses this for research). Signed bits encode 0 and 1 at `+/-round(2**32 / 12)
 pass `1` for fresh or single-bootstrap ciphertexts and `2` for MUX outputs so
 the evaluator converts inputs before carry chains when needed.
 
-For signed inputs on `integer-128`, key-averaged conditional log2 failure upper
-bounds (rounded up toward zero) are `-147.06` per three-input signed PBS,
-`-143.15` for 8-bit ripple addition (15 PBS), `-144.06` for an 8-bit `select`
-(16 PBS), `-142.81` for 8-bit `min_uint` and `max_uint` with either comparison
-circuit, and `-139.60` for a full 8x8 to 16-bit Dadda product (176 PBS), signed
-or unsigned.
+For inputs in the signed-bit encoding on `integer-128`, key-averaged conditional
+log2 failure upper bounds (rounded up toward zero) are `-147.06` per three-input
+signed PBS, `-143.15` for 8-bit ripple addition (15 PBS), `-144.06` for an 8-bit
+`select` (16 PBS), `-142.81` for 8-bit `min_uint` and `max_uint` with either
+comparison circuit, and `-139.60` for a full 8x8 to 16-bit Dadda product (176
+PBS), signed or unsigned. The bounds for `select`, `min_uint` and `max_uint` add
+the two-input and three-input PBS separately.
 
 Boolean inputs that are MUX outputs use larger combinations at a larger decision
 radius. Their bounds per PBS are `-198.02` for products (L1 norm 4 at 1/8),
 `-209.74` for equality (8 at 1/4) and `-273.21` for equality with a signed
-operand (7 at 1/4).
+operand (7 at `1/4 - 2**-32`).
 
-A circuit has at most its number of bootstraps times the bound of the
-three-input PBS: `-140.20` for the exact sum of eight 8-bit integers (116 PBS),
-`-139.22` for a weighted sum of eight signed 8-bit integers (228 PBS) and
+A simpler bound for every circuit is its number of bootstraps times the bound of
+the three-input PBS: `-140.20` for the exact sum of eight 8-bit integers (116
+PBS), `-139.22` for a weighted sum of eight signed 8-bit integers (228 PBS) and
 `-141.35` for a signed 8-bit division by 10 (52 PBS). Count the bootstraps of
 all lanes and steps of a computation. Up to 546,708 stay below `2**-128` in this
 model.

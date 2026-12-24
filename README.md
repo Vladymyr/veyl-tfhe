@@ -146,8 +146,9 @@ Integers have 1 to 64 bits. Results wrap modulo `2**bit_width`, so 250 + 10 give
 
 Operands follow NumPy broadcasting rules. In operations on two integers they need
 the same width and type. One operand can be a public integer or array, which the
-evaluator can read. It must fit the type of the encrypted operand. For example,
-adding `256` or `-1` to unsigned eight-bit integers raises `ValueError`.
+evaluator can read. It must fit the type of the encrypted operand, except as a
+divisor, a weight or a table entry. For example, adding `256` or `-1` to unsigned
+eight-bit integers raises `ValueError`.
 If both branches of `select` are public, wrap one with
 `constant(evaluator, value, bit_width)`. The names from earlier versions, such as
 `add_uint`, still work for unsigned integers.
