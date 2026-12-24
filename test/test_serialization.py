@@ -167,10 +167,11 @@ def test_writes_to_unusual_files():
             loads = ctx.load_secret_key if value is secret_key else ctx.load_ciphertext
             for stream in (_ShortWrites(64), _ShortWrites(64, lambda count, size: numpy.int64(count)),
                            _ShortWrites(2**20, lambda count, size: True),
+                           _ShortWrites(2**20, lambda count, size: numpy.True_),
                            _ShortWrites(2**20, lambda count, size: 'done')):
                 value.dump(stream)
                 assert loads(bytes(stream.data)) == loads(value.dumps())
-            for result in (0, None, False, -1, 2**20):
+            for result in (0, None, False, numpy.False_, -1, 2**20):
                 with pytest.raises(OSError, match='The output file accepted'):
                     value.dump(_ShortWrites(1, lambda count, size: result))
 

@@ -251,7 +251,9 @@ class Writer:
             count = self._file_obj.write(piece)
             if count is None and isinstance(self._file_obj, io.RawIOBase):
                 count = 0  # The file would block.
-            if count is None or count is True:
+            if isinstance(count, (bool, numpy.bool_)):
+                count = len(piece) if count else 0
+            if count is None:
                 return
             try:
                 count = operator.index(count)
