@@ -6242,8 +6242,10 @@ class NvidiaTGswNTT:
             raise ValueError(f"Expected samples of shape {out.shape}, got {samples_arr.shape}")
         if out is not None and (
                 not isinstance(out, cupy.ndarray) or out.device.id != self._device_id
-                or out.dtype != numpy.uint64 or not out.flags.c_contiguous):
-            raise ValueError(f"Expected a contiguous uint64 output on device {self._device_id}")
+                or out.dtype != numpy.uint64 or not out.flags.c_contiguous or out.data.ptr % 8
+                or (xp is cupy and cupy.may_share_memory(out, samples_arr))):
+            raise ValueError(
+                f"Expected a separate contiguous uint64 output on device {self._device_id}")
 
         if ntt_field is None:
             ntt_field = requested_ntt2048_field(polynomial_degree)
