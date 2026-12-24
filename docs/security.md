@@ -103,11 +103,29 @@ For signed inputs on `integer-128`, key-averaged conditional log2 failure upper
 bounds (rounded up toward zero) are `-147.06` per three-input signed PBS,
 `-143.15` for 8-bit ripple addition (15 PBS), `-144.06` for an 8-bit `select`
 (16 PBS), `-142.81` for 8-bit `min_uint` and `max_uint` with either comparison
-circuit, and `-139.60` for a full 8x8 to 16-bit Dadda product (176 PBS). Fresh GPU checks across 16 `SecureRNG` keys x
-256 samples/key recorded zero bit and integer failures across all tested
-patterns, including 8-bit addition and full 8x8 Dadda multiplication. Samples
-within a key share keys and evaluation keys. The report does not derive a
-failure-probability bound from these observations.
+circuit, and `-139.60` for a full 8x8 to 16-bit Dadda product (176 PBS), signed
+or unsigned.
+
+Boolean inputs that are MUX outputs use larger combinations at a larger decision
+radius. Their bounds per PBS are `-198.02` for products (L1 norm 4 at 1/8),
+`-209.74` for equality (8 at 1/4) and `-273.21` for equality with a signed
+operand (7 at 1/4).
+
+A circuit has at most its number of bootstraps times the bound of the
+three-input PBS: `-140.20` for the exact sum of eight 8-bit integers (116 PBS),
+`-139.22` for a weighted sum of eight signed 8-bit integers (228 PBS) and
+`-141.35` for a signed 8-bit division by 10 (52 PBS). Count the bootstraps of
+all lanes and steps of a computation. Up to 546,708 stay below `2**-128` in this
+model.
+
+GPU checks with 16 `SecureRNG` keys x 256 samples/key on a GTX 1650 Ti recorded
+zero bit and integer failures in 4.6 million circuit bootstraps. They cover
+addition, full unsigned and signed 8x8 products, negation, absolute values, MUX
+outputs, weighted sums, totals that feed a comparison and a selection, counts,
+division by a public number, table lookups and batches. The largest error before
+a decision was 12% of its radius. The noise variance after a bootstrap was 0.24
+times the model value. Samples within a key share keys and evaluation keys. The
+report does not derive a failure-probability bound from these observations.
 [Integer noise budget](evidence/integer-128-noise-budget.json),
 [Integer measurements](evidence/integer-128-noise.json)
 
