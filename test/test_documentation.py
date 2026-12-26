@@ -85,12 +85,8 @@ def test_programs_on_the_gpu(path, sections):
         names['ctx'].close()
 
 
-def test_gpu_examples_lifecycle_and_errors(monkeypatch):
-    import runpy
+def _make_fake_example_context(events):
     import numpy
-
-    root = Path(__file__).parents[1] / 'examples'
-    events = []
 
     class FakeContext:
         def __init__(self, **kwargs):
@@ -147,6 +143,16 @@ def test_gpu_examples_lifecycle_and_errors(monkeypatch):
             events.append('decrypt')
             return numpy.zeros(16, dtype=bool)
 
+    return FakeContext
+
+
+def test_gpu_examples_lifecycle_and_errors(monkeypatch):
+    import runpy
+
+    root = Path(__file__).parents[1] / 'examples'
+    events = []
+    FakeContext = _make_fake_example_context(events)
+
     # 1. multi_gpu.py skips on a single GPU before creating any Context or keys.
     monkeypatch.setattr(veyl_tfhe, 'Context', FakeContext)
     monkeypatch.setattr(veyl_tfhe, 'find_devices', lambda: (events.append('discover') or [0]))
@@ -191,7 +197,16 @@ def test_gpu_examples_lifecycle_and_errors(monkeypatch):
         runpy.run_path(str(root / 'gate_nand.py'), run_name='__main__')
     assert 'close' in events
 
-    # 4. demo_all_features.py propagates exceptions, fails on mismatch, synchronizes, and closes.
+
+def test_demo_all_features_lifecycle_and_errors(monkeypatch):
+    pytest.importorskip('cupy')
+    import runpy
+
+    root = Path(__file__).parents[1] / 'examples'
+    events = []
+    FakeContext = _make_fake_example_context(events)
+
+    # demo_all_features.py propagates exceptions, fails on mismatch, synchronizes, and closes.
     def boom():
         raise RuntimeError('probe')
 
