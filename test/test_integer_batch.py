@@ -206,7 +206,7 @@ def test_batch_fills_rotation_steps_like_direct_execution(monkeypatch):
     total = integer.add(batch, a, b)
     assert ev.decrypt_integer(batch.run(total)[0]) == (199 + 215) % 256
     assert (ev.stats['pbs_calls'], ev.stats['pbs_per_lane']) == (8, 15)
-    # Recording keeps the 0.8.0 circuits so a batch never needs more steps.
+    # Recording keeps the 0.8.0 circuits so the recorded programs asserted below stay within their step bounds.
     monkeypatch.setattr(PlaintextSignedEvaluator, '_rotation_widths', lambda self: (80, 8))
     flags = ev.encrypt_bits([[i % 2 == 0, i % 3 == 0, True] for i in range(32)])
     ev.reset_stats()

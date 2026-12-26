@@ -57,7 +57,9 @@ from .lwe import (
     DecryptOnlyInteger,
     LweSampleArray,
     _Ciphertext,
+    _Transport,
     _check_transport,
+    _transport_error,
     concatenate as lwe_concatenate,
     _check_lwe_params,
     _planner,
@@ -1227,6 +1229,18 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
     def _ciphertext(self, arr: BitArray) -> LweSampleArray:
         ciphertext = arr.to_lwe()
         _check_lwe_params(self.params.in_out_params, ciphertext)
+        if getattr(self.thr, 'nvidia_backend', False):
+            expected = getattr(self.thr, 'device_id', None)
+            for name in ('a', 'b', 'current_variances'):
+                backing = getattr(ciphertext, name, None)
+                if isinstance(backing, numpy.ndarray):
+                    raise ValueError(
+                        "Ciphertext arrays are in host memory, not on the GPU; "
+                        "transfer x.dumps() with gpu.load_integer")
+                dev = getattr(backing, 'device', None)
+                if dev is not None and expected is not None and dev.id != expected:
+                    raise ValueError(
+                        f"Ciphertext arrays are on GPU {dev.id}, not on evaluator GPU {expected}")
         return ciphertext
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
@@ -1894,7 +1908,7 @@ def _bit_list(ev, arr: BitArray) -> list[BitArray]:
     return [arr] if arr.bit_width is None else ev.unpack_bits(arr)
 
 
-def _ripple_operands(ev, a, b):
+def _ripple_operands(ev: Evaluator, a: BitArray, b: BitArray) -> tuple[BitArray, BitArray]:
     # Refresh noisy Boolean inputs together before adding a carry.
     operands = [a, b]
     refresh = [i for i, x in enumerate(operands)
@@ -1909,7 +1923,7 @@ def _ripple_operands(ev, a, b):
             else:
                 operands[i] = ev.pack_bits(bits[:a.bit_width], signed=a.signed)
                 bits = bits[a.bit_width:]
-    return tuple(operands)
+    return operands[0], operands[1]
 
 
 def _widths_steps(widths, lanes: int, sms: int, small: int) -> float:
@@ -1959,7 +1973,7 @@ def _prefix_fold(terms, *, symbolic: bool = False):
 @lru_cache(maxsize=256)
 def _prefix_build_waves(blocks: tuple[int, ...], fast: bool):
     """Build carry-plan waves for ``blocks`` as ``('r', j, i)`` and ``('g', i, k, j)`` tasks."""
-    ready = {('r', 0): 0}
+    ready: dict[tuple[Any, ...], int] = {('r', 0): 0}
     waves: list[list[tuple[Any, ...]]] = []
 
     def put(task, deps, out):
@@ -1989,7 +2003,7 @@ def _prefix_build_waves(blocks: tuple[int, ...], fast: bool):
 
 def _prefix_simulate_widths(sym_pairs, r0_sym, sym_last, waves, convert_folded: bool) -> tuple[int, ...]:
     """Return exact unfolded PBS widths per wave for symbolic inputs."""
-    n, nxt = len(sym_pairs), 0
+    n, nxt, count = len(sym_pairs), 0, 0
     r = {0: r0_sym}
     g = {(i, i + 1): p for i, p in enumerate(sym_pairs)}
     done: set[int] = set()
@@ -2005,7 +2019,8 @@ def _prefix_simulate_widths(sym_pairs, r0_sym, sym_last, waves, convert_folded: 
         return val
 
     for wave in (*waves, ()):
-        count, updates = 0, []
+        count = 0
+        updates: list[tuple[Any, ...]] = []
         for task in wave:
             if task[0] == 'r':
                 _, j, i = task
@@ -2124,6 +2139,7 @@ def _add_sub_core(
         x, pub_bits, public_first = public
         _check_operands(ev, x)
         K = x.bit_width
+        assert K is not None
         eff_pub = [(not bit) if (subtract and not public_first) else bit for bit in pub_bits]
         sym_pairs = tuple((bit, ('x', i)) if public_first else (('x', i), bit)
                           for i, bit in enumerate(eff_pub))
@@ -2142,23 +2158,20 @@ def _add_sub_core(
 
     a, b = _integer_operands(ev, a, b)
     K = a.bit_width
+    assert K is not None
     if _prefix_can_gain(a.lanes, sms, small) and K >= 2:
         sym_pairs = tuple((('a', i), ('b', i)) for i in range(K))
         plan, widths = _carry_plan(sym_pairs, subtract, sym_pairs, a.lanes, sms, small, convert_folded)
         if plan and len(widths) < K:
             ripple_ref = sum(K for x in (a, b) if x.encoding is Encoding.BOOLEAN and x.l1_norm > 1)
-            prefix_ref = sum(K for x in (a, b) if not _is_unit_signed(x))
+            prefix_ref = (
+                (0 if _is_unit_signed(a) else K) if a is b
+                else sum(K for x in (a, b) if not _is_unit_signed(x)))
             ripple_w = ((ripple_ref,) if ripple_ref else ()) + (2,) * (K - 1) + (1,)
             prefix_w = ((prefix_ref,) if prefix_ref else ()) + widths
             if _widths_steps(prefix_w, a.lanes, sms, small) < _widths_steps(ripple_w, a.lanes, sms, small):
                 if prefix_ref:
-                    ops = [a, b]
-                    need = [i for i, x in enumerate(ops) if not _is_unit_signed(x)]
-                    ref = ev.pbs_wave([_refresh_item(ev, (1, bit), Encoding.SIGNED)
-                                       for i in need for bit in ev.unpack_bits(ops[i])])
-                    for pos, i in enumerate(need):
-                        ops[i] = ev.pack_bits(ref[pos * K:(pos + 1) * K], signed=a.signed)
-                    a, b = ops
+                    a, b = _unit_signed_pair(ev, a, b)
                 b_sign = -1 if subtract else 1
                 pairs = [((1, ai), (b_sign, bi)) for ai, bi in zip(ev.unpack_bits(a), ev.unpack_bits(b))]
                 return ev.pack_bits(
@@ -2714,7 +2727,8 @@ def _fa_plan(heights):
     for height in heights:
         queues.append([deque(range(next_wire, next_wire + height))] if height else [])
         next_wire += height
-    waves, result = [], []
+    waves: list[list[tuple[list[int], tuple[int, ...]]]] = []
+    result: list[int | None] = []
     for c, qs in enumerate(queues):
         md, cnt = 0, counts[c]
         while cnt > 1:
@@ -3238,6 +3252,10 @@ def _check_operands(ev: Evaluator, *operands: BitArray) -> None:
     for x in operands:
         if isinstance(x.data, _Pending):
             raise TypeError(_RECORDED_ERROR)
+        if isinstance(ev, PlaintextSignedEvaluator) and isinstance(x.data, LweSampleArray):
+            raise TypeError(
+                "PlaintextSignedEvaluator cannot evaluate LweSampleArray ciphertexts; "
+                "use Context.make_integer_evaluator on a GPU")
     check_open = getattr(ev, '_check_open', None)
     if check_open is not None:
         check_open()
@@ -3395,6 +3413,7 @@ def shift_left(
     width = x.bit_width
     assert width is not None
     _check_recorded(ev, x)
+    _check_operands(ev, x)
     out_enc = x.encoding if output_encoding is None else _as_encoding(output_encoding)
     shift = min(shift, width)
     bits = _zeros(ev, x, shift) + ev.unpack_bits(x)
@@ -3419,6 +3438,7 @@ def shift_right(
     width = x.bit_width
     assert width is not None
     _check_recorded(ev, x)
+    _check_operands(ev, x)
     out_enc = x.encoding if output_encoding is None else _as_encoding(output_encoding)
     shift = min(shift, width)
     res = ev.pack_bits(_extended_bits(ev, x, shift)[shift:], signed=x.signed)
@@ -3459,6 +3479,7 @@ def rotate_right(
     width = x.bit_width
     assert width is not None
     _check_recorded(ev, x)
+    _check_operands(ev, x)
     out_enc = x.encoding if output_encoding is None else _as_encoding(output_encoding)
     bits, shift = ev.unpack_bits(x), shift % width
     res = ev.pack_bits(bits[shift:] + bits[:shift], signed=x.signed)
@@ -3471,7 +3492,8 @@ def concatenate(arrays: Sequence[BitArray], axis: int = 0) -> BitArray:
     The arrays need the same width, type and encoding. The result does not share memory with
     them and has their highest ``l1_norm``.
     """
-    _check_transport(arrays)
+    if isinstance(arrays, _Transport):
+        raise _transport_error(arrays)
     arrays = [] if isinstance(arrays, BitArray) else list(arrays)
     _check_transport(arrays)
     if not arrays or not all(isinstance(x, BitArray) for x in arrays):
@@ -3548,7 +3570,8 @@ def _reduction_operands(ev, x, axis) -> list[BitArray]:
         _check_reduction_size(ev, count)
         operands = [x[(slice(None),) * axis + (i,)] for i in range(count)]
     else:
-        _check_transport(x)
+        if isinstance(x, _Transport):
+            raise _transport_error(x)
         operands = list(x)
         _check_transport(operands)
         if not all(isinstance(v, BitArray) for v in operands):
@@ -3609,6 +3632,7 @@ def weighted_sum(
     """
     operands = [_encrypted_integer(v) for v in _reduction_operands(ev, x, axis)]
     _check_recorded(ev, *operands)
+    _check_operands(ev, *operands)
     out_enc = _as_encoding(output_encoding)
     weights = [_public_integer(w, "Each weight") for w in weights]
     if len(weights) != len(operands):
@@ -3895,10 +3919,7 @@ def _encrypted_divide(
     if isinstance(x, BitArray):
         if x.bit_width is None:
             raise ValueError("Integer operations require BitArray operands with bit_width >= 1")
-        if x.signed != divisor.signed:
-            raise ValueError("Cannot mix signed and unsigned integers; use cast to convert one of them")
-        if x.bit_width != width:
-            raise ValueError(f"Mismatched bit_width: {x.bit_width} vs {width}")
+        _check_same_type((x, divisor))
         try:
             batch_shape = numpy.broadcast_shapes(x.batch_shape, divisor.batch_shape)
         except ValueError:
@@ -3976,6 +3997,7 @@ def floor_divide(
         return quotient
     x_arr, pub_div = _division_operands(x, divisor)
     _check_recorded(ev, x_arr)
+    _check_operands(ev, x_arr)
     return cast(ev, _quotient(ev, x_arr, pub_div, _as_encoding(output_encoding)), x_arr.bit_width)
 
 
@@ -4007,7 +4029,7 @@ def divide(
     is ``x`` unchanged, so ``q * divisor + r == x`` modulo ``2**bit_width`` still holds. Test
     the divisor with ``integer.eq(ev, divisor, 0)`` and choose a fallback with
     :py:func:`select`. Encrypted division is sequential in ``bit_width`` and much slower than
-    public division. :py:func:`floor_divide` returns only the quotient with fewer bootstraps.
+    public division. :py:func:`floor_divide` returns only the quotient and can save bootstraps.
     """
     if isinstance(divisor, BitArray):
         quotient, remainder = _encrypted_divide(
@@ -4018,6 +4040,7 @@ def divide(
     x_width = x_arr.bit_width
     assert x_width is not None
     _check_recorded(ev, x_arr)
+    _check_operands(ev, x_arr)
     out_enc = _as_encoding(output_encoding)
     below = not x_arr.signed and pub_div >= 1 << x_width  # x is the remainder
     _, width = _integer_type(0, (1 << x_width if below else pub_div) - 1)
@@ -4231,7 +4254,8 @@ def lookup(
 
     For an encrypted index, only the lowest index bits that the table needs are decoded; higher
     bits are only compared with zero. An empty table or a table with entries that an encrypted
-    index cannot reach raises ``ValueError``. The term limit of 65536 applies to chosen terms
+    index cannot reach raises ``ValueError``. An encrypted index limits the table to 65,536
+    entries, even if all entries are zero. The term limit of 65536 applies to chosen terms
     for a public table, and to ``table_size * table.bit_width`` for an encrypted table with an
     encrypted index.
     """
@@ -4243,6 +4267,7 @@ def lookup(
         raise TypeError("The table must contain public integers or be a BitArray of integers")
     index_arr = _encrypted_integer(index)
     _check_recorded(ev, index_arr)
+    _check_operands(ev, index_arr)
     size = len(table)
     index_width, low_width = _check_lookup_index(size, index_arr)
     entries = [_public_integer(value, "Each table entry") for value in table]
@@ -4308,7 +4333,7 @@ def gt(
         ev: Evaluator, a: BitArray | Integers, b: BitArray | Integers, *, mode: _Mode = 'auto',
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """``a > b``. See :py:func:`lt`."""
-    return lt(ev, b, a, mode=mode, output_encoding=output_encoding)
+    return _compare(ev, b, a, inclusive=False, mode=mode, output_encoding=output_encoding)
 
 
 @_comparison
@@ -4316,7 +4341,7 @@ def ge(
         ev: Evaluator, a: BitArray | Integers, b: BitArray | Integers, *, mode: _Mode = 'auto',
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """``a >= b``. See :py:func:`lt`."""
-    return le(ev, b, a, mode=mode, output_encoding=output_encoding)
+    return _compare(ev, b, a, inclusive=True, mode=mode, output_encoding=output_encoding)
 
 
 @_arithmetic
@@ -4324,7 +4349,14 @@ def ne(
         ev: Evaluator, a: BitArray | Integers, b: BitArray | Integers, *,
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """``a != b``. Uses :py:func:`eq` and a free negation."""
-    return bitwise_not(ev, eq(ev, a, b, output_encoding=output_encoding))
+    if isinstance(a, BitArray):
+        equal = eq(ev, a, b, output_encoding=output_encoding)
+    elif isinstance(b, BitArray):
+        equal = eq(ev, a, b, output_encoding=output_encoding)
+    else:
+        _check_transport((a, b))
+        raise TypeError("At least one operand must be a BitArray")
+    return bitwise_not(ev, equal)
 
 
 def _minmax_reduction(

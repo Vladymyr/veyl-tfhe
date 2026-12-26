@@ -119,8 +119,8 @@ print(ctx.decrypt(secret_key, low))  # [False  True]
 ```
 
 Use the arrays that `run` returns. Recorded results cannot be decrypted or saved.
-Do not change the inputs before the GPU finishes. A batch does not help with one
-operation or with many integers per operand.
+Do not change the inputs before the GPU finishes. Batching helps most when
+independent small operations can share work.
 [Timings](performance.md#different-integer-operations-in-one-batch)
 
 ## Public table
@@ -210,3 +210,52 @@ expanded object writes a full file. For a trusted larger file, use
 `server.load_cloud_key(cloud_key_bytes, max_bytes=4 * 1024**3)` to raise the
 compact budgets from 2 GiB to 4 GiB. With the default, one file can hold about
 8000 32-bit integers on a CPU and twice as many on a GPU.
+
+## Shift and divide by encrypted values
+
+Use this standalone CPU logic check. The unsigned amount can have a different
+width. An encrypted divisor has the dividend's width and signedness. Encrypted
+zero gives an all-ones quotient and the original dividend as remainder.
+Use `eq` and `select` if the application needs a different answer:
+
+```python
+from veyl_tfhe import integer
+
+ev = integer.PlaintextSignedEvaluator()
+values = ev.encrypt_integer([6, 9], 4)
+amounts = ev.encrypt_integer([1, 2], 2)
+shifted = integer.shift_right(ev, values, amounts)
+print(ev.decrypt_integer(shifted))  # [3 2]
+
+divisors = ev.encrypt_integer([2, 0], 4)
+q, r = integer.divide(ev, values, divisors)
+print(ev.decrypt_integer(q))  # [ 3 15]
+print(ev.decrypt_integer(r))  # [0 9]
+```
+
+## Read an encrypted table and download the result
+
+Here one process has both roles. The last batch axis holds the table. An
+out-of-range index returns zero. `min_of` reduces axis zero by default. Only
+convert a finished result. Both ends need 0.9.0 for the new download format.
+Authenticate the full record before loading it across a trust boundary:
+
+```python
+import veyl_tfhe
+from veyl_tfhe import integer
+
+with veyl_tfhe.Context() as ctx:
+    secret_key, cloud_key = ctx.make_key_pair(security_profile="integer-128")
+    evaluator = ctx.make_integer_evaluator(cloud_key)
+    rates = ctx.encrypt_integer(secret_key, [7, 3, 5], 3)
+    index = ctx.encrypt_integer(secret_key, [2, 1, 3], 2)
+    fees = integer.lookup(evaluator, rates, index)
+    best = integer.min_of(evaluator, rates)
+    print(ctx.decrypt_integer(secret_key, fees))  # [5 3 0]
+    print(ctx.decrypt_integer(secret_key, best))  # 3
+
+    data = fees.to_decrypt_only().dumps()
+    ctx.unload_cloud_key(cloud_key)
+    result = ctx.load_decrypt_only_integer(data)
+    print(ctx.decrypt_integer(secret_key, result))  # [5 3 0]
+```

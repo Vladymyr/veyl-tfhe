@@ -14,7 +14,7 @@ from .numeric_functions import phase_to_t32
 from .parameter_tuning import recommended_decomposition_parameters, SECURITY_PROFILES
 from .lwe import (
     DecryptOnlyCiphertext, DecryptOnlyInteger, LweParams, LweKey, LweSampleArray,
-    _Ciphertext, _check_transport, lwe_encrypt, lwe_decrypt, LweKeyswitchKey)
+    _Ciphertext, _Transport, _transport_error, lwe_encrypt, lwe_decrypt, LweKeyswitchKey)
 from .memory_management import GPUMemoryPool
 from .random_numbers import DeterministicRNG, SecureRNG
 from .tgsw import TGswParams, TGswKey
@@ -488,9 +488,9 @@ def t32_to_bool(mu):
 
 
 def _validate_plaintext(vals: object) -> None:
-    _check_transport(vals)
-
     def validate(value: object) -> None:
+        if isinstance(value, _Transport):
+            raise _transport_error(value)
         if (isinstance(value, _Ciphertext)
                 or hasattr(value, '__cuda_array_interface__')):
             raise TypeError(

@@ -115,15 +115,17 @@ radius. Their bounds per PBS are `-198.02` for products (L1 norm 4 at 1/8),
 `-209.74` for equality (8 at 1/4) and `-273.21` for equality with a signed
 operand (7 at `1/4 - 2**-32`).
 
-A simpler bound for every circuit is its actual number of bootstraps times the
-bound of the three-input PBS: for the 0.8.0 reference schedules, `-140.20` for
-the exact sum of eight 8-bit integers (116 PBS), `-139.22` for a weighted sum
-of eight signed 8-bit integers (228 PBS) and `-141.35` for a signed 8-bit
-division by 10 (52 PBS). Count all rotations across operations and lanes. If every bootstrap uses the
-same number of lanes, multiply the increase in `evaluator.stats["pbs_per_lane"]`
-by that number. If shapes vary, sum the lane counts of the individual bootstraps,
-including intermediate results. The aggregate per-lane counter cannot give this
-total. Up to 546,708 rotations stay below `2**-128` in this model.
+A simpler bound for the bootstrap contribution for a circuit under this model is
+its actual number of bootstraps times the bound of the three-input PBS: for the
+0.8.0 reference schedules, `-140.20` for the exact sum of eight 8-bit integers
+(116 PBS), `-139.22` for a weighted sum of eight signed 8-bit integers (228 PBS)
+and `-141.35` for a signed 8-bit division by 10 (52 PBS). Count all rotations
+across operations and lanes. If every bootstrap uses the same number of lanes,
+multiply the increase in `evaluator.stats["pbs_per_lane"]` by that number. If
+shapes vary, sum the lane counts of the individual bootstraps, including
+intermediate results. The aggregate per-lane counter cannot give this total. Up
+to 546,708 rotations stay below `2**-128` in this model. Account separately for
+decoding copied inputs and for the final decode of each decrypt-only bit.
 
 GPU checks with 16 `SecureRNG` keys x 256 samples/key on a GTX 1650 Ti recorded
 zero bit and integer failures in 4.6 million circuit bootstraps. They cover
@@ -293,20 +295,21 @@ file processing in a resource-limited process.
 ### Decrypt-only results
 
 Calling `to_decrypt_only()` on a finished `LweSampleArray` or `BitArray` produces
-a `DecryptOnlyCiphertext` or `DecryptOnlyInteger` that is about 2.46x smaller for
-download. It is a deterministic, lossy transformation with no new key, secret,
-public seed or randomization; dropped low mask bits cannot be restored. It exposes
-the type, LWE parameters, shape, integer metadata, rounded masks and adjusted
-bodies, and provides no authentication, proof of computation, circuit privacy or
+a `DecryptOnlyCiphertext` or `DecryptOnlyInteger` whose mask payload is about
+2.46x smaller (`32/13`; small records include headers) for download. It is a
+deterministic, lossy transformation with no new key, secret, public seed or
+randomization; dropped low mask bits cannot be restored. It exposes the type,
+LWE parameters, shape, integer metadata, rounded masks and adjusted bodies, and
+provides no authentication, proof of computation, circuit privacy or
 unlinkability.
 
-Each 32-bit mask coefficient `a_i` is rounded to its top 13 bits with unbiased
+Each 32-bit mask coefficient `a_i` is rounded to its top 13 bits with
 round-half-to-even (`r_i = tilde_a_i - a_i` in `[-2**18, 2**18]`), and the body
 uses public mean compensation:
 `tilde_b = b + round_half_even(sum(r_i) / 2) mod 2**32`. For every binary secret
 `s in {0, 1}^n` and any mask `a`, the added phase magnitude is at most
-`n * 2**-15 + 2**-33` (`0.03027` for `balanced-128`, `0.03516` for
-`conservative-128`, `0.03320` for `integer-128`). Deducting this bound from the
+`n * 2**-15 + 2**-33` (at most `0.03028` for `balanced-128`, `0.03516` for
+`conservative-128`, `0.03321` for `integer-128`). Deducting this bound from the
 decision margin under the `benchmarks/estimate_noise.py` model gives per-bit log2
 final decryption failure upper bounds (rounded toward zero) of:
 

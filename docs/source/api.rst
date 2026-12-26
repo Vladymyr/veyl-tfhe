@@ -56,13 +56,15 @@ Decrypt-only results
 Call :py:meth:`LweSampleArray.to_decrypt_only` or
 :py:meth:`BitArray.to_decrypt_only <veyl_tfhe.integer.BitArray.to_decrypt_only>`
 on a finished result to round each mask coefficient to 13 bits (round-half-to-even
-with mean compensation on the body) for smaller downloads. Load the bytes on the
-client with :py:meth:`Context.load_decrypt_only_ciphertext` or
-:py:meth:`Context.load_decrypt_only_integer`, then decrypt with
-:py:meth:`Context.decrypt` or :py:meth:`Context.decrypt_integer` (works with
-``api='CPU'`` without CuPy). Decrypt-only results cannot be used in gates, integer
-operations or batches. See ``docs/security.md`` for the covered result forms and
-download trust limits.
+with mean compensation on the body) for smaller downloads. Use
+:py:meth:`Context.load_decrypt_only_integer` for every
+:py:class:`~veyl_tfhe.integer.BitArray`, including comparison flags; decrypt a
+flag with :py:meth:`Context.decrypt` and an integer with
+:py:meth:`Context.decrypt_integer`. A gate result of type
+:py:class:`LweSampleArray` uses :py:meth:`Context.load_decrypt_only_ciphertext`
+and :py:meth:`Context.decrypt` (works with ``api='CPU'`` without CuPy).
+Decrypt-only results cannot be used in gates, integer operations or batches. See
+``docs/security.md`` for the covered result forms and download trust limits.
 
 .. autoclass:: DecryptOnlyCiphertext
     :members: dump, dumps, load, loads
@@ -276,9 +278,10 @@ operand must be encrypted):
 
 .. autofunction:: veyl_tfhe.integer.lookup
 
-Type changes, concatenation, and shifts or rotations by a public amount need no bootstraps
-when ``output_encoding`` matches the input encoding. Shifts and rotations take an encrypted
-``x`` and a public or encrypted unsigned ``amount`` (which may have a different width):
+Type changes and concatenation need no bootstraps. Shifts or rotations by a public
+amount also need no bootstraps when ``output_encoding`` matches the input encoding.
+Shifts and rotations take an encrypted ``x`` and a public or encrypted unsigned
+``amount`` (which may have a different width):
 
 .. autofunction:: veyl_tfhe.integer.cast
 

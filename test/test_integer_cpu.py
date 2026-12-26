@@ -1370,6 +1370,87 @@ def test_invalid_inputs_fail_before_evaluator_work(monkeypatch):
             fn(ev, [clean, noisy])
 
 
+def test_constant_shortcuts_and_backing_fail_before_work(monkeypatch):
+    from types import SimpleNamespace
+    import veyl_tfhe
+
+    ev = PlaintextSignedEvaluator()
+    with veyl_tfhe.Context(api='CPU', rng=veyl_tfhe.DeterministicRNG(23)) as cpu:
+        sk = cpu.make_secret_key(security_profile='integer-128')
+        host_ct = cpu.encrypt_integer(sk, [4, 1], 8)
+        other_sk = cpu.make_secret_key(security_profile='balanced-128')
+        wrong_profile = cpu.encrypt_integer(other_sk, [4, 1], 8, allow_unaudited_params=True)
+
+    def forbid(*args, **kwargs):
+        raise AssertionError('evaluator work started on invalid input')
+
+    for name in ('trivial_constant', 'copy_bit', 'linear_comb', 'pbs_wave'):
+        monkeypatch.setattr(ev, name, forbid)
+
+    # Plaintext evaluator must reject materialized LweSampleArray ciphertexts before work.
+    for target in (ev, ev.batch()):
+        for fn in (
+            lambda e=target: integer.argmin(e, [host_ct]),
+            lambda e=target: integer.argmax(e, [host_ct]),
+            lambda e=target: integer.min_of(e, [host_ct]),
+            lambda e=target: integer.lookup(e, [0], host_ct),
+            lambda e=target: integer.lookup(e, host_ct, [6]),
+            lambda e=target: integer.shift_left(e, host_ct, 8),
+            lambda e=target: integer.shift_left(e, host_ct, 1),
+            lambda e=target: integer.shift_right(e, host_ct, 8),
+            lambda e=target: integer.rotate_right(e, host_ct, 0),
+            lambda e=target: integer.floor_divide(e, host_ct, 1000),
+            lambda e=target: integer.divide(e, host_ct, 1000),
+            lambda e=target: integer.weighted_sum(e, [host_ct], [0]),
+            lambda e=target: integer.gt(e, host_ct, 1),
+        ):
+            with pytest.raises(TypeError, match='LweSampleArray'):
+                fn()
+
+    # NVIDIA SignedIntegerEvaluator._ciphertext must reject host NumPy arrays and wrong GPU devices.
+    gpu_ev = object.__new__(integer.SignedIntegerEvaluator)
+    gpu_ev.params = veyl_tfhe.VeylParameters(security_profile='integer-128')
+    gpu_ev.thr = SimpleNamespace(nvidia_backend=True, device_id=0)
+    gpu_ev.signed_radius = ev.signed_radius
+    gpu_ev.max_gain = ev.max_gain
+    gpu_ev._check_open = lambda: None
+    gpu_ev._bit_capacity = lambda: 1 << 24
+    gpu_ev._rotation_widths = lambda: (1, 0)
+    for name in ('trivial_constant', 'copy_bit', 'linear_comb', 'pbs_wave'):
+        setattr(gpu_ev, name, forbid)
+
+    plain_x = ev.encrypt_integer([1, 0], 8)
+    for target in (gpu_ev, gpu_ev.batch()):
+        for operand, exc, pattern in (
+            (host_ct, ValueError, 'gpu.load_integer'),
+            (wrong_profile, ValueError, 'Mismatched LWE parameters'),
+            (plain_x, TypeError, 'Expected LweSampleArray backing data'),
+        ):
+            for fn in (
+                lambda e=target, x=operand: integer.argmin(e, [x]),
+                lambda e=target, x=operand: integer.lookup(e, [0], x),
+                lambda e=target, x=operand: integer.lookup(e, x, [6]),
+                lambda e=target, x=operand: integer.shift_left(e, x, 8),
+                lambda e=target, x=operand: integer.shift_left(e, x, 1),
+                lambda e=target, x=operand: integer.floor_divide(e, x, 1000),
+                lambda e=target, x=operand: integer.divide(e, x, 1000),
+                lambda e=target, x=operand: integer.weighted_sum(e, [x], [0]),
+            ):
+                with pytest.raises(exc, match=pattern):
+                    fn()
+
+    # Wrong GPU device ID is rejected on backing arrays.
+    wrong_dev_ct = object.__new__(veyl_tfhe.LweSampleArray)
+    wrong_dev_ct.params = gpu_ev.params.in_out_params
+    wrong_dev_ct.shape_info = SimpleNamespace(shape=(2, 8))
+    wrong_dev_ct.a = SimpleNamespace(device=SimpleNamespace(id=1))
+    wrong_dev_ct.b = SimpleNamespace(device=SimpleNamespace(id=1))
+    wrong_dev_ct.current_variances = SimpleNamespace(device=SimpleNamespace(id=1))
+    wrong_dev_ba = BitArray(wrong_dev_ct, Encoding.SIGNED, bit_width=8)
+    with pytest.raises(ValueError, match='GPU 1.*GPU 0'):
+        gpu_ev._ciphertext(wrong_dev_ba)
+
+
 def test_minmax_shared_refresh_and_batch_policy(monkeypatch):
     ev = PlaintextSignedEvaluator()
     vals = numpy.arange(48).reshape(8, 6) % 200

@@ -140,20 +140,24 @@ Integers have 1 to 64 bits. Results wrap modulo `2**bit_width`, so 250 + 10 give
 | Public constants | `constant`, `constant_bit` |
 | Bitwise | `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not` |
 | Reduce a batch | `sum_of`, `weighted_sum`, `min_of`, `max_of`, `argmin`, `argmax`, `count_ones`, `any_of`, `all_of` |
-| Change the width or type, shift by a public amount | `cast`, `shift_left`, `shift_right` |
-| Divide by a public number | `divide`, `floor_divide` |
-| Read a public table at an encrypted index | `lookup` |
+| Change width or signedness | `cast` |
+| Shift or rotate by a public or encrypted unsigned amount | `shift_left`, `shift_right`, `rotate_left`, `rotate_right` |
+| Divide by a positive public integer or an encrypted integer | `divide`, `floor_divide` |
+| Read a public or encrypted table | `lookup` |
 | Join batches | `concatenate([first, second])` |
 
-Operands follow NumPy broadcasting rules. In operations on two integers they need
-the same width and type. One operand can be a public integer or array, which the
+Operands follow NumPy broadcasting rules. Arithmetic and comparisons use matching
+widths and signedness for two encrypted integers. Shift amounts and table indices
+are unsigned and can have a different width. At least one of the table and index
+must be encrypted. One operand can be a public integer or array, which the
 evaluator can read. It must fit the type of the encrypted operand, except as a
 divisor, a weight or a table entry. For example, adding `256` or `-1` to unsigned
 eight-bit integers raises `ValueError`.
 If both branches of `select` are public, wrap one with
 `constant(evaluator, value, bit_width)`. Python `==` and `!=` compare
 representation structurally and return one host `bool`; use
-`integer.eq(evaluator, a, b)` to compare encrypted values. The names from
+`integer.eq` or `integer.ne` to compare encrypted integers, and `bitwise_xnor`
+or `bitwise_xor` to compare encrypted single-bit flags. The names from
 earlier versions, such as `add_uint`, still work for unsigned integers.
 
 This continues the example above:
@@ -168,19 +172,21 @@ This continues the example above:
 ```
 
 `sum_of` returns enough bits for the exact total. If that takes more than 64
-bits, pass `bit_width` to get the total modulo `2**bit_width`. On a GTX 1650 Ti,
-the sum of eight 8-bit integers modulo 256 took 168 ms, and separate additions
-took 542 ms.
+bits, pass `bit_width` to get the total modulo `2**bit_width`. With 0.8.0 on a
+GTX 1650 Ti, the sum of eight 8-bit integers modulo 256 took 168 ms, and separate
+additions took 542 ms.
 
 A single public number such as `100` makes multiplication, comparisons,
 `minimum`, `maximum`, `select` and the bitwise functions faster. With 0.6.0, one
 8-bit integer times 100 took 31 ms and times an encrypted integer took 165 ms.
-These optimizations do not apply to `add`, `sub` or arrays of several public
-values. [Timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance-history.md#integer-128-operations)
+Direct `add` and `sub` can also simplify a public scalar. Recorded calls keep the
+earlier circuits. Arrays of several public values use the general path.
+[Timings](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance-history.md#integer-128-operations)
 
 To run different small operations or a chain of them, record them in
-`evaluator.batch()`. Eight different 8-bit operations took 193 ms in one batch and
-480 ms one by one. [When a batch helps](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance.md#different-integer-operations-in-one-batch)
+`evaluator.batch()`. With 0.8.0, eight different 8-bit operations took 193 ms in
+one batch and 480 ms one by one.
+[When a batch helps](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/performance.md#different-integer-operations-in-one-batch)
 
 See the [recipes](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/recipes.md)
 for totals, decisions, joined jobs, batches, averages, tables, signed numbers, and a
@@ -221,6 +227,8 @@ A full key takes about 179 MB on the CPU and 244 MB in the GPU representation
 tested here. 256 encrypted bits take 1.2 kB instead of 1 MB. `dumps()` and the
 load methods stay the same. Compact files store a public seed and depend on an
 [additional assumption](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md#compact-files-and-public-masks).
+For smaller final downloads, call `to_decrypt_only()` on finished results and
+load them with `load_decrypt_only_integer` or `load_decrypt_only_ciphertext`.
 
 `encrypt_integer` and `decrypt_integer` also work without a GPU. CPU full and
 compact files load on either backend. A GPU full cloud key stores transformed
@@ -256,7 +264,9 @@ attack-cost target. The construction and implementation still need independent
 security review. See [parameter estimates and limits](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md).
 
 For larger batches or custom ring degrees, estimate key and workspace memory on
-the GPU that will run the circuit. The CUDA backend has specialized paths for
+the GPU that will run the circuit. Call `ctx.unload_cloud_key(cloud_key)` to
+release one GPU cloud key while keeping the context open for other keys. The
+CUDA backend has specialized paths for
 degrees 1024 and 2048, and full gate evaluations have also been checked at 4096
 and 8192 with research parameters. See
 [workload planning](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/development.md#plan-before-large-ring-key-generation).

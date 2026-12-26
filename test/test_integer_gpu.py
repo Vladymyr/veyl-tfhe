@@ -711,8 +711,8 @@ def test_gpu_prefix_and_fa_circuits(integer_context_and_keys):
     for width, batch in ((8, 1), (8, 2), (8, 4), (16, 1)):
         mod = 1 << width
         half = 1 << (width - 1)
-        x = numpy.array([(-half + i * 37) % mod - half for i in range(batch)], dtype=numpy.int64)
-        y = numpy.array([(half - 1 - i * 53) % mod - half for i in range(batch)], dtype=numpy.int64)
+        x = numpy.arange(batch, dtype=numpy.int64) * 37 - half
+        y = half - 1 - numpy.arange(batch, dtype=numpy.int64) * 53
         a = ctx.encrypt_integer(sk, x, width, signed=True)
         b = ctx.encrypt_integer(sk, y, width, signed=True)
         wrap = lambda v: ((v + half) % mod) - half
@@ -725,7 +725,7 @@ def test_gpu_prefix_and_fa_circuits(integer_context_and_keys):
         assert not abs_res.signed and abs_res.encoding is Encoding.BOOLEAN
         numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, abs_res), numpy.abs(x))
         if width == 8 and batch == 1:
-            # Verify Boolean inputs on prefix path and FA-first reductions on sum_of / count_ones / mul.
+            # These operations are eligible for the prefix and FA-first plans; the device selects the schedule.
             ab = encrypt_signed_uint(ctx.thread, ctx.rng, sk, [127], 8, encoding=Encoding.BOOLEAN)
             bb = encrypt_signed_uint(ctx.thread, ctx.rng, sk, [129], 8, encoding=Encoding.BOOLEAN)
             numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.add(ev, ab, bb)), [0])
@@ -735,3 +735,37 @@ def test_gpu_prefix_and_fa_circuits(integer_context_and_keys):
             numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.count_ones(ev, flags32)), [16])
             u1, u2 = ctx.encrypt_integer(sk, [199], 8), ctx.encrypt_integer(sk, [215], 8)
             numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.mul(ev, u1, u2, full=True)), [199 * 215])
+
+
+def test_gpu_constant_shortcuts_and_backing_fail_before_work(integer_context_and_keys, monkeypatch):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    with veyl_tfhe.Context(api='CPU', rng=veyl_tfhe.DeterministicRNG(11)) as cpu:
+        cpu_sk = cpu.load_secret_key(sk.dumps())
+        host_ct = cpu.encrypt_integer(cpu_sk, [4, 1], 8)
+        wrong_profile = cpu.encrypt_integer(
+            cpu.make_secret_key(security_profile='balanced-128'), [1, 0], 8, allow_unaudited_params=True)
+    plain = integer_mod.PlaintextSignedEvaluator().encrypt_integer([1, 0], 8)
+
+    def forbid(*args, **kwargs):
+        raise AssertionError('trivial_constant called on invalid operand')
+
+    monkeypatch.setattr(ev, 'trivial_constant', forbid)
+    for target in (ev, ev.batch()):
+        for operand, exc, pattern in (
+            (host_ct, ValueError, 'gpu.load_integer'),
+            (plain, TypeError, 'Expected LweSampleArray backing data'),
+            (wrong_profile, ValueError, 'Mismatched LWE parameters'),
+        ):
+            for fn in (
+                lambda e=target, x=operand: integer_mod.argmin(e, [x]),
+                lambda e=target, x=operand: integer_mod.lookup(e, [0], x),
+                lambda e=target, x=operand: integer_mod.lookup(e, x, [6]),
+                lambda e=target, x=operand: integer_mod.shift_left(e, x, 8),
+                lambda e=target, x=operand: integer_mod.shift_left(e, x, 1),
+                lambda e=target, x=operand: integer_mod.floor_divide(e, x, 1000),
+                lambda e=target, x=operand: integer_mod.divide(e, x, 1000),
+                lambda e=target, x=operand: integer_mod.gt(e, x, 1),
+            ):
+                with pytest.raises(exc, match=pattern):
+                    fn()

@@ -384,6 +384,7 @@ def test_cuda_unload_cloud_key_streams_and_graphs(monkeypatch):
         yr = ctx.encrypt(sk_res, numpy.array([True, True]))
         s1 = cupy.cuda.Stream(non_blocking=True)
         s2 = cupy.cuda.Stream(non_blocking=True)
+        s2.wait_event(cupy.cuda.get_current_stream().record())
         with s2:
             out_res_warm = vm_res.gate_nand(xr, yr)
         ctx.thread.synchronize()

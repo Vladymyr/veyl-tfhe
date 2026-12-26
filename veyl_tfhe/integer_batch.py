@@ -106,6 +106,11 @@ class Batch:
                     raise ValueError(f"{_operation()}: the operand was recorded in another batch")
             elif hasattr(self._evaluator, '_ciphertext'):
                 self._evaluator._ciphertext(x)
+            elif (isinstance(self._evaluator, integer.PlaintextSignedEvaluator)
+                  and isinstance(x.data, integer.LweSampleArray)):
+                raise TypeError(
+                    "PlaintextSignedEvaluator cannot evaluate LweSampleArray ciphertexts; "
+                    "use Context.make_integer_evaluator on a GPU")
 
     def _pack(self, bits: Sequence[BitArray]) -> _Pending:
         return _Pending(self, bits[0].shape + (len(bits),), bits,

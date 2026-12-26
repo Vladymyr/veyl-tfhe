@@ -6,7 +6,7 @@ import pytest
 
 from veyl_tfhe import VeylParameters
 from benchmarks import check_noise
-from benchmarks.estimate_noise import TraceEvaluator, noise_budget
+from benchmarks.estimate_noise import TraceEvaluator, noise_budget, trace_operations
 from benchmarks.estimate_security import export_parameters
 
 
@@ -167,3 +167,44 @@ def test_noise_cases_cover_the_linear_forms_of_a_mixed_carry_chain():
     circuit(ev, *(check_noise._encode_operand(x, lambda bits, kind: ev.encrypt_bits(
         bits, encoding='signed' if kind == 'signed' else 'boolean')) for x in operands))
     assert wanted <= found
+
+
+def test_combined_090_program_stays_within_traced_classes():
+    from veyl_tfhe import integer
+
+    known = set().union(*trace_operations(2048).values())
+
+    class DeviceTrace(TraceEvaluator):
+        def _rotation_widths(self):
+            return (16, 8)
+
+    def make_val(ev, style, raw, width=4):
+        if style == 'c':
+            return integer.constant(ev, raw, width)
+        arr = ev.encrypt_integer(raw, width, encoding='signed' if style == 's' else 'boolean')
+        if style == 'm':
+            arr.l1_norm = 2
+        return arr
+
+    expected = ([13, 3], [0, 13], [15, 1], [13, 0], [0, 3], [13, 0], [0, 13], [13, 8], [13, -15], [13, 13], [13, 13])
+    for batched in (False, True):
+        for f, g in (('s', 'b'), ('m', 'c'), ('b', 'm'), ('s', 's')):
+            ev = DeviceTrace(2048)
+            x, y, idx = make_val(ev, f, [13, 0]), make_val(ev, g, [0, 3]), make_val(ev, g, [1, 0], 1)
+            t = ev.batch() if batched else ev
+            m = integer.add(t, x, y, output_encoding='boolean')
+            a = integer.lookup(t, x, idx, output_encoding='boolean')
+            d, r = integer.divide(t, m, y)
+            j = integer.argmax(t, [x, y, m, a])
+            q = integer.lookup(t, x, j)
+            k = integer.rotate_right(t, a, r)
+            o = integer.shift_left(t, m, j)
+            s = integer.weighted_sum(t, [x, y, a, m], [3, -1, 2, -2], bit_width=5)
+            b = integer.max_of(t, [a, x, y, m])
+            l = integer.select(t, integer.gt(t, x, y), m, a, output_encoding='boolean')
+            outs = [m, a, d, r, j, q, k, o, s, b, l]
+            if batched:
+                outs = t.run(*outs)
+            for out, ref in zip(outs, expected, strict=True):
+                assert ev.decrypt_integer(out).tolist() == ref
+            assert set(ev.classes()) <= known

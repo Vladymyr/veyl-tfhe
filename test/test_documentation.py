@@ -77,7 +77,8 @@ def test_integer_programs_on_exact_phases(monkeypatch, path, sections):
     ('README.md', ['Use a client without a GPU']),
     ('docs/recipes.md', INTEGER_RECIPES),
     ('docs/recipes.md', ['Client and server']),
-], ids=['gates', 'integers', 'client', 'recipes', 'server'])
+    ('docs/recipes.md', ['Read an encrypted table and download the result']),
+], ids=['gates', 'integers', 'client', 'recipes', 'server', 'encrypted_table_download'])
 def test_programs_on_the_gpu(path, sections):
     names = run_programs(path, *sections)
     if 'ctx' in names:
@@ -217,3 +218,4 @@ def test_cpu_plaintext_recipe_runs_standalone():
     with redirect_stdout(output):
         exec(cpu_block, {})
     assert output.getvalue().splitlines() == ['[2 3]']
+    run_programs('docs/recipes.md', 'Shift and divide by encrypted values')
