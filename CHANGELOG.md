@@ -1,5 +1,66 @@
 # Release notes
 
+## 0.9.0
+
+### Integers
+
+- `shift_left`, `shift_right`, `rotate_left` and `rotate_right` accept an encrypted
+  unsigned amount. Shifting an 8-bit integer by a 3-bit amount took 83 to 93 ms on a
+  GTX 1650 Ti.
+- `divide` and `floor_divide` accept an encrypted divisor and round as Python does.
+  They are slow: 0.6 seconds for unsigned 8-bit integers, 0.9 seconds for signed ones
+  and 1.6 seconds for unsigned 16-bit integers. An encrypted zero cannot raise an
+  error. The quotient then has all bits set and the remainder is the dividend.
+- `lookup` also reads a table of encrypted integers, at a public or an encrypted
+  index. An index beyond the table gives 0.
+- `gt`, `ge` and `ne` complete the comparisons. `constant_bit` wraps public booleans.
+- `min_of`, `max_of`, `argmin` and `argmax` reduce a batch axis or a list. Equal
+  values give the first index. Eight 8-bit integers took 0.32 seconds.
+
+### Download and GPU memory
+
+- `to_decrypt_only()` makes files of finished results about 2.5 times smaller. The
+  client loads them with `load_decrypt_only_integer` or `load_decrypt_only_ciphertext`,
+  also without a GPU, and can only save or decrypt them. Both sides need 0.9.0. Read
+  [Decrypt-only results](docs/security.md#decrypt-only-results) first.
+- `Context.unload_cloud_key` frees the GPU memory of one key while the context and its
+  other keys stay in use. Stop other uses of the key first.
+- An integer evaluator can be deleted while another CUDA stream still uses it. Its
+  tables stay allocated until that stream has finished.
+
+### Speed
+
+- Small batches of `add`, `sub`, `negative` and `absolute` use parallel carries. Times
+  for one integer in continuous work on a GTX 1650 Ti:
+
+  | Operation | 8-bit | 16-bit |
+  | --- | ---: | ---: |
+  | `add` | 49 ms, was 79 | 89 ms, was 156 |
+  | `add` of a public number | 41 ms, was 79 | 73 ms, was 157 |
+  | `absolute` | 45 ms, was 106 | 79 ms, was 195 |
+
+  After a pause the GPU clock is lower, and one 8-bit `add` takes 63 ms, was 83. The
+  gain shrinks with the batch. From four integers on, `add` and `sub` of encrypted
+  integers take the same time as before. Recorded batches keep the earlier circuits.
+- `count_ones` of 32 bits is 8 to 11 percent faster and `sum_of` 1 to 5 percent.
+
+### Changed behavior
+
+- The number of bootstraps of an operation can depend on the GPU and the batch shape. A
+  direct and a recorded call can give different ciphertexts of the same value.
+- `==` on two `BitArray` objects of the CPU simulation compares the stored data and
+  returns one Python boolean, as for real ciphertexts. Before, it could raise an error.
+  Use `integer.eq` or `integer.ne` to compare encrypted values.
+- Integer functions check all operands before any GPU work. The errors for compact files,
+  recorded values, different widths and negative numbers say what to do.
+- `to_lwe(require_boolean=True)` checks that a flag fits Boolean gates.
+- The example for two GPUs no longer waits forever if one worker fails, and the feature
+  demo ends with an error if a result is wrong.
+
+### Compatibility
+
+- Files of all earlier versions load. Keys and full ciphertext files did not change.
+
 ## 0.8.0
 
 ### Integers
