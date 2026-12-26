@@ -14,10 +14,9 @@ with input decision radius ``floor(2*N / 12) / (2*N)`` (``341/4096`` at
 ``N = 2048``) and squared-L1 noise gain at most ``9``, running on the existing
 specialized ``N = 2048`` CUDA blind-rotation kernels with batched PBS waves.
 
-Converting signed outputs back to ``Encoding.BOOLEAN`` is free: pass
-``output_encoding=Encoding.BOOLEAN`` to emit ``+/- 1/8`` directly from the final
-LUT. Mixed-amplitude rules avoid conversions where valid (all 16 two-input
-gates, add, subtract, compare, and multiply on fresh bits of either encoding).
+A final bootstrap can emit either encoding directly. A copied bit may need
+a bootstrap to change encoding. Parallel carries may refresh Boolean inputs
+before addition or subtraction.
 
 ``LweSampleArray.current_variances`` is key-switch-only metadata that
 omits PBS ring noise and shared-key covariance. :py:class:`BitArray` tracks
@@ -27,6 +26,7 @@ the configured noise budget before bootstrapping.
 
 from __future__ import annotations
 
+from collections import deque
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -1912,6 +1912,201 @@ def _ripple_operands(ev, a, b):
     return tuple(operands)
 
 
+def _widths_steps(widths, lanes: int, sms: int, small: int) -> float:
+    """Device rotation steps for wave widths (total rotations when ``sms <= 1``)."""
+    if sms <= 1:
+        return float(sum(lanes * w for w in widths))
+    return sum(0.5 if lanes * w <= small else math.ceil(lanes * w / sms) for w in widths if w)
+
+
+def _prefix_can_gain(lanes: int, sms: int, small: int) -> bool:
+    """Return True when extra prefix rotations can mathematically save device steps over ripple."""
+    if not 0 < lanes < sms:
+        return False
+    ripple_step = 0.5 if 2 * lanes <= small else math.ceil(2 * lanes / sms)
+    return 2 * lanes / sms < ripple_step
+
+
+@lru_cache(maxsize=64)
+def _prefix_partitions(n: int) -> tuple[tuple[int, ...], ...]:
+    """Candidate carry-block partitions of ``n`` bits."""
+    found = {(1,) * n}
+    for lead in range(min(n, 5)):
+        for blocks in range(1, min(n - lead, 12) + 1):
+            for growth in (0, 1):
+                rest = n - lead - growth * blocks * (blocks - 1) // 2
+                if rest < blocks:
+                    break
+                base, more = divmod(rest, blocks)
+                found.add((1,) * lead + tuple(
+                    base + growth * i + (i >= blocks - more) for i in range(blocks)))
+    return tuple(sorted(found))
+
+
+def _prefix_fold(terms, *, symbolic: bool = False):
+    """Fold a majority of three terms when two are bools or identical encrypted terms."""
+    known = _fold_majority(terms)
+    if known is not None:
+        return known
+    a, b, c = terms
+    for x, y in ((a, b), (a, c), (b, c)):
+        if not isinstance(x, bool) and not isinstance(y, bool) and (
+                (x == y) if symbolic else (x[0] == y[0] and x[1] is y[1])):
+            return x
+    return None
+
+
+@lru_cache(maxsize=256)
+def _prefix_build_waves(blocks: tuple[int, ...], fast: bool):
+    """Build carry-plan waves for ``blocks`` as ``('r', j, i)`` and ``('g', i, k, j)`` tasks."""
+    ready = {('r', 0): 0}
+    waves: list[list[tuple[Any, ...]]] = []
+
+    def put(task, deps, out):
+        level = max((ready[d] for d in deps if d in ready), default=0)
+        waves.extend([] for _ in range(level + 1 - len(waves)))
+        waves[level].append(task)
+        ready[out] = level + 1
+
+    start = 0
+    for size in blocks:
+        end = start + size
+
+        def span(i, j):
+            if j - i == 1 or ('g', i, j) in ready:
+                return
+            k = i + (1 << ((j - i - 1).bit_length() - 1)) if fast else j - 1
+            span(i, k)
+            span(k, j)
+            put(('g', i, k, j), [('g', i, k), ('g', k, j)], ('g', i, j))
+
+        for j in range(start + 1, end + 1):
+            span(start, j)
+            put(('r', j, start), [('r', start), ('g', start, j)], ('r', j))
+        start = end
+    return tuple(tuple(w) for w in waves)
+
+
+def _prefix_simulate_widths(sym_pairs, r0_sym, sym_last, waves, convert_folded: bool) -> tuple[int, ...]:
+    """Return exact unfolded PBS widths per wave for symbolic inputs."""
+    n, nxt = len(sym_pairs), 0
+    r = {0: r0_sym}
+    g = {(i, i + 1): p for i, p in enumerate(sym_pairs)}
+    done: set[int] = set()
+    widths: list[int] = []
+
+    def sim(terms):
+        nonlocal count, nxt
+        val = _prefix_fold(terms, symbolic=True)
+        if val is None:
+            count += 1
+            nxt += 1
+            return ('v', nxt)
+        return val
+
+    for wave in (*waves, ()):
+        count, updates = 0, []
+        for task in wave:
+            if task[0] == 'r':
+                _, j, i = task
+                updates.append(('r', j, sim((*g[i, j], r[i]))))
+            else:
+                _, i, k, j = task
+                low, high = g[i, k], g[k, j]
+                updates.append(('g', i, j, (sim((*high, low[0])), sim((*high, low[1])))))
+        for i in range(n):
+            if i in r and i not in done:
+                done.add(i)
+                enc = [t for t in (*sym_last[i], r[i]) if not isinstance(t, bool)]
+                count += len(enc) > 1 or (len(enc) == 1 and convert_folded)
+        if count:
+            widths.append(count)
+        for upd in updates:
+            if upd[0] == 'r':
+                r[upd[1]] = upd[2]
+            else:
+                g[upd[1], upd[2]] = upd[3]
+    return tuple(widths)
+
+
+@lru_cache(maxsize=256)
+def _carry_plan_cached(
+        sym_pairs, r0_sym, sym_last, lanes: int, sms: int, small: int,
+        convert_folded: bool = False):
+    count = len(sym_pairs) - 1
+    return min(
+        ((waves, _prefix_simulate_widths(sym_pairs, r0_sym, sym_last, waves, convert_folded))
+         for blocks in _prefix_partitions(count) for fast in (False, True)
+         for waves in (_prefix_build_waves(blocks, fast),)),
+        key=lambda item: (_widths_steps(item[1], lanes, sms, small), len(item[1]), sum(item[1])))
+
+
+def _carry_plan(
+        sym_pairs, r0_sym, sym_last, lanes: int, sms: int, small: int,
+        convert_folded: bool = False):
+    """Select carry waves minimizing device rotation steps, then wave count, then rotations."""
+    count = len(sym_pairs) - 1
+    if count <= 0:
+        return (), _prefix_simulate_widths(sym_pairs, r0_sym, sym_last, (), convert_folded)
+    has_public = any(isinstance(a, bool) or isinstance(b, bool) for a, b in sym_pairs)
+    if not 0 < lanes < sms or (not has_public and not _prefix_can_gain(lanes, sms, small)):
+        ripple = _prefix_build_waves((1,) * count, False)
+        return ripple, _prefix_simulate_widths(sym_pairs, r0_sym, sym_last, ripple, convert_folded)
+    return _carry_plan_cached(sym_pairs, r0_sym, sym_last, lanes, sms, small, convert_folded)
+
+
+def _prefix_eval(ev, pairs, r0, last, batch_shape, out_enc: Encoding, plan) -> list[BitArray]:
+    """Evaluate carries ``r_{i+1} = majority(*pairs[i], r_i)`` and sums ``parity(*last[i], r_i)``."""
+    n = len(pairs)
+    r: dict[int, Any] = {0: r0}
+    g: dict[tuple[int, int], tuple[Any, Any]] = {(i, i + 1): p for i, p in enumerate(pairs)}
+    out: dict[int, BitArray] = {}
+    for wave in (*plan, ()):
+        triples = []
+        for task in wave:
+            if task[0] == 'r':
+                _, j, i = task
+                triples.append((*g[i, j], r[i]))
+            else:
+                _, i, k, j = task
+                low, high = g[i, k], g[k, j]
+                triples += [(*high, low[0]), (*high, low[1])]
+        sums = [i for i in range(n) if i in r and i not in out]
+        known = [_prefix_fold(t) for t in triples]
+        items = [
+            (ev.linear_comb(
+                [t for t in terms if not isinstance(t, bool)],
+                constant_t32=sum(1 if t else -1 for t in terms if isinstance(t, bool)) * SIGNED_THETA),
+             'sign_s')
+            for terms, value in zip(triples, known) if value is None]
+        folded: dict[int, BitArray] = {}
+        for i in sums:
+            terms = [*last[i], r[i]]
+            enc = [t for t in terms if not isinstance(t, bool)]
+            flip = sum(1 for t in terms if isinstance(t, bool) and t) % 2 == 1
+            if not enc:
+                folded[i] = ev.trivial_constant(flip, batch_shape, encoding=out_enc)
+            elif len(enc) == 1 and enc[0][1].encoding is out_enc:
+                sign, bit = enc[0]
+                folded[i] = ev.negate_bit(bit) if (sign < 0) != flip else ev.copy_bit(bit)
+            else:
+                constant = (1 if flip else -1) * (1 if len(enc) % 2 == 0 else 0)
+                if len(enc) % 2 and flip:
+                    enc[0] = (-enc[0][0], enc[0][1])
+                items.append((ev.linear_comb(enc, constant_t32=constant * SIGNED_THETA),
+                              _lut_name('parity' if len(enc) > 1 else 'sign', out_enc)))
+        res = iter(ev.pbs_wave(items))
+        vals = iter([(1, next(res)) if v is None else v for v in known])
+        for i in sums:
+            out[i] = folded[i] if i in folded else next(res)
+        for task in wave:
+            if task[0] == 'r':
+                r[task[1]] = next(vals)
+            else:
+                g[task[1], task[3]] = (next(vals), next(vals))
+    return [out[i] for i in range(n)]
+
+
 def _add_sub_core(
         ev,
         a: BitArray,
@@ -1920,8 +2115,56 @@ def _add_sub_core(
         subtract: bool,
         output_encoding: Encoding | str) -> BitArray:
     out_enc = _as_encoding(output_encoding)
-    a, b = _ripple_operands(ev, *_integer_operands(ev, a, b))
+    sms, small = ev._rotation_widths()
+    convert_folded = out_enc is not Encoding.SIGNED
+
+    _check_transport((a, b))
+    public = None if isinstance(ev, Batch) else _single_public_operand(a, b, require_integer=True)
+    if public is not None:
+        x, pub_bits, public_first = public
+        _check_operands(ev, x)
+        K = x.bit_width
+        eff_pub = [(not bit) if (subtract and not public_first) else bit for bit in pub_bits]
+        sym_pairs = tuple((bit, ('x', i)) if public_first else (('x', i), bit)
+                          for i, bit in enumerate(eff_pub))
+        plan, widths = _carry_plan(
+            sym_pairs, subtract, sym_pairs, max(1, x.lanes), sms, small, convert_folded)
+        use_prefix = _is_unit_signed(x)
+        if not use_prefix and 0 < x.lanes < sms and K >= 2:
+            ripple_w = ((K,) if x.encoding is Encoding.BOOLEAN and x.l1_norm > 1 else ()) + (2,) * (K - 1) + (1,)
+            use_prefix = _widths_steps((K,) + widths, x.lanes, sms, small) < _widths_steps(ripple_w, x.lanes, sms, small)
+        if use_prefix:
+            x_unit = _unit_signed(ev, x)
+            x_terms = [(-1 if (subtract and public_first) else 1, bit) for bit in ev.unpack_bits(x_unit)]
+            pairs = list(zip(eff_pub, x_terms) if public_first else zip(x_terms, eff_pub))
+            return ev.pack_bits(
+                _prefix_eval(ev, pairs, subtract, pairs, x.batch_shape, out_enc, plan), signed=x.signed)
+
+    a, b = _integer_operands(ev, a, b)
     K = a.bit_width
+    if _prefix_can_gain(a.lanes, sms, small) and K >= 2:
+        sym_pairs = tuple((('a', i), ('b', i)) for i in range(K))
+        plan, widths = _carry_plan(sym_pairs, subtract, sym_pairs, a.lanes, sms, small, convert_folded)
+        if plan and len(widths) < K:
+            ripple_ref = sum(K for x in (a, b) if x.encoding is Encoding.BOOLEAN and x.l1_norm > 1)
+            prefix_ref = sum(K for x in (a, b) if not _is_unit_signed(x))
+            ripple_w = ((ripple_ref,) if ripple_ref else ()) + (2,) * (K - 1) + (1,)
+            prefix_w = ((prefix_ref,) if prefix_ref else ()) + widths
+            if _widths_steps(prefix_w, a.lanes, sms, small) < _widths_steps(ripple_w, a.lanes, sms, small):
+                if prefix_ref:
+                    ops = [a, b]
+                    need = [i for i, x in enumerate(ops) if not _is_unit_signed(x)]
+                    ref = ev.pbs_wave([_refresh_item(ev, (1, bit), Encoding.SIGNED)
+                                       for i in need for bit in ev.unpack_bits(ops[i])])
+                    for pos, i in enumerate(need):
+                        ops[i] = ev.pack_bits(ref[pos * K:(pos + 1) * K], signed=a.signed)
+                    a, b = ops
+                b_sign = -1 if subtract else 1
+                pairs = [((1, ai), (b_sign, bi)) for ai, bi in zip(ev.unpack_bits(a), ev.unpack_bits(b))]
+                return ev.pack_bits(
+                    _prefix_eval(ev, pairs, subtract, pairs, a.batch_shape, out_enc, plan), signed=a.signed)
+
+    a, b = _ripple_operands(ev, a, b)
     a_bits, b_bits = ev.unpack_bits(a), ev.unpack_bits(b)
     b_sign = -1 if subtract else 1
     if K == 1:
@@ -2367,12 +2610,27 @@ def absolute(
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """``|x|`` as an unsigned integer of the same width, which also holds the largest magnitude."""
     x = _encrypted_integer(x)
-    if not x.signed:
-        enc = _as_encoding(output_encoding)
-        return ev.copy_bit(x) if x.encoding is enc else to_encoding(ev, x, enc)
-    sign = ev.unpack_bits(x)[-1]
-    return replace(
-        select(ev, sign, negative(ev, x), x, output_encoding=output_encoding), signed=False)
+    out_enc = _as_encoding(output_encoding)
+    _check_operands(ev, x)
+    if x.signed and isinstance(ev, Batch):
+        sign = ev.unpack_bits(x)[-1]
+        return replace(select(ev, sign, negative(ev, x), x, output_encoding=out_enc), signed=False)
+    if not x.signed or x.bit_width == 1:
+        res = ev.copy_bit(x) if x.encoding is out_enc else to_encoding(ev, x, out_enc)
+        return replace(res, signed=False) if x.signed else res
+    x_unit = _unit_signed(ev, x)
+    bits = [(1, b) for b in ev.unpack_bits(x_unit)]
+    sign = bits[-1]
+    K = x.bit_width
+    sym_pairs = tuple(('s', ('x', i)) for i in range(K))
+    sym_last = tuple((('x', i),) for i in range(K))
+    sms, small = ev._rotation_widths()
+    plan, _ = _carry_plan(
+        sym_pairs, False, sym_last, max(1, x.lanes), sms, small, out_enc is not Encoding.SIGNED)
+    # r becomes sign AND (x_0 OR .. OR x_{i-1}). Two's complement flips bits above the lowest 1.
+    out = _prefix_eval(
+        ev, [(sign, b) for b in bits], False, [(b,) for b in bits], x.batch_shape, out_enc, plan)
+    return ev.pack_bits(out, signed=False)
 
 
 @_comparison
@@ -2450,16 +2708,73 @@ def _dadda_plan(heights):
 
 
 @lru_cache(maxsize=64)
-def _dadda_waves(heights, first, lanes, sms, small):
-    """Return the waves of ``_dadda_plan`` with the PBS of the input wires ``first``."""
-    waves, _ = _dadda_plan(heights)
+def _fa_plan(heights):
+    """Reduce columns full-adders-first using per-depth queues, then finish each column."""
+    width, next_wire, queues, counts = len(heights), 0, [], list(heights)
+    for height in heights:
+        queues.append([deque(range(next_wire, next_wire + height))] if height else [])
+        next_wire += height
+    waves, result = [], []
+    for c, qs in enumerate(queues):
+        md, cnt = 0, counts[c]
+        while cnt > 1:
+            size = 3 if cnt != 2 else 2
+            inputs, level = [], 0
+            for _ in range(size):
+                while not qs[md]:
+                    md += 1
+                inputs.append(qs[md].popleft())
+                level = md
+            cnt -= size
+            waves.extend([] for _ in range(level + 1 - len(waves)))
+            outputs = (next_wire, next_wire + 1) if c + 1 < width else (next_wire,)
+            waves[level].append((inputs, outputs))
+            next_wire += len(outputs)
+            nxt = level + 1
+            qs.extend(deque() for _ in range(nxt + 1 - len(qs)))
+            qs[nxt].append(outputs[0])
+            cnt += 1
+            if c + 1 < width:
+                queues[c + 1].extend(deque() for _ in range(nxt + 1 - len(queues[c + 1])))
+                queues[c + 1][nxt].append(outputs[1])
+                counts[c + 1] += 1
+        if cnt:
+            while not qs[md]:
+                md += 1
+            result.append(qs[md].popleft())
+        else:
+            result.append(None)
+    return waves, result
+
+
+def _wrap_first(waves, first):
     start = [((), (wire,)) for wire in first]
+    if not start:
+        return waves
     consumed = {wire for wave in waves for inputs, _ in wave for wire in inputs}
-    if not waves or not consumed.isdisjoint(first):
-        waves = [start, *waves]
-    else:
-        waves = [start + waves[0], *waves[1:]]
-    return _fill_rotation_steps(waves, lanes, sms, small)
+    return [start, *waves] if (not waves or not consumed.isdisjoint(first)) else [start + waves[0], *waves[1:]]
+
+
+def _plan_score(waves, lanes: int, sms: int, small: int):
+    widths = [sum(len(o) for _, o in wave) for wave in waves if wave]
+    return (_widths_steps(widths, lanes, sms, small), sum(widths), len(widths))
+
+
+@lru_cache(maxsize=64)
+def _dadda_waves(heights, first, lanes, sms, small, recording=False):
+    """Return ``(waves, result)`` for Dadda or full-adders-first, never with more steps."""
+    waves, result = _dadda_plan(heights)
+    sched = _fill_rotation_steps(_wrap_first(waves, first), lanes, sms, small)
+    if not recording:
+        other, outputs = _fa_plan(heights)
+        n = sum(heights)
+        # Keep Dadda when raw input wires reaching the output differ, so source encodings stay exact.
+        if all(a == b or (a is None or a >= n) and (b is None or b >= n)
+               for a, b in zip(result, outputs)):
+            candidate = _fill_rotation_steps(_wrap_first(other, first), lanes, sms, small)
+            if _plan_score(candidate, lanes, sms, small) < _plan_score(sched, lanes, sms, small):
+                return candidate, outputs
+    return sched, result
 
 
 def _fill_rotation_steps(waves, lanes, sms, small):
@@ -2539,7 +2854,10 @@ def _dadda_product(ev, sources, batch_shape, out_enc, *, signed=False, invert_to
             if key not in negated:
                 negated[key] = ev.negate_bit(source[1])
             wires[wire] = negated[key]
-    for wave in _dadda_waves(heights, tuple(first), math.prod(batch_shape), *ev._rotation_widths()):
+    waves, result = _dadda_waves(
+        heights, tuple(first), math.prod(batch_shape), *ev._rotation_widths(), isinstance(ev, Batch))
+    final, unused = set(result), set(result[:skip])
+    for wave in waves:
         items, destinations = [], []
         for inputs, outputs in wave:
             if not inputs:
@@ -2809,10 +3127,12 @@ def mul_uint(
         output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
     """Unsigned multiplication: low ``K`` bits (``full=False``) or full ``2*K`` bits (``full=True``).
 
-    ``mode='dadda'`` (default) uses Dadda column reduction (176 PBS in 15 waves
-    for full 8x8 -> 16); ``mode='ripple'`` uses greedy carry-save reduction (206
-    PBS in 16 waves for full 8x8 -> 16). Works with zero input conversion for any
-    combination of ``Encoding.SIGNED`` and ``Encoding.BOOLEAN`` inputs.
+    ``mode='dadda'`` (default) uses column reduction (176 PBS in 15 waves for full
+    8x8 -> 16 under the Dadda schedule; automatic planning can pick a different
+    schedule based on the device and batch shape); ``mode='ripple'`` uses greedy
+    carry-save reduction (206 PBS in 16 waves for full 8x8 -> 16). Works with zero
+    input conversion for any combination of ``Encoding.SIGNED`` and
+    ``Encoding.BOOLEAN`` inputs.
 
     A factor that is a public scalar, and ``mul_uint(ev, x, x)``,
     use a smaller circuit, whatever the ``mode``.

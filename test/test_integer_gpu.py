@@ -523,6 +523,14 @@ def _assert_same_ciphertexts(results, expected):
         assert result.data == want.data
 
 
+def _assert_same_values(ctx, sk, results, expected):
+    for result, want in zip(results, expected, strict=True):
+        assert (result.encoding, result.l1_norm, result.bit_width, result.signed) == (
+            want.encoding, want.l1_norm, want.bit_width, want.signed)
+        decrypt = ctx.decrypt if result.bit_width is None else ctx.decrypt_integer
+        numpy.testing.assert_array_equal(decrypt(sk, result), decrypt(sk, want))
+
+
 def test_gpu_batch_equals_direct_execution(integer_context_and_keys, monkeypatch):
     import cupy
     ctx, sk, ck = integer_context_and_keys
@@ -547,7 +555,8 @@ def test_gpu_batch_equals_direct_execution(integer_context_and_keys, monkeypatch
     assert ctx.get_memory_pool_statistics() == pool and ev.stats['waves'] == []
     results = batch.run(*recorded, recorded[0])
     ctx.wait_current_stream()
-    _assert_same_ciphertexts(results, [*expected, expected[0]])
+    _assert_same_values(ctx, sk, results, [*expected, expected[0]])
+    assert results[0].data == results[-1].data
     assert not cupy.shares_memory(results[0].data.a, results[-1].data.a)
     numpy.testing.assert_array_equal(
         ctx.decrypt_integer(sk, results[0]), (x + y + 128) % 256 - 128)
@@ -556,7 +565,7 @@ def test_gpu_batch_equals_direct_execution(integer_context_and_keys, monkeypatch
     # Groups are split before their inputs are built.
     monkeypatch.setattr(planner, 'MAX_GATE_LANES', 12)
     ev.reset_stats()
-    _assert_same_ciphertexts(batch.run(*recorded[:3]), expected[:3])
+    _assert_same_ciphertexts(batch.run(*recorded[:3]), results[:3])
     assert max(ev.stats['waves']) == 2
 
 
@@ -578,7 +587,7 @@ def test_gpu_batch_streams_and_retry(integer_context_and_keys, monkeypatch):
     with consumer:
         results = batch.run(*recorded)
         ctx.wait_current_stream()
-        _assert_same_ciphertexts(results, expected)
+        _assert_same_values(ctx, sk, results, expected)
 
     original, calls = integer_mod.bootstrap_lut, []
 
@@ -593,9 +602,9 @@ def test_gpu_batch_streams_and_retry(integer_context_and_keys, monkeypatch):
         with pytest.raises(MemoryError, match=r'failed in .+ \(wave \d+ of \d+\): injected'):
             batch.run(*recorded)
     with consumer:
-        results = batch.run(*recorded)
+        retried = batch.run(*recorded)
         ctx.wait_current_stream()
-        _assert_same_ciphertexts(results, expected)
+        _assert_same_ciphertexts(retried, results)
     ctx.thread.synchronize()
 
 
@@ -694,3 +703,35 @@ def test_gpu_evaluator_dropped_while_other_stream_reads_luts(integer_context_and
     assert table_ref() is None and idx_ref() is None
     numpy.testing.assert_array_equal(
         decrypt_signed_uint(ctx.thread, sk, out_box[0]), (a_vals + b_vals) & 0xFF)
+
+
+def test_gpu_prefix_and_fa_circuits(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    for width, batch in ((8, 1), (8, 2), (8, 4), (16, 1)):
+        mod = 1 << width
+        half = 1 << (width - 1)
+        x = numpy.array([(-half + i * 37) % mod - half for i in range(batch)], dtype=numpy.int64)
+        y = numpy.array([(half - 1 - i * 53) % mod - half for i in range(batch)], dtype=numpy.int64)
+        a = ctx.encrypt_integer(sk, x, width, signed=True)
+        b = ctx.encrypt_integer(sk, y, width, signed=True)
+        wrap = lambda v: ((v + half) % mod) - half
+
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.add(ev, a, b)), wrap(x + y))
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.sub(ev, a, b)), wrap(x - y))
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.add(ev, a, 100 % half)), wrap(x + 100 % half))
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.negative(ev, a)), wrap(-x))
+        abs_res = integer_mod.absolute(ev, a, output_encoding='boolean')
+        assert not abs_res.signed and abs_res.encoding is Encoding.BOOLEAN
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, abs_res), numpy.abs(x))
+        if width == 8 and batch == 1:
+            # Verify Boolean inputs on prefix path and FA-first reductions on sum_of / count_ones / mul.
+            ab = encrypt_signed_uint(ctx.thread, ctx.rng, sk, [127], 8, encoding=Encoding.BOOLEAN)
+            bb = encrypt_signed_uint(ctx.thread, ctx.rng, sk, [129], 8, encoding=Encoding.BOOLEAN)
+            numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.add(ev, ab, bb)), [0])
+            s8 = ctx.encrypt_integer(sk, [[i * 23] for i in range(8)], 8)
+            numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.sum_of(ev, s8)), [sum(i * 23 for i in range(8))])
+            flags32 = encrypt_signed_bits(ctx.thread, ctx.rng, sk, [[i % 2 == 0] for i in range(32)])
+            numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.count_ones(ev, flags32)), [16])
+            u1, u2 = ctx.encrypt_integer(sk, [199], 8), ctx.encrypt_integer(sk, [215], 8)
+            numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, integer_mod.mul(ev, u1, u2, full=True)), [199 * 215])

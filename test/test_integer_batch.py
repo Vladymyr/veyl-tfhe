@@ -201,6 +201,47 @@ def test_batch_fills_rotation_steps_like_direct_execution(monkeypatch):
     def steps(stats):
         return sum(0.5 if n <= 8 else math.ceil(n / 16) for n in stats['waves'])
     assert steps(ev.stats) <= steps(direct)
+    # Batch() keeps ripple for add even when the evaluator has GPU wave widths.
+    ev.reset_stats()
+    total = integer.add(batch, a, b)
+    assert ev.decrypt_integer(batch.run(total)[0]) == (199 + 215) % 256
+    assert (ev.stats['pbs_calls'], ev.stats['pbs_per_lane']) == (8, 15)
+    # Recording keeps the 0.8.0 circuits so a batch never needs more steps.
+    monkeypatch.setattr(PlaintextSignedEvaluator, '_rotation_widths', lambda self: (80, 8))
+    flags = ev.encrypt_bits([[i % 2 == 0, i % 3 == 0, True] for i in range(32)])
+    ev.reset_stats()
+    b80 = ev.batch()
+    cnt, = b80.run(integer.count_ones(b80, flags))
+    assert ev.decrypt_integer(cnt).tolist() == [16, 11, 32]
+    assert sum(0.5 if 3 * w <= 8 else math.ceil(3 * w / 80) for w in ev.stats['waves']) <= 7.0
+    # Mixed public add + public mul batch at (80, 8), 2 lanes: stays <= 10.0 steps.
+    x16 = ev.encrypt_integer([3, 5], 16)
+    y16 = ev.encrypt_integer([2, 4], 16)
+    ev.reset_stats()
+    b_pub = ev.batch()
+    r1, r2, r3 = b_pub.run(
+        integer.add(b_pub, x16, 26283),
+        integer.add(b_pub, y16, 26283),
+        integer.mul(b_pub, y16, 26283))
+    assert [ev.decrypt_integer(r).tolist() for r in (r1, r2, r3)] == [
+        [26286, 26288], [26285, 26287], [52566, 39596]]
+    assert sum(0.5 if 2 * w <= 8 else math.ceil(2 * w / 80) for w in ev.stats['waves']) <= 10.0
+    # Mixed signed absolute + encrypted add batch at (80, 8), 2 lanes: stays <= 5.5 steps.
+    a6 = ev.encrypt_integer([-3, -1], 6, signed=True)
+    x6 = ev.encrypt_integer([3, 1], 6)
+    y6 = ev.encrypt_integer([2, 3], 6)
+    ev.reset_stats()
+    b_abs = ev.batch()
+    out_abs = b_abs.run(
+        integer.absolute(b_abs, a6),
+        integer.absolute(b_abs, a6),
+        integer.add(b_abs, x6, y6),
+        integer.add(b_abs, x6, y6),
+        integer.add(b_abs, x6, y6))
+    assert [ev.decrypt_integer(r).tolist() for r in out_abs] == [
+        [3, 1], [3, 1], [5, 4], [5, 4], [5, 4]]
+    assert sum(0.5 if 2 * w <= 8 else math.ceil(2 * w / 80) for w in ev.stats['waves']) <= 5.5
+    monkeypatch.setattr(PlaintextSignedEvaluator, '_rotation_widths', lambda self: (16, 8))
     # Several operations use the same bits, so one bit has several deadlines.
     mixed = batch.run(integer.add(batch, product, a), integer.lt(batch, product, b),
                       integer.mul(batch, product, product))

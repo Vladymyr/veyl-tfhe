@@ -1,9 +1,11 @@
 """Record integer operations and run them together in shared bootstrapping waves.
 
 A :py:class:`Batch` takes the place of the evaluator in the functions of
-``veyl_tfhe.integer``. The circuits never read encrypted data, so they build the same
-bootstraps for recorded values. Each recorded value refers only to its inputs. Values that
-nothing refers to, such as those of a failed operation, disappear without a trace.
+``veyl_tfhe.integer``. Recording builds a circuit without reading encrypted data.
+Direct and recorded calls can use different circuits and produce different
+ciphertexts for the same value. Each recorded value refers only to its inputs.
+Values that nothing refers to, such as those of a failed operation, disappear
+without a trace.
 """
 
 from __future__ import annotations

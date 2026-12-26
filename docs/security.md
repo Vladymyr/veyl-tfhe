@@ -105,19 +105,25 @@ signed PBS, `-143.15` for 8-bit ripple addition (15 PBS), `-144.06` for an 8-bit
 `select` (16 PBS), `-142.81` for 8-bit `min_uint` and `max_uint` with either
 comparison circuit, and `-139.60` for a full 8x8 to 16-bit Dadda product (176
 PBS), signed or unsigned. The bounds for `select`, `min_uint` and `max_uint` add
-the two-input and three-input PBS separately.
+the two-input and three-input PBS separately. These example counts belong to the
+named schedules recorded in the 0.8.0 noise budget; automatic planning for small
+batches on a GPU can choose a parallel-carry schedule with more bootstraps (for
+example, 25 PBS for 8-bit single-lane addition instead of 15).
 
 Boolean inputs that are MUX outputs use larger combinations at a larger decision
 radius. Their bounds per PBS are `-198.02` for products (L1 norm 4 at 1/8),
 `-209.74` for equality (8 at 1/4) and `-273.21` for equality with a signed
 operand (7 at `1/4 - 2**-32`).
 
-A simpler bound for every circuit is its number of bootstraps times the bound of
-the three-input PBS: `-140.20` for the exact sum of eight 8-bit integers (116
-PBS), `-139.22` for a weighted sum of eight signed 8-bit integers (228 PBS) and
-`-141.35` for a signed 8-bit division by 10 (52 PBS). Count the bootstraps of
-all lanes and steps of a computation. Up to 546,708 stay below `2**-128` in this
-model.
+A simpler bound for every circuit is its actual number of bootstraps times the
+bound of the three-input PBS: for the 0.8.0 reference schedules, `-140.20` for
+the exact sum of eight 8-bit integers (116 PBS), `-139.22` for a weighted sum
+of eight signed 8-bit integers (228 PBS) and `-141.35` for a signed 8-bit
+division by 10 (52 PBS). Count all rotations across operations and lanes. If every bootstrap uses the
+same number of lanes, multiply the increase in `evaluator.stats["pbs_per_lane"]`
+by that number. If shapes vary, sum the lane counts of the individual bootstraps,
+including intermediate results. The aggregate per-lane counter cannot give this
+total. Up to 546,708 rotations stay below `2**-128` in this model.
 
 GPU checks with 16 `SecureRNG` keys x 256 samples/key on a GTX 1650 Ti recorded
 zero bit and integer failures in 4.6 million circuit bootstraps. They cover
