@@ -134,11 +134,12 @@ Integers have 1 to 64 bits. Results wrap modulo `2**bit_width`, so 250 + 10 give
 | --- | --- |
 | Add, subtract, multiply | `add`, `sub`, `mul` |
 | Negate, absolute value | `negative`, `absolute` |
-| Compare | `lt`, `le`, `eq` |
+| Compare | `lt`, `le`, `gt`, `ge`, `eq`, `ne` |
 | Minimum, maximum | `minimum`, `maximum` |
 | Choose by an encrypted bit | `select(evaluator, cond, if_true, if_false)` |
+| Public constants | `constant`, `constant_bit` |
 | Bitwise | `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not` |
-| Reduce a batch | `sum_of`, `weighted_sum`, `count_ones`, `any_of`, `all_of` |
+| Reduce a batch | `sum_of`, `weighted_sum`, `min_of`, `max_of`, `argmin`, `argmax`, `count_ones`, `any_of`, `all_of` |
 | Change the width or type, shift by a public amount | `cast`, `shift_left`, `shift_right` |
 | Divide by a public number | `divide`, `floor_divide` |
 | Read a public table at an encrypted index | `lookup` |
@@ -150,8 +151,10 @@ evaluator can read. It must fit the type of the encrypted operand, except as a
 divisor, a weight or a table entry. For example, adding `256` or `-1` to unsigned
 eight-bit integers raises `ValueError`.
 If both branches of `select` are public, wrap one with
-`constant(evaluator, value, bit_width)`. The names from earlier versions, such as
-`add_uint`, still work for unsigned integers.
+`constant(evaluator, value, bit_width)`. Python `==` and `!=` compare
+representation structurally and return one host `bool`; use
+`integer.eq(evaluator, a, b)` to compare encrypted values. The names from
+earlier versions, such as `add_uint`, still work for unsigned integers.
 
 This continues the example above:
 
@@ -213,14 +216,16 @@ it to the evaluator. Authenticate the source of files before loading them.
 See [file handling and evaluator trust](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md#serialized-data).
 
 To send much less data, add `compact=True` to `make_key_pair`, `encrypt` or
-`encrypt_integer`. A cloud key then takes 33 MB instead of 179 MB, and 256 encrypted
-bits take 1.2 kB instead of 1 MB. `dumps()` and the load methods stay the same. Compact
-files store a public seed and depend on an
+`encrypt_integer`. With `balanced-128`, a compact cloud key takes about 33 MB.
+A full key takes about 179 MB on the CPU and 244 MB in the GPU representation
+tested here. 256 encrypted bits take 1.2 kB instead of 1 MB. `dumps()` and the
+load methods stay the same. Compact files store a public seed and depend on an
 [additional assumption](https://github.com/Vladymyr/veyl-tfhe/blob/main/docs/security.md#compact-files-and-public-masks).
 
-`encrypt_integer` and `decrypt_integer` also work without a GPU. Both contexts use the
-same parameters and random number generator. For the same random numbers they create
-identical keys and ciphertexts.
+`encrypt_integer` and `decrypt_integer` also work without a GPU. CPU full and
+compact files load on either backend. A GPU full cloud key stores transformed
+data and needs a GPU to load. With identical random draws, secret keys and
+ciphertexts match. Full cloud keys match after loading on the GPU.
 
 The CPU is somewhat slower. Median of five runs on a Core i5-10300H and a GTX
 1650 Ti, with `balanced-128`:
@@ -232,7 +237,17 @@ The CPU is somewhat slower. Median of five runs on a Core i5-10300H and a GTX
 | Encrypt 40,000 bits | 164 ms | 146 ms |
 | Decrypt 40,000 bits | 26 ms | 3.5 ms |
 
-Gates and integer arithmetic always need a GPU.
+Evaluating encrypted gates and integer circuits needs a GPU. For a CPU logic
+check, use `ev = integer.PlaintextSignedEvaluator()`. It uses plaintext phases
+and tests neither encryption nor noise:
+
+```python
+from veyl_tfhe import integer
+
+ev = integer.PlaintextSignedEvaluator()
+x = ev.encrypt_integer([1, 2], 8)
+print(ev.decrypt_integer(integer.add(ev, x, 1)))  # [2 3]
+```
 
 ## Parameters and GPU memory
 

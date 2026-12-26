@@ -276,9 +276,21 @@ def test_context_integers(context):
 
     bits = integer.encrypt_signed_bits(context.thread, context.rng, secret_key, [True, False])
     assert context.decrypt(secret_key, bits).tolist() == [True, False]
+    assert context.decrypt(secret_key, context.load_integer(bits.dumps())).tolist() == [True, False]
+    assert bits.to_lwe() is bits.data
+    with pytest.raises(ValueError, match="Boolean gates require Boolean encoding"):
+        bits.to_lwe(require_boolean=True)
+    raw_bool = context.encrypt(secret_key, [True, False])
+    bool_bits = integer.BitArray.from_boolean_ciphertext(raw_bool, l1_norm=1)
+    assert bool_bits.to_lwe(require_boolean=True) is raw_bool
     for ciphertext in (bits, bits.to_lwe()):
         with pytest.raises(ValueError, match='use decrypt for encrypted bits'):
             context.decrypt_integer(secret_key, ciphertext)
+
+    with pytest.raises(ValueError, match='signed=True with sufficient width'):
+        context.encrypt_integer(secret_key, [-1], 8)
+    with pytest.raises(ValueError, match=r'^values must be in \[0, 2\*\*8\)$'):
+        context.encrypt_integer(secret_key, [256], 8)
 
     other_key = context.make_secret_key(**_SMALL)
     with pytest.raises(ValueError, match="make_key_pair\\(security_profile='integer-128'\\)"):
@@ -369,6 +381,8 @@ def test_same_keys_and_ciphertexts_as_the_gpu(params):
         result = ctx.make_virtual_machine(cloud_key).gate_nand(
             *(ctx.load_ciphertext(data) for data in cpu[2:])).dumps()
     with veyl_tfhe.Context(api='CPU') as ctx:
+        with pytest.raises(ValueError, match="cannot be loaded with api='CPU'"):
+            ctx.load_cloud_key(gpu[1])
         numpy.testing.assert_array_equal(
             ctx.decrypt(ctx.load_secret_key(cpu[0]), ctx.load_ciphertext(result)), ~(lhs & rhs))
 
@@ -510,14 +524,39 @@ def test_compact_objects_name_expand():
     bits = context.encrypt(secret_key, [True], compact=True)
     numbers = context.encrypt_integer(secret_key, [-1], 8, signed=True, allow_unaudited_params=True, compact=True)
     assert numbers.signed and numbers.shape == (1, 8)
-    for call in (lambda: context.decrypt(secret_key, bits), lambda: context.decrypt_integer(secret_key, numbers),
-                 lambda: context.load_ciphertext(bits), lambda: context.load_cloud_key(cloud_key),
-                 lambda: _require_key(cloud_key, 'bootstrap_key', 'VeylCloudKey'),
-                 lambda: _check_gate_inputs([bits]), lambda: veyl_tfhe.concatenate([bits, bits])):
-        with pytest.raises(TypeError, match=r'call expand\(context\) first'):
+    ev = integer.PlaintextSignedEvaluator()
+    u = ev.encrypt_integer([1], 8)
+    flag = ev.encrypt_bits([True])
+    cases = [
+        ('CompactCiphertext', lambda: context.decrypt(secret_key, bits)),
+        ('CompactInteger', lambda: context.decrypt_integer(secret_key, numbers)),
+        ('CompactCiphertext', lambda: context.load_ciphertext(bits)),
+        ('CompactCloudKey', lambda: context.load_cloud_key(cloud_key)),
+        ('CompactCloudKey', lambda: _require_key(cloud_key, 'bootstrap_key', 'VeylCloudKey')),
+        ('CompactCiphertext', lambda: _check_gate_inputs([bits])),
+        ('CompactCiphertext', lambda: veyl_tfhe.concatenate([bits, bits])),
+        ('CompactInteger', lambda: integer.add(ev, u, numbers)),
+        ('CompactInteger', lambda: integer.add(ev, numbers, 1)),
+        ('CompactInteger', lambda: integer.add(ev, [numbers], 1)),
+        ('CompactInteger', lambda: integer.eq(ev, u, numbers)),
+        ('CompactInteger', lambda: integer.eq(ev, [numbers], 1)),
+        ('CompactInteger', lambda: integer.select(ev, flag, numbers, 0)),
+        ('CompactInteger', lambda: integer.select(ev, flag, [numbers], 0)),
+        ('CompactInteger', lambda: integer.min_of(ev, [u, numbers])),
+        ('CompactInteger', lambda: integer.sum_of(ev, [u, numbers])),
+        ('CompactInteger', lambda: context.encrypt_integer(secret_key, numbers, 8, allow_unaudited_params=True)),
+        ('CompactCiphertext', lambda: context.encrypt(secret_key, [bits])),
+    ]
+    for cls_name, call in cases:
+        with pytest.raises(TypeError, match=rf'^{cls_name} is only for transport, call expand\(context\) first$'):
             call()
     for item in (cloud_key, bits, numbers):
-        assert copy.deepcopy(item) == pickle.loads(pickle.dumps(item)) == item
+        dup = copy.deepcopy(item)
+        assert dup == pickle.loads(pickle.dumps(item)) == item
+        assert len({item, dup}) == 1
+        assert {item: 1}[dup] == 1
+        boxed = numpy.array([item], dtype=object)
+        assert boxed[0] is item
 
 
 def test_deferred_switch_key_is_expanded_once(monkeypatch):
@@ -755,8 +794,9 @@ def test_decrypt_only_restrictions_and_immutability():
             lambda: integer.add(batch, plain_x, plain_x).to_decrypt_only(),
         ]
         for call in refused:
-            with pytest.raises(TypeError):
+            with pytest.raises(TypeError) as err:
                 call()
+            assert 'expand(' not in str(err.value)
 
         # Cross-loader hints, flag error on low-level decrypt, and key mismatch.
         for call, pattern in [
@@ -772,3 +812,33 @@ def test_decrypt_only_restrictions_and_immutability():
         ]:
             with pytest.raises(ValueError, match=pattern):
                 call()
+
+
+def test_decrypt_only_refused_by_comparison_and_extrema_helpers():
+    with veyl_tfhe.Context(rng=veyl_tfhe.DeterministicRNG(19), api='CPU') as ctx:
+        key = ctx.make_secret_key(**_SMALL)
+        small_nums = ctx.encrypt_integer(key, [1, 2], 4, allow_unaudited_params=True).to_decrypt_only()
+        small_bits = ctx.encrypt(key, [True, False]).to_decrypt_only()
+
+    ev = integer.PlaintextSignedEvaluator()
+    x = ev.encrypt_integer([1, 2], 4)
+    batch = ev.batch()
+    calls = [
+        *[fn for op in (integer.gt, integer.ge, integer.ne) for fn in (
+            lambda op=op: op(ev, small_nums, x),
+            lambda op=op: op(ev, x, small_nums),
+            lambda op=op: op(ev, small_nums, 1),
+            lambda op=op: op(batch, small_nums, x),
+            lambda op=op: op(ev, small_bits, x),
+        )],
+        *[fn for op in (integer.min_of, integer.max_of, integer.argmin, integer.argmax) for fn in (
+            lambda op=op: op(ev, small_nums),
+            lambda op=op: op(ev, [x, small_nums]),
+            lambda op=op: op(batch, small_nums),
+            lambda op=op: op(ev, small_bits),
+        )],
+    ]
+    for call in calls:
+        with pytest.raises(TypeError, match='is decrypt-only') as err:
+            call()
+        assert 'expand(' not in str(err.value)

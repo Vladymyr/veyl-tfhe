@@ -831,25 +831,41 @@ def test_select_broadcasts_over_batch_axes():
 def test_public_operand_errors():
     ev = PlaintextSignedEvaluator()
     a, bit = ev.encrypt_uint([1, 2], 4), ev.encrypt_bits([True, False])
+    u8, u16 = ev.encrypt_integer([255, 2], 8), ev.encrypt_integer([1, 2], 16)
     for value in (16, -1, 1.5, True, 'x'):
         with pytest.raises(ValueError):
             add_uint(ev, a, value)
+    for neg in (-1, numpy.int64(-1), numpy.array([-1], dtype=object), [-1, 2**70]):
+        with pytest.raises(ValueError, match='signed=True with sufficient width'):
+            integer.add(ev, u8, neg)
+    for over in (256, numpy.int64(256), [256, 2**70]):
+        with pytest.raises(ValueError, match=r'^values must be in \[0, 2\*\*8\)$'):
+            integer.add(ev, u8, over)
+    numpy.testing.assert_array_equal(
+        ev.decrypt_integer(integer.add(ev, integer.cast(ev, u8, 9, signed=True), -1)), [254, 1])
     with pytest.raises(ValueError, match='booleans'):
         bitwise_gate(ev, 'and', bit, 1)
     with pytest.raises(TypeError, match='BitArray'):
         add_uint(ev, 1, 2)
     with pytest.raises(ValueError, match=r'shapes: \(2,\) vs \(3,\)'):
         add_uint(ev, a, [1, 2, 3])
+    with pytest.raises(ValueError, match=r'Mismatched bit_width: 8 vs 16\. Use integer\.cast to match widths\.'):
+        integer.add(ev, u8, u16)
+    with pytest.raises(ValueError, match=r'Cannot mix a single bit and an integer\. Use ev\.pack_bits\(\[flag\]\) to make a one-bit integer\.'):
+        integer.add(ev, u8, bit)
     with pytest.raises(ValueError, match='bit_width'):
         add_uint(ev, a, ev.encrypt_uint([1, 2], 5))
     with pytest.raises(ValueError, match='cond'):
         select(ev, a, a, a)
     with pytest.raises(ValueError, match='cond'):
         select(ev, True, a, a)
-    with pytest.raises(TypeError, match='constant_uint'):
-        select(ev, bit, 1, 0)
+    for call in (lambda: select(ev, bit, 1, 0), lambda: select(ev, bit, -1, 1)):
+        with pytest.raises(TypeError, match=r'constant\(ev, value, bit_width, signed='):
+            call()
     numpy.testing.assert_array_equal(
         ev.decrypt_uint(select(ev, bit, constant_uint(ev, 1, 4), 0)), [1, 0])
+    numpy.testing.assert_array_equal(
+        ev.decrypt_integer(select(ev, bit, integer.constant(ev, -1, 2, signed=True), 1)), [-1, 1])
     assert bitwise_gate(ev, 'and', ev.encrypt_bits([]), []).shape == (0,)
     with pytest.raises(ValueError, match='shapes'):
         select(ev, ev.encrypt_bits([True] * 3), a, a)
@@ -948,7 +964,9 @@ def _check_signed_pairs(ev, a, b, x, y, width, **kw):
         assert ev.decrypt_integer(result).tolist() == [p * q for p, q in pairs]
     for mode in ('ripple', 'tree'):
         for op, expected in ((integer.lt, [p < q for p, q in pairs]), (integer.le, [p <= q for p, q in pairs]),
-                             (lambda ev, a, b, mode, **kw: integer.eq(ev, a, b, **kw), [p == q for p, q in pairs])):
+                             (integer.gt, [p > q for p, q in pairs]), (integer.ge, [p >= q for p, q in pairs]),
+                             (lambda ev, a, b, mode, **kw: integer.eq(ev, a, b, **kw), [p == q for p, q in pairs]),
+                             (lambda ev, a, b, mode, **kw: integer.ne(ev, a, b, **kw), [p != q for p, q in pairs])):
             result = op(ev, a, b, mode=mode, **kw)
             assert not result.signed and ev.decrypt_bits(result).tolist() == expected
 
@@ -1171,6 +1189,200 @@ def test_sum_axes_and_lists():
     # Zero lanes are valid if there is an operand.
     assert ev.decrypt_integer(integer.sum_of(ev, x[:, :0], axis=0)).shape == (0, 4)
     assert ev.decrypt_bits(integer.any_of(ev, x[:0])).shape == (0, 3, 4)
+
+
+def test_gt_ge_ne_and_constant_bit():
+    ev = PlaintextSignedEvaluator()
+    for signed in (False, True):
+        vals = [-4, -1, 0, 3] if signed else [0, 1, 4, 7]
+        a = ev.encrypt_integer(vals, 3, signed=signed)
+        for k in (vals[0], vals[-1]):
+            for mode in ('auto', 'ripple', 'tree'):
+                assert ev.decrypt_bits(integer.gt(ev, a, k, mode=mode)).tolist() == [v > k for v in vals]
+                assert ev.decrypt_bits(integer.gt(ev, k, a, mode=mode)).tolist() == [k > v for v in vals]
+                assert ev.decrypt_bits(integer.ge(ev, a, k, mode=mode)).tolist() == [v >= k for v in vals]
+                assert ev.decrypt_bits(integer.ge(ev, k, a, mode=mode)).tolist() == [k >= v for v in vals]
+            ev.reset_stats()
+            integer.eq(ev, a, k, output_encoding='boolean')
+            eq_pbs = ev.stats['pbs_per_lane']
+            ev.reset_stats()
+            ne_res = integer.ne(ev, a, k, output_encoding='boolean')
+            assert ev.stats['pbs_per_lane'] == eq_pbs
+            assert ne_res.encoding is Encoding.BOOLEAN and not ne_res.signed and ne_res.bit_width is None
+            assert ev.decrypt_bits(ne_res).tolist() == [v != k for v in vals]
+            assert ev.decrypt_bits(integer.ne(ev, k, a)).tolist() == [k != v for v in vals]
+        assert ev.decrypt_bits(integer.ne(ev, a, a)).tolist() == [False] * len(vals)
+        assert ev.decrypt_bits(integer.gt(ev, a, a)).tolist() == [False] * len(vals)
+        assert ev.decrypt_bits(integer.ge(ev, a, a)).tolist() == [True] * len(vals)
+
+    ev.reset_stats()
+    false_bit = integer.constant_bit(ev, False)
+    assert (false_bit.bit_width, false_bit.signed, false_bit.l1_norm, false_bit.shape) == (None, False, 0, ())
+    assert bool(ev.decrypt_bits(false_bit)) is False
+    arr_bit = integer.constant_bit(ev, [[True, False]], encoding='boolean')
+    assert arr_bit.encoding is Encoding.BOOLEAN and arr_bit.shape == (1, 2) and arr_bit.l1_norm == 0
+    assert ev.decrypt_bits(arr_bit).tolist() == [[True, False]]
+    empty_bit = integer.constant_bit(ev, [])
+    assert empty_bit.shape == (0,) and empty_bit.bit_width is None
+    assert ev.stats['waves'] == []
+    with pytest.raises(ValueError, match='booleans'):
+        integer.constant_bit(ev, 1)
+
+
+def test_min_max_argmin_argmax():
+    ev = PlaintextSignedEvaluator()
+    vals = [-2, 3, 3, -2, 1]
+    s3 = ev.encrypt_integer(vals, 3, signed=True)
+    for out_enc in ('signed', 'boolean'):
+        mn = integer.min_of(ev, s3, output_encoding=out_enc)
+        mx = integer.max_of(ev, s3, output_encoding=out_enc)
+        am = integer.argmin(ev, s3, output_encoding=out_enc)
+        ax = integer.argmax(ev, s3, output_encoding=out_enc)
+        assert (mn.bit_width, mn.signed, mn.encoding) == (3, True, Encoding(out_enc))
+        assert (mx.bit_width, mx.signed, mx.encoding) == (3, True, Encoding(out_enc))
+        assert (am.bit_width, am.signed, am.encoding) == (3, False, Encoding(out_enc))
+        assert (ax.bit_width, ax.signed, ax.encoding) == (3, False, Encoding(out_enc))
+        assert (int(ev.decrypt_integer(mn)), int(ev.decrypt_integer(mx)),
+                int(ev.decrypt_integer(am)), int(ev.decrypt_integer(ax))) == (-2, 3, 0, 1)
+
+    # Unsigned ties at width 1
+    u1_vals = numpy.array([[0, 0, 1, 1], [1, 1, 0, 0], [0, 1, 0, 1]])
+    u1 = ev.encrypt_integer(u1_vals, 1, signed=False)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.min_of(ev, u1, axis=1)), [0, 0, 0])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.max_of(ev, u1, axis=1)), [1, 1, 1])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.argmin(ev, u1, axis=1)), [0, 2, 0])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.argmax(ev, u1, axis=1)), [2, 0, 1])
+
+    # Singleton
+    one = ev.encrypt_integer([[5, 2]], 4, signed=False)
+    ev.reset_stats()
+    assert ev.decrypt_integer(integer.min_of(ev, one, axis=0)).tolist() == [5, 2]
+    idx0 = integer.argmin(ev, one, axis=0, output_encoding='boolean')
+    assert (idx0.bit_width, idx0.signed, idx0.encoding, idx0.l1_norm) == (1, False, Encoding.BOOLEAN, 0)
+    assert ev.decrypt_integer(idx0).tolist() == [0, 0]
+    assert ev.stats['waves'] == []
+
+    # Negative axes and negative-stride views
+    grid = numpy.array([[3, 1, 1], [2, 2, 0]])
+    g = ev.encrypt_integer(grid, 3, signed=False)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.argmin(ev, g, axis=-1)), [1, 2])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.argmax(ev, g[:, ::-1], axis=-1)), [2, 1])
+
+    # Broadcast list and empty lanes vs empty axis
+    r0 = ev.encrypt_integer([4, 1], 4)
+    r1 = ev.encrypt_integer([[2], [4]], 4)
+    r2 = integer.constant(ev, 2, 4)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.min_of(ev, [r0, r1, r2])), [[2, 1], [2, 1]])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.argmin(ev, [r0, r1, r2])), [[1, 0], [2, 0]])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.max_of(ev, [r0, r1, r2])), [[4, 2], [4, 4]])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(integer.argmax(ev, [r0, r1, r2])), [[0, 1], [0, 1]])
+    assert ev.decrypt_integer(integer.min_of(ev, g[:, :0], axis=0)).shape == (0,)
+    assert ev.decrypt_integer(integer.argmin(ev, g[:, :0], axis=0)).shape == (0,)
+
+    # Validation errors before circuit work
+    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax):
+        with pytest.raises(ValueError, match='A reduction needs at least one operand'):
+            fn(ev, [])
+        with pytest.raises(ValueError, match='A reduction needs at least one operand'):
+            fn(ev, g[:0], axis=0)
+        with pytest.raises(TypeError, match='integers'):
+            fn(ev, ev.encrypt_bits([True, False]))
+        with pytest.raises(TypeError, match='only recorded'):
+            b_other = ev.batch()
+            fn(ev, integer.add(b_other, g, 1))
+        with pytest.raises(ValueError, match='recorded'):
+            b_other = ev.batch()
+            b_second = ev.batch()
+            fn(b_second, integer.add(b_other, g, 1))
+        with pytest.raises(ValueError, match='Cannot mix signed and unsigned'):
+            fn(ev, [ev.encrypt_integer([1], 4, signed=False), ev.encrypt_integer([1], 4, signed=True)])
+        with pytest.raises(ValueError, match='Mismatched bit_width'):
+            fn(ev, [ev.encrypt_integer([1], 4), ev.encrypt_integer([1], 5)])
+        with pytest.raises(ValueError, match='mode'):
+            fn(ev, one, axis=0, mode='fast')
+        with pytest.raises(ValueError, match='axis must be 0'):
+            fn(ev, [r0, r1], axis=1)
+        with pytest.raises(TypeError, match='axis'):
+            fn(ev, g, axis=True)
+
+
+def test_minmax_reduction_memory_guard(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    x = ev.encrypt_integer(numpy.arange(48).reshape(8, 6), 8, encoding='boolean')
+    x.l1_norm = 2
+    monkeypatch.setattr(ev, '_bit_capacity', lambda: 384)
+
+    def forbid(*args, **kwargs):
+        raise AssertionError('evaluator work started before memory guard')
+
+    monkeypatch.setattr(ev, 'trivial_constant', forbid)
+    monkeypatch.setattr(ev, 'copy_bit', forbid)
+    monkeypatch.setattr(ev, 'pbs_wave', forbid)
+    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax):
+        with pytest.raises(ValueError, match=r'processes.*smaller batches'):
+            fn(ev, x, axis=0)
+        with pytest.raises(ValueError, match=r'processes.*smaller batches'):
+            fn(ev.batch(), x, axis=0)
+
+    # Singleton and zero-lane paths remain permitted when within capacity.
+    monkeypatch.undo()
+    monkeypatch.setattr(ev, '_bit_capacity', lambda: 384)
+    assert ev.decrypt_integer(integer.min_of(ev, x[:1], axis=0)).shape == (6,)
+    assert ev.decrypt_integer(integer.argmin(ev, x[:1], axis=0)).shape == (6,)
+    assert ev.decrypt_integer(integer.min_of(ev, x[:, :0], axis=0)).shape == (0,)
+    assert ev.decrypt_integer(integer.argmin(ev, x[:, :0], axis=0)).shape == (0,)
+
+
+def test_invalid_inputs_fail_before_evaluator_work(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    vec = ev.encrypt_integer(numpy.arange(8), 8)
+    flag = ev.encrypt_bits([True, False])
+    pending = integer.add(ev.batch(), vec, 1)
+    noisy = ev.encrypt_integer([[1], [2]], 4)
+    noisy.l1_norm = 10
+    clean = ev.encrypt_integer([[3, 4]], 4)
+
+    def forbid(*args, **kwargs):
+        raise AssertionError('evaluator work started on invalid input')
+
+    for name in ('trivial_constant', 'copy_bit', 'linear_comb', 'pbs_wave'):
+        monkeypatch.setattr(ev, name, forbid)
+
+    for op in (integer.gt, integer.ge, integer.ne, integer.add):
+        with pytest.raises(ValueError, match='Mismatched shapes'):
+            op(ev, vec, [1, 2])
+    for op in (integer.lt, integer.add):
+        with pytest.raises(TypeError, match='only recorded'):
+            op(ev, pending, [1, 2])
+        with pytest.raises(TypeError, match='only recorded'):
+            op(ev, pending, 1)
+        with pytest.raises(ValueError, match='bit_width >= 1'):
+            op(ev, flag, [1, 2])
+    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax):
+        with pytest.raises(NoiseBudgetExceededError):
+            fn(ev, [clean, noisy])
+
+
+def test_minmax_shared_refresh_and_batch_policy(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    vals = numpy.arange(48).reshape(8, 6) % 200
+    x = ev.encrypt_integer(vals, 8, encoding='boolean')
+    x.l1_norm = 2
+    ev.reset_stats()
+    idx = integer.argmin(ev, x, axis=0)
+    assert ev.stats['pbs_per_lane'] <= 224
+    numpy.testing.assert_array_equal(ev.decrypt_integer(idx), vals.argmin(axis=0))
+
+    # Execution errors follow one consistent internal-batch policy for n >= 2.
+    a = ev.encrypt_integer([[1, 2], [3, 4], [5, 6]], 4)
+    for n in (2, 3):
+        monkeypatch.setattr(ev, 'pbs_wave', lambda items: (_ for _ in ()).throw(ValueError('boom')))
+        with pytest.raises(RuntimeError, match='Batch.run failed') as err:
+            integer.min_of(ev, a[:n], axis=0)
+        assert isinstance(err.value.__cause__, ValueError)
+        monkeypatch.setattr(ev, 'pbs_wave', lambda items: (_ for _ in ()).throw(MemoryError('oom')))
+        with pytest.raises(MemoryError, match='oom'):
+            integer.min_of(ev, a[:n], axis=0)
 
 
 def test_sum_circuits():

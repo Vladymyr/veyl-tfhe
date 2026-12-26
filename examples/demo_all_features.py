@@ -43,52 +43,60 @@ def demo_high_level_api():
 
     # Initialize context and create keys
     print("\nInitializing context and generating keys...")
-    start_time = time.time()
-    ctx = veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True)
-    secret_key, cloud_key = ctx.make_key_pair()
-    key_time_ms = (time.time() - start_time) * 1000.0
-    print(f"Key generation time: {key_time_ms:.2f} ms")
+    with veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True) as ctx:
+        ctx.thread.synchronize()
+        start_time = time.perf_counter()
+        secret_key, cloud_key = ctx.make_key_pair()
+        ctx.thread.synchronize()
+        key_time_ms = (time.perf_counter() - start_time) * 1000.0
+        print(f"Key generation time: {key_time_ms:.2f} ms")
 
-    # Encrypt data
-    print("\nEncrypting inputs...")
-    start_time = time.time()
-    ciphertext1 = ctx.encrypt(secret_key, bits1)
-    ciphertext2 = ctx.encrypt(secret_key, bits2)
-    encrypt_time_ms = (time.time() - start_time) * 1000.0
-    print(f"Encryption time: {encrypt_time_ms:.2f} ms")
+        # Encrypt data
+        print("\nEncrypting inputs...")
+        ctx.thread.synchronize()
+        start_time = time.perf_counter()
+        ciphertext1 = ctx.encrypt(secret_key, bits1)
+        ciphertext2 = ctx.encrypt(secret_key, bits2)
+        ctx.thread.synchronize()
+        encrypt_time_ms = (time.perf_counter() - start_time) * 1000.0
+        print(f"Encryption time: {encrypt_time_ms:.2f} ms")
 
-    # Create virtual machine for homomorphic operations
-    vm = ctx.make_virtual_machine(cloud_key)
+        # Create virtual machine for homomorphic operations
+        vm = ctx.make_virtual_machine(cloud_key)
 
-    # Test different gates
-    gates_to_test = [
-        ("NAND", lambda a, b: vm.gate_nand(a, b), lambda x, y: not (x and y)),
-        ("AND", lambda a, b: vm.gate_and(a, b), lambda x, y: x and y),
-        ("OR", lambda a, b: vm.gate_or(a, b), lambda x, y: x or y),
-        ("XOR", lambda a, b: vm.gate_xor(a, b), lambda x, y: x != y),
-    ]
+        # Test different gates
+        gates_to_test = [
+            ("NAND", lambda a, b: vm.gate_nand(a, b), lambda x, y: not (x and y)),
+            ("AND", lambda a, b: vm.gate_and(a, b), lambda x, y: x and y),
+            ("OR", lambda a, b: vm.gate_or(a, b), lambda x, y: x or y),
+            ("XOR", lambda a, b: vm.gate_xor(a, b), lambda x, y: x != y),
+        ]
 
-    print("\nEvaluating Boolean gates:")
-    for gate_name, gate_func, ref_func in gates_to_test:
-        print(f"\n{gate_name} gate:")
+        print("\nEvaluating Boolean gates:")
+        for gate_name, gate_func, ref_func in gates_to_test:
+            print(f"\n{gate_name} gate:")
 
-        # Perform homomorphic operation
-        start_time = time.time()
-        result = gate_func(ciphertext1, ciphertext2)
-        gate_time_ms = (time.time() - start_time) * 1000.0
+            # Perform homomorphic operation
+            ctx.thread.synchronize()
+            start_time = time.perf_counter()
+            result = gate_func(ciphertext1, ciphertext2)
+            ctx.thread.synchronize()
+            gate_time_ms = (time.perf_counter() - start_time) * 1000.0
 
-        # Decrypt result
-        result_bits = ctx.decrypt(secret_key, result)
+            # Decrypt result
+            result_bits = ctx.decrypt(secret_key, result)
 
-        # Compute reference
-        reference = [ref_func(b1, b2) for b1, b2 in zip(bits1, bits2)]
+            # Compute reference
+            reference = [ref_func(b1, b2) for b1, b2 in zip(bits1, bits2)]
 
-        # Verify correctness
-        success = all(result_bits == reference)
-        print(f"  Result:    {[int(b) for b in result_bits]}")
-        print(f"  Expected:  {[int(b) for b in reference]}")
-        print(f"  Correct:   {success}")
-        print(f"  Time:      {gate_time_ms:.2f} ms")
+            # Verify correctness
+            success = all(result_bits == reference)
+            print(f"  Result:    {[int(b) for b in result_bits]}")
+            print(f"  Expected:  {[int(b) for b in reference]}")
+            print(f"  Correct:   {success}")
+            print(f"  Time:      {gate_time_ms:.2f} ms")
+            if not success:
+                raise RuntimeError(f"{gate_name} gate verification failed")
 
 
 def demo_low_level_api():
@@ -111,25 +119,31 @@ def demo_low_level_api():
 
     # Generate keys
     print("\nGenerating keys with low-level API...")
-    start_time = time.time()
+    thr.synchronize()
+    start_time = time.perf_counter()
     secret_key, cloud_key = veyl_tfhe.make_key_pair(thr, rng)
-    key_time_ms = (time.time() - start_time) * 1000.0
+    thr.synchronize()
+    key_time_ms = (time.perf_counter() - start_time) * 1000.0
     print(f"Key generation time: {key_time_ms:.2f} ms")
 
     # Encrypt
     print("\nEncrypting with low-level API...")
-    start_time = time.time()
+    thr.synchronize()
+    start_time = time.perf_counter()
     ciphertext1 = veyl_tfhe.encrypt(thr, rng, secret_key, bits1)
     ciphertext2 = veyl_tfhe.encrypt(thr, rng, secret_key, bits2)
-    encrypt_time_ms = (time.time() - start_time) * 1000.0
+    thr.synchronize()
+    encrypt_time_ms = (time.perf_counter() - start_time) * 1000.0
     print(f"Encryption time: {encrypt_time_ms:.2f} ms")
 
     # Perform NAND gate
     print("\nEvaluating NAND gate...")
     result = veyl_tfhe.empty_ciphertext(thr, cloud_key.params, ciphertext1.shape)
-    start_time = time.time()
+    thr.synchronize()
+    start_time = time.perf_counter()
     veyl_tfhe.gate_nand(thr, cloud_key, result, ciphertext1, ciphertext2, memory_pool=memory_pool)
-    gate_time_ms = (time.time() - start_time) * 1000.0
+    thr.synchronize()
+    gate_time_ms = (time.perf_counter() - start_time) * 1000.0
 
     # Decrypt
     result_bits = veyl_tfhe.decrypt(thr, secret_key, result)
@@ -140,6 +154,8 @@ def demo_low_level_api():
     print(f"Expected: {[int(b) for b in reference]}")
     print(f"Correct:  {success}")
     print(f"Time:     {gate_time_ms:.2f} ms")
+    if not success:
+        raise RuntimeError("Low-level NAND gate verification failed")
 
 
 def demo_serialization():
@@ -151,34 +167,36 @@ def demo_serialization():
     print(f"Original data: {[int(b) for b in bits]}")
 
     # Create and serialize keys
-    ctx = veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True)
-    secret_key, cloud_key = ctx.make_key_pair()
+    with veyl_tfhe.Context(api="NVIDIA", enable_memory_pool=True) as ctx:
+        secret_key, cloud_key = ctx.make_key_pair()
 
-    print("\nSerializing keys and ciphertext...")
+        print("\nSerializing keys and ciphertext...")
 
-    # Test string serialization
-    secret_key_str = secret_key.dumps()
-    cloud_key_str = cloud_key.dumps()
+        # Test string serialization
+        secret_key_str = secret_key.dumps()
+        cloud_key_str = cloud_key.dumps()
 
-    ciphertext = ctx.encrypt(secret_key, bits)
-    ciphertext_str = ciphertext.dumps()
+        ciphertext = ctx.encrypt(secret_key, bits)
+        ciphertext_str = ciphertext.dumps()
 
-    print(f"Secret key size: {len(secret_key_str)} bytes")
-    print(f"Cloud key size:  {len(cloud_key_str)} bytes")
-    print(f"Ciphertext size: {len(ciphertext_str)} bytes")
+        print(f"Secret key size: {len(secret_key_str)} bytes")
+        print(f"Cloud key size:  {len(cloud_key_str)} bytes")
+        print(f"Ciphertext size: {len(ciphertext_str)} bytes")
 
-    # Test deserialization
-    print("\nDeserializing and verifying...")
-    loaded_secret_key = ctx.load_secret_key(secret_key_str)
-    loaded_cloud_key = ctx.load_cloud_key(cloud_key_str)
-    loaded_ciphertext = ctx.load_ciphertext(ciphertext_str)
+        # Test deserialization
+        print("\nDeserializing and verifying...")
+        loaded_secret_key = ctx.load_secret_key(secret_key_str)
+        loaded_cloud_key = ctx.load_cloud_key(cloud_key_str)
+        loaded_ciphertext = ctx.load_ciphertext(ciphertext_str)
 
-    # Verify the loaded ciphertext decrypts correctly
-    decrypted_bits = ctx.decrypt(loaded_secret_key, loaded_ciphertext)
-    success = all(decrypted_bits == bits)
+        # Verify the loaded ciphertext decrypts correctly
+        decrypted_bits = ctx.decrypt(loaded_secret_key, loaded_ciphertext)
+        success = all(decrypted_bits == bits)
 
-    print(f"Decrypted: {[int(b) for b in decrypted_bits]}")
-    print(f"Correct:   {success}")
+        print(f"Decrypted: {[int(b) for b in decrypted_bits]}")
+        print(f"Correct:   {success}")
+        if not success:
+            raise RuntimeError("Serialization verification failed")
 
 
 def main():
@@ -186,22 +204,15 @@ def main():
     print("veyl-tfhe feature demonstration")
     print("-------------------------------")
 
-    try:
-        print_device_info()
-        demo_high_level_api()
-        demo_low_level_api()
-        demo_serialization()
+    print_device_info()
+    demo_high_level_api()
+    demo_low_level_api()
+    demo_serialization()
 
-        print_banner("Summary")
-        print("All examples completed.")
-        print("GPU acceleration active.")
-        print("All API checks passed.")
-
-    except Exception as e:
-        print(f"\nError during demonstration: {e}")
-        import traceback
-
-        traceback.print_exc()
+    print_banner("Summary")
+    print("All examples completed.")
+    print("GPU acceleration active.")
+    print("All API checks passed.")
 
 
 if __name__ == "__main__":

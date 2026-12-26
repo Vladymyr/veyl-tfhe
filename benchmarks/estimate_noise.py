@@ -149,6 +149,8 @@ def trace_operations(degree):
         'mul8_full_mux_inputs': pair(integer.mul, 8, mux, mux, full=True),
         'sum_of_eight8': one(integer.sum_of, 8, 1, shape=(8,)),
         'sum_of_eight8_modular': one(integer.sum_of, 8, 1, 8, shape=(8,)),
+        'min_of_eight8': one(integer.min_of, 8, 1, shape=(8,)),
+        'argmin_eight8': one(integer.argmin, 8, 1, shape=(8,)),
         'weighted_sum_eight8_signed': one(
             integer.weighted_sum, 8, [12, -7, 3, 0, 25, -1, 9, -14], 1, -150, signed=True, shape=(8,)),
         'count_ones32': one(integer.count_ones, 32),

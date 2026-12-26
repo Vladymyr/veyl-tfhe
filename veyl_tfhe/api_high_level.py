@@ -14,7 +14,7 @@ from ._typing import Bits, Integers, Shape, Source, Thread
 from .integer import BitArray, SignedIntegerEvaluator
 from .lwe import (
     DecryptOnlyCiphertext, DecryptOnlyInteger, LweSampleArray,
-    _Ciphertext, _DecryptOnly, _Transport)
+    _Ciphertext, _DecryptOnly, _Transport, _check_transport, _transport_error)
 from .api_low_level import (
     VeylParameters, VeylSecretKey, VeylCloudKey, _check_cloud_key_loaded,
     _check_context_open, _require_key, encrypt, decrypt, empty_ciphertext)
@@ -42,9 +42,7 @@ def concatenate(
     Concatenates several ciphertext arrays along ``axis``. For encrypted integers
     (:py:class:`~veyl_tfhe.integer.BitArray`), ``axis`` is a batch axis and ``out`` is not supported.
     """
-    for item in (*lwe_sample_arrays, out):
-        if isinstance(item, _DecryptOnly):
-            raise TypeError(f"{type(item).__name__} is decrypt-only and cannot be concatenated")
+    _check_transport((*lwe_sample_arrays, out))
     if any(isinstance(x, BitArray) for x in (*lwe_sample_arrays, out)):
         if out is not None:
             raise ValueError("concatenate does not support out for encrypted integers")
@@ -765,7 +763,7 @@ class Context:
         """
         Load a cloud key (a :py:class:`VeylCloudKey` object) serialized with
         :py:meth:`VeylCloudKey.dump` or :py:meth:`VeylCloudKey.dumps`
-        into the context memory space. A cloud key created on a GPU cannot be loaded
+        into the context memory space. A full cloud key created on a GPU cannot be loaded
         with ``api='CPU'``.
 
         The low-level analogues: :py:meth:`VeylCloudKey.load` and :py:meth:`VeylCloudKey.loads`.
@@ -865,12 +863,8 @@ class Context:
 
 def _check_gate_inputs(args):
     for arg in args:
-        if isinstance(arg, _DecryptOnly):
-            raise TypeError(
-                f"{type(arg).__name__} is decrypt-only and cannot be used in gates")
         if isinstance(arg, _Transport):
-            raise TypeError(
-                f"{type(arg).__name__} is only for transport; call expand(context) first")
+            raise _transport_error(arg)
         if (hasattr(arg, 'to_lwe') or isinstance(arg, numpy.ndarray)
                 or not hasattr(arg, 'shape')):
             hint = "encrypt it first or use gate_constant for public values"

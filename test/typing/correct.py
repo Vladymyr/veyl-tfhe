@@ -65,6 +65,9 @@ def operations(
         integer.mul(evaluator, x, np.arange(3)), integer.mul(evaluator, a=2, b=x, full=True),
         integer.add_uint(evaluator, x, [[1, 2], [3, 4]]), integer.minimum(evaluator, x, np.uint8(4)),
         integer.lt(evaluator, 100, x, mode="ripple", output_encoding="boolean"),
+        integer.gt(evaluator, x, 100, mode="tree"),
+        integer.ge(evaluator, 100, x),
+        integer.ne(evaluator, x, y, output_encoding="boolean"),
         integer.eq_uint(evaluator, x, np.array([1, 2])),
         integer.max_uint(evaluator, b=x, a=[1, 2]),
         integer.negative(evaluator, x), integer.absolute(evaluator, x),
@@ -73,18 +76,25 @@ def operations(
         integer.cast(evaluator, x, 16, signed=True), integer.shift_left(evaluator, x, 2),
         integer.shift_left(evaluator, x, y), integer.shift_right(evaluator, x, y, output_encoding="boolean"),
         integer.rotate_left(evaluator, x, y), integer.rotate_right(evaluator, x, y, output_encoding="boolean"),
-        integer.constant(evaluator, [-1], 8, signed=True), integer.constant_uint(evaluator, 5, 8)]
+        integer.constant(evaluator, [-1], 8, signed=True), integer.constant_uint(evaluator, 5, 8),
+        integer.constant_bit(evaluator, False), integer.constant_bit(evaluator, [True, False], encoding="boolean")]
     joined = integer.concatenate([x, y])
     total: integer.BitArray = integer.sum_of(evaluator, joined)
+    low_val: integer.BitArray = integer.min_of(evaluator, joined)
+    high_val: integer.BitArray = integer.max_of(evaluator, [x, y], mode="tree")
+    low_idx: integer.BitArray = integer.argmin(evaluator, joined, axis=0)
+    high_idx: integer.BitArray = integer.argmax(evaluator, [x, y], output_encoding="boolean")
+    print(low_val, high_val, low_idx, high_idx)
     score = integer.weighted_sum(evaluator, [x, y], [3, -1], offset=7)
     over = integer.lt(evaluator, 100, x)
+    over_bool = integer.lt(evaluator, 100, x, output_encoding="boolean").to_lwe(require_boolean=True)
     flags = integer.bitwise_and(evaluator, over, np.array([True, False]))
     flags = integer.bitwise_or(evaluator, flags, [True, False])
     capped = integer.select(evaluator, over, if_true=100, if_false=x)
     chosen = integer.select(evaluator, flags, True, over)
     count = integer.count_ones(evaluator, [over, flags])
     waves: int = evaluator.stats["pbs_calls"] + len(evaluator.stats_snapshot()["waves"])
-    print(results, total, score, capped, chosen, count, waves, integer.any_of(evaluator, over))
+    print(results, total, score, capped, chosen, count, waves, over_bool, integer.any_of(evaluator, over))
     quotient, remainder = integer.divide(evaluator, x, 10)
     eq_q, eq_r = integer.divide(evaluator, x, y)
     pub_q, pub_r = integer.divide(evaluator, 10, y)

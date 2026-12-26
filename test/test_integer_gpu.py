@@ -130,10 +130,17 @@ def test_gpu_signed_integer_ops_and_mixed_boolean_interop(integer_context_and_ke
 
     lt_bool = lt_uint(ev, a_bool_ct, b_bool_ct, output_encoding=Encoding.BOOLEAN)
     eq_bool = eq_uint(ev, a_bool_ct, b_bool_ct, output_encoding=Encoding.BOOLEAN)
+    with pytest.raises(ValueError, match='Boolean gates require Boolean encoding'):
+        a_ct.to_lwe(require_boolean=True)
     # Feed Boolean outputs straight into standard Boolean VirtualMachine gates!
-    nand_res = vm.gate_nand(lt_bool.to_lwe(), eq_bool.to_lwe())
+    lt_lwe = lt_bool.to_lwe(require_boolean=True)
+    nand_res = vm.gate_nand(lt_lwe, eq_bool.to_lwe(require_boolean=True))
     numpy.testing.assert_array_equal(
         ctx.decrypt(sk, nand_res), ~((a_vals < b_vals) & (a_vals == b_vals)))
+    # Nonconstant flag NANDed with itself verifies both True and False outputs.
+    not_lt = ctx.decrypt(sk, vm.gate_nand(lt_lwe, lt_lwe))
+    assert not_lt.any() and not not_lt.all()
+    numpy.testing.assert_array_equal(not_lt, ~(a_vals < b_vals))
 
     sum_bool = add_uint(ev, a_bool_ct, b_bool_ct, output_encoding=Encoding.BOOLEAN)
     sum_bits = ctx.decrypt(sk, sum_bool.to_lwe()).astype(numpy.int64)
@@ -301,6 +308,11 @@ def test_gpu_signed_integers(integer_context_and_keys):
     for mode in ('ripple', 'tree'):
         check(integer_mod.lt(ev, a, b, mode=mode), x < y, signed=False)
     check(integer_mod.le(ev, a, -1), x <= -1, signed=False)
+    check(integer_mod.gt(ev, a, b), x > y, signed=False)
+    check(integer_mod.ge(ev, a, -1), x >= -1, signed=False)
+    check(integer_mod.ne(ev, a, b), x != y, signed=False)
+    check(integer_mod.bitwise_xor(ev, integer_mod.gt(ev, a, 0), integer_mod.constant_bit(ev, True)),
+          ~(x > 0), signed=False)
     check(integer_mod.maximum(ev, a, b), numpy.maximum(x, y))
     check(integer_mod.minimum(ev, a, 0), numpy.minimum(x, 0))
     check(integer_mod.absolute(ev, a), abs(x), signed=False)
@@ -325,7 +337,8 @@ def test_gpu_free_integer_operations(integer_context_and_keys):
     assert ev.stats['waves'] == []
 
 
-@pytest.mark.parametrize('name', ['sum_of', 'weighted_sum', 'count_ones', 'any_of', 'all_of'])
+@pytest.mark.parametrize('name', ['sum_of', 'weighted_sum', 'count_ones', 'any_of', 'all_of',
+                                  'min_of', 'max_of', 'argmin', 'argmax'])
 def test_gpu_reductions(integer_context_and_keys, name):
     ctx, sk, ck = integer_context_and_keys
     ev = ctx.make_integer_evaluator(ck)
@@ -334,6 +347,21 @@ def test_gpu_reductions(integer_context_and_keys, name):
     def check(result, expected):
         decrypt = ctx.decrypt if result.bit_width is None else ctx.decrypt_integer
         numpy.testing.assert_array_equal(decrypt(sk, result), expected)
+
+    if name in ('min_of', 'max_of', 'argmin', 'argmax'):
+        vals = numpy.array([[-2, 3, 3, -2, 1], [0, -4, -4, 3, 3]])
+        s3 = ctx.encrypt_integer(sk, vals, 3, signed=True)
+        expected = {'min_of': [-2, -4], 'max_of': [3, 3], 'argmin': [0, 1], 'argmax': [1, 3]}[name]
+        check(op(ev, s3, axis=1), expected)
+        if name in ('argmin', 'argmax'):
+            pt_ev = integer_mod.PlaintextSignedEvaluator()
+            with pytest.raises(TypeError, match='LweSampleArray'):
+                op(ev, [pt_ev.encrypt_integer([1], 8)])
+            other_sk, _ = ctx.make_key_pair(security_profile='balanced-128')
+            wrong_ct = ctx.encrypt_integer(other_sk, [1], 8, allow_unaudited_params=True)
+            with pytest.raises(ValueError, match='LWE parameters'):
+                op(ev, [wrong_ct])
+        return
 
     if name in ('sum_of', 'weighted_sum'):
         x, y = numpy.array([[-8, -1, 7], [5, -7, 0]]), numpy.array([[1], [3]])

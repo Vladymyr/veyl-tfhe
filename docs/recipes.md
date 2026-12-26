@@ -19,6 +19,17 @@ evaluator = ctx.make_integer_evaluator(cloud_key)
 
 Call `ctx.close()` at the end, or create the context in a `with` statement.
 
+For a CPU logic check, use `ev = integer.PlaintextSignedEvaluator()`. It uses
+plaintext phases and tests neither encryption nor noise:
+
+```python
+from veyl_tfhe import integer
+
+ev = integer.PlaintextSignedEvaluator()
+x = ev.encrypt_integer([1, 2], 8)
+print(ev.decrypt_integer(integer.add(ev, x, 1)))  # [2 3]
+```
+
 ## Total and count
 
 Each row has the readings of one day. `axis` selects the batch axis to reduce.
@@ -125,6 +136,8 @@ print(ctx.decrypt_integer(secret_key, integer.lookup(evaluator, rates, bracket))
 ```
 
 An index beyond the table gives 0. The cost grows with the table, so keep it short.
+`lookup` uses the smallest width for the table and is signed if any entry is
+negative. Use `cast` to match another operand.
 
 ## Signed numbers
 
@@ -145,7 +158,8 @@ print(ctx.decrypt_integer(secret_key, scaled))  # [-1200   500  3000]
 
 Results wrap modulo `2**bit_width`. Widen the integers with `cast` first if a
 result can be too large. Both operands need the same width and type. `cast` also
-converts between signed and unsigned integers.
+converts between signed and unsigned integers. `absolute` returns the same width
+unsigned, even for signed input.
 
 ## Client and server
 
@@ -176,7 +190,9 @@ print(client.decrypt_integer(secret_key, client.load_integer(total_bytes)))  # 2
 print(client.decrypt(secret_key, client.load_integer(alarm_bytes)))  # True
 ```
 
-The server can read the limit `200` and the number of readings. Read
+The server can read the limit `200` and the number of readings. A comparison is
+stored as a `BitArray`, so load it with `load_integer`. It contains single bits,
+so use `decrypt`. Read
 [file handling and evaluator trust](security.md#serialized-data) before you
 exchange files with other parties.
 

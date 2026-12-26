@@ -132,7 +132,9 @@ report does not derive a failure-probability bound from these observations.
 
 `BitArray.to_lwe()` preserves the input encoding. A signed bit has a smaller
 amplitude than a Boolean bit. Request `output_encoding='boolean'` on the
-integer operation before passing its result to Boolean gates.
+integer operation (or call `integer.to_encoding(ev, x, 'boolean')`) and export
+with `flag.to_lwe(require_boolean=True)` before passing its result to Boolean
+gates.
 
 ## Research parameters
 

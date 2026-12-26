@@ -44,6 +44,15 @@ integer.floor_divide(ev, 10, 2)  # type: ignore
 integer.lookup(ev, [1.5], x)  # type: ignore
 integer.lookup(ev, [1, 2], 1)  # type: ignore
 integer.lookup(ev, x, 1.5)  # type: ignore
+integer.gt(ev, 1, 2)  # type: ignore
+integer.ge(ev, x, x, mode="fast")  # type: ignore
+integer.ne(ev, x, "5")  # type: ignore
+integer.constant_bit(ev, 1)  # type: ignore
+integer.min_of(ev, [1, 2])  # type: ignore
+integer.max_of(ev, [1, 2])  # type: ignore
+integer.argmin(ev, x, mode="fast")  # type: ignore
+integer.argmax(ev, x, mode="fast")  # type: ignore
+flag.to_lwe(True)  # type: ignore
 ev.batch().run([x])  # type: ignore
 
 packed_key = ctx.make_cloud_key(secret_key, compact=True)

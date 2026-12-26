@@ -206,13 +206,16 @@ or nested list of them, but at least one operand must be encrypted. Batch shapes
 NumPy broadcasting rules. Addition, subtraction, multiplication, comparisons, minimum,
 maximum, bitwise operations and ``select`` raise ``ValueError`` if two encrypted integers
 have different widths or types, or if a public operand does not fit the type of the
-encrypted one.
+encrypted one. Python ``==`` and ``!=`` compare representation structurally and return a
+host ``bool``; use :py:func:`~veyl_tfhe.integer.eq` or :py:func:`~veyl_tfhe.integer.ne`
+to compare encrypted integers, and :py:func:`~veyl_tfhe.integer.bitwise_xnor` or
+:py:func:`~veyl_tfhe.integer.bitwise_xor` to compare encrypted single-bit flags.
 
 The following functions read the type of the operands. Both must be signed or both
 unsigned, with the same width. A public operand takes the type of the ciphertext.
 :py:func:`~veyl_tfhe.integer.cast` converts between types.
 With ``output_encoding='boolean'``, Boolean gates accept the result of
-:py:meth:`~veyl_tfhe.integer.BitArray.to_lwe`.
+``flag.to_lwe(require_boolean=True)`` (see :py:meth:`~veyl_tfhe.integer.BitArray.to_lwe`).
 
 .. autofunction:: veyl_tfhe.integer.add
 
@@ -224,7 +227,13 @@ With ``output_encoding='boolean'``, Boolean gates accept the result of
 
 .. autofunction:: veyl_tfhe.integer.le
 
+.. autofunction:: veyl_tfhe.integer.gt
+
+.. autofunction:: veyl_tfhe.integer.ge
+
 .. autofunction:: veyl_tfhe.integer.eq
+
+.. autofunction:: veyl_tfhe.integer.ne
 
 .. autofunction:: veyl_tfhe.integer.minimum
 
@@ -234,13 +243,23 @@ With ``output_encoding='boolean'``, Boolean gates accept the result of
 
 .. autofunction:: veyl_tfhe.integer.absolute
 
-Totals, scores with public weights, and counts reduce a batch axis, a list or the bits of
-each integer. With three or more integers they can need fewer waves than repeated calls of
-:py:func:`~veyl_tfhe.integer.add`.
+Totals, scores with public weights, extrema, and counts reduce a batch axis, a list or
+the bits of each integer. Lists reduce at ``axis=0`` and broadcast their batch shapes.
+Extrema reductions require matching widths and signedness across list entries; wrap
+public entries explicitly with :py:func:`~veyl_tfhe.integer.constant`. With three or
+more integers reductions can need fewer waves than repeated binary calls.
 
 .. autofunction:: veyl_tfhe.integer.sum_of
 
 .. autofunction:: veyl_tfhe.integer.weighted_sum
+
+.. autofunction:: veyl_tfhe.integer.min_of
+
+.. autofunction:: veyl_tfhe.integer.max_of
+
+.. autofunction:: veyl_tfhe.integer.argmin
+
+.. autofunction:: veyl_tfhe.integer.argmax
 
 .. autofunction:: veyl_tfhe.integer.count_ones
 
@@ -295,6 +314,8 @@ raise ``ValueError`` for signed integers.
 .. autofunction:: veyl_tfhe.integer.select
 
 .. autofunction:: veyl_tfhe.integer.constant
+
+.. autofunction:: veyl_tfhe.integer.constant_bit
 
 .. autofunction:: veyl_tfhe.integer.constant_uint
 

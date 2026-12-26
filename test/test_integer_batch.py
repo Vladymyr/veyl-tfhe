@@ -38,11 +38,21 @@ _ANY = {
     'lt': integer.lt,
     'lt_tree': lambda e, a, b: integer.lt(e, a, b, mode='tree'),
     'le_public': lambda e, a, b: integer.le(e, 5, a, output_encoding='boolean'),
+    'gt': integer.gt,
+    'ge_public': lambda e, a, b: integer.ge(e, a, 5, output_encoding='boolean'),
     'eq': integer.eq,
     'eq_public': lambda e, a, b: integer.eq(e, a, 1),
+    'ne': integer.ne,
+    'ne_public': lambda e, a, b: integer.ne(e, 1, a, output_encoding='boolean'),
+    'constant_bit': lambda e, a, b: integer.bitwise_xor(
+        e, integer.lt(e, a, b), integer.constant_bit(e, [True, False, True])),
     'minimum': integer.minimum,
     'maximum': integer.maximum,
     'maximum_public': lambda e, a, b: integer.maximum(e, a, 100),
+    'min_of': lambda e, a, b: integer.min_of(e, a, axis=1),
+    'max_of': lambda e, a, b: integer.max_of(e, [a, b[0], b], output_encoding='boolean'),
+    'argmin': lambda e, a, b: integer.argmin(e, a, axis=1),
+    'argmax': lambda e, a, b: integer.argmax(e, [a, b[0], b], output_encoding='boolean'),
     'negative': lambda e, a, b: integer.negative(e, a),
     'absolute': lambda e, a, b: integer.absolute(e, a),
     'select': lambda e, a, b: integer.select(e, integer.lt(e, a, b), a, b),
@@ -157,6 +167,24 @@ def test_dependent_operations_share_waves():
     numpy.testing.assert_array_equal(ev.decrypt_integer(batch.run(unused)[0]), X * Y % 256)
 
 
+def test_batch_min_max_argmin_argmax_ties_and_lists():
+    ev = PlaintextSignedEvaluator()
+    vals = [-2, 3, 3, -2, 1]
+    s3 = ev.encrypt_integer(vals, 3, signed=True)
+    r0 = ev.encrypt_integer([4, 1], 4)
+    r1 = ev.encrypt_integer([[2], [4]], 4)
+    batch = ev.batch()
+    mn = integer.min_of(batch, s3)
+    mx = integer.max_of(batch, s3, output_encoding='boolean')
+    am = integer.argmin(batch, s3)
+    ax = integer.argmax(batch, s3, output_encoding='boolean')
+    b_am = integer.argmin(batch, [r0, r1, integer.constant(batch, 2, 4)])
+    mn, mx, am, ax, b_am = batch.run(mn, mx, am, ax, b_am)
+    assert (int(ev.decrypt_integer(mn)), int(ev.decrypt_integer(mx)),
+            int(ev.decrypt_integer(am)), int(ev.decrypt_integer(ax))) == (-2, 3, 0, 1)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(b_am), [[1, 0], [2, 0]])
+
+
 def test_batch_fills_rotation_steps_like_direct_execution(monkeypatch):
     monkeypatch.setattr(PlaintextSignedEvaluator, '_rotation_widths', lambda self: (16, 8))
     ev = PlaintextSignedEvaluator()
@@ -234,10 +262,16 @@ def test_recording_errors_add_no_work():
 
 
 def test_recorded_results_are_refused_elsewhere():
+    import copy
+
     ev = PlaintextSignedEvaluator()
     a, b = _inputs(ev)
     batch, other = ev.batch(), ev.batch()
     total = integer.add(batch, a, b)
+    again = integer.add(batch, a, b)
+    assert total == copy.copy(total)
+    assert total != again and total != a and a != total
+    assert ev.stats['pbs_calls'] == 0
     for call in (lambda: integer.add(other, total, a), lambda: other.run(total),
                  lambda: integer.to_encoding(other, total, 'signed'),
                  lambda: integer.to_encoding(ev, total, 'signed'),
@@ -257,13 +291,16 @@ def test_recorded_results_are_refused_elsewhere():
     secret_key = ctx.make_key_pair(security_profile=None, lwe_dimension=4, tlwe_polynomial_degree=1024)[0]
     for call in (total.dumps, total.to_lwe, lambda: ctx.decrypt_integer(secret_key, total),
                  lambda: ev.decrypt_integer(total), lambda: integer.cast(ev, total),
-                 lambda: integer.add(ev, total, a), lambda: ev.copy_bit(total)):
-        with pytest.raises((TypeError, AttributeError), match='only recorded'):
+                 lambda: integer.add(ev, total, a), lambda: integer.add(ev, total, 1),
+                 lambda: integer.lt(ev, total, 1), lambda: integer.bitwise_not(ev, total),
+                 lambda: ev.copy_bit(total)):
+        with pytest.raises(TypeError, match='only recorded'):
             call()
     with pytest.raises(IndexError):
         total[2]
     with pytest.raises(TypeError, match='BitArray'):
         batch.run([total])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(batch.run(total)[0]), (X + Y) % 256)
 
 
 def test_values_are_freed_and_groups_are_split(monkeypatch):

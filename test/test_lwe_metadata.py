@@ -130,3 +130,27 @@ def test_ciphertext_structural_comparisons(ciphertext):
         numpy.equal(x, same, where=False)
     with pytest.raises(TypeError):
         numpy.array_equal(x, same, equal_nan=True)
+    with pytest.raises(TypeError, match='unhashable'):
+        hash(x)
+
+
+def test_plaintext_bit_array_structural_equality():
+    from veyl_tfhe.integer import BitArray, Encoding, PlaintextSignedEvaluator
+
+    ev = PlaintextSignedEvaluator()
+    a = ev.encrypt_integer([1, 2], 8)
+    b = ev.encrypt_integer([1, 2], 8)
+    rev = ev.encrypt_integer([2, 1], 8)
+    assert a == b and not (a != b)
+    assert a != rev and not (a == rev)
+    assert a in [None, rev, b]
+    assert numpy.array_equal(a, b) and not numpy.array_equal(a, rev)
+    assert numpy.equal(a, b) and not numpy.not_equal(a, b)
+    assert a != BitArray(b.data, Encoding.BOOLEAN, l1_norm=1, bit_width=8)
+    assert a != BitArray(b.data, Encoding.SIGNED, l1_norm=2, bit_width=8)
+    assert a != BitArray(b.data, Encoding.SIGNED, l1_norm=1, bit_width=8, signed=True)
+    assert a != BitArray(b.data, Encoding.SIGNED, l1_norm=1, bit_width=None)
+    assert a != BitArray.from_boolean_ciphertext(_sample((2, 8)), l1_norm=1, bit_width=8)
+    assert a != 1 and a is not None
+    with pytest.raises(TypeError, match='unhashable'):
+        hash(a)

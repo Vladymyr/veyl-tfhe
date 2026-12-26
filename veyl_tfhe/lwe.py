@@ -5,7 +5,7 @@ LWE (Learning With Errors) functions.
 import io
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, Sequence
+from typing import TYPE_CHECKING, Any, NoReturn, Sequence
 
 import numpy
 
@@ -263,9 +263,8 @@ class LweSampleArrayShapeInfo:
 
 def _check_lwe_params(params, *samples):
     for sample in samples:
-        if getattr(sample, '_is_decrypt_only', False):
-            raise TypeError(
-                f"{type(sample).__name__} is decrypt-only and cannot be used in gates or LWE operations")
+        if isinstance(sample, _Transport):
+            raise _transport_error(sample)
         found = getattr(sample, 'params', None)
         if found is None:
             raise TypeError(f"Expected a ciphertext (LweSampleArray), got {type(sample).__name__}")
@@ -359,6 +358,28 @@ class _Ciphertext:
         raise TypeError("Use == for structural equality of encrypted data.")
 
 
+def _transport_error(value: object) -> TypeError:
+    if isinstance(value, _DecryptOnly):
+        return TypeError(
+            f"{type(value).__name__} is decrypt-only; "
+            "it can only be saved or decrypted, never used in gates or integer operations")
+    return TypeError(f"{type(value).__name__} is only for transport, call expand(context) first")
+
+
+def _check_transport(value: object) -> None:
+    def check(item: object) -> None:
+        if isinstance(item, _Transport):
+            raise _transport_error(item)
+        if isinstance(item, numpy.ndarray) and item.dtype.kind == 'O':
+            for entry in item.flat:
+                check(entry)
+        elif isinstance(item, (tuple, list)):
+            for entry in item:
+                check(entry)
+
+    check(value)
+
+
 @dataclass(frozen=True, slots=True)
 class _Transport:
     _data: bytes = field(repr=False)
@@ -375,25 +396,13 @@ class _Transport:
         def __getattr__(self, name):
             if name.startswith('_'):  # optional protocols of Python and its tools
                 raise AttributeError(name)
-            raise TypeError(
-                f"{type(self).__name__} is only for transport and has no {name!r}; "
-                "call expand(context) first")
+            raise _transport_error(self)
 
 
 @dataclass(frozen=True, slots=True)
 class _DecryptOnly(_Transport, _Ciphertext):
     _params: LweParams = field(repr=False)
     _payload_offset: int = field(repr=False)
-
-    _is_decrypt_only: ClassVar[bool] = True
-
-    if not TYPE_CHECKING:  # Type checkers accept every name of a class that has __getattr__.
-        def __getattr__(self, name):
-            if name.startswith('_'):  # optional protocols of Python and its tools
-                raise AttributeError(name)
-            raise TypeError(
-                f"{type(self).__name__} is decrypt-only and has no {name!r}; "
-                "it can only be saved or decrypted, never used in gates or integer operations")
 
 
 @dataclass(frozen=True, slots=True)
