@@ -227,7 +227,8 @@ each integer. With three or more integers they can need fewer waves than repeate
 
 .. autofunction:: veyl_tfhe.integer.all_of
 
-Division and tables need a public divisor and a public table:
+Division and tables accept public or encrypted divisors, tables and indices (at least one
+operand must be encrypted):
 
 .. autofunction:: veyl_tfhe.integer.divide
 
@@ -235,7 +236,9 @@ Division and tables need a public divisor and a public table:
 
 .. autofunction:: veyl_tfhe.integer.lookup
 
-These functions need no bootstraps:
+Type changes, concatenation, and shifts or rotations by a public amount need no bootstraps
+when ``output_encoding`` matches the input encoding. Shifts and rotations take an encrypted
+``x`` and a public or encrypted unsigned ``amount`` (which may have a different width):
 
 .. autofunction:: veyl_tfhe.integer.cast
 

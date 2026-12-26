@@ -36,10 +36,13 @@ integer.select(ev, flag, 1, 0)  # type: ignore
 integer.bitwise_and(ev, 1, 2)  # type: ignore
 integer.bitwise_gate(ev, "and", 1, 2)  # type: ignore
 integer.sum_of(ev, [1, 2])  # type: ignore
-integer.shift_left(ev, x, x)  # type: ignore
+integer.shift_left(ev, x, 1.5)  # type: ignore
 x.dump("x.bin")  # type: ignore
-integer.divide(ev, x, x)  # type: ignore
+integer.divide(ev, 10, 2)  # type: ignore
+integer.floor_divide(ev, 10, 2)  # type: ignore
 integer.lookup(ev, [1.5], x)  # type: ignore
+integer.lookup(ev, [1, 2], 1)  # type: ignore
+integer.lookup(ev, x, 1.5)  # type: ignore
 ev.batch().run([x])  # type: ignore
 
 packed_key = ctx.make_cloud_key(secret_key, compact=True)

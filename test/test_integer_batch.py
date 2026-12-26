@@ -62,6 +62,14 @@ _ANY = {
     'shift_right': lambda e, a, b: integer.shift_right(e, a, 9),
     'rotate_left': lambda e, a, b: integer.rotate_left(e, a, 3),
     'rotate_right': lambda e, a, b: integer.rotate_right(e, a, 3),
+    'shift_left_encrypted': lambda e, a, b: integer.shift_left(
+        e, a, integer.cast(e, b, 3, signed=False)),
+    'shift_right_encrypted': lambda e, a, b: integer.shift_right(
+        e, a, integer.cast(e, b, 4, signed=False), output_encoding='boolean'),
+    'rotate_left_encrypted': lambda e, a, b: integer.rotate_left(
+        e, a, integer.cast(e, b, 4, signed=False)),
+    'rotate_right_encrypted': lambda e, a, b: integer.rotate_right(
+        e, a, integer.cast(e, b, 3, signed=False)),
     'sum_of': lambda e, a, b: integer.sum_of(e, a, axis=1),
     'sum_of_list': lambda e, a, b: integer.sum_of(e, [a, b[0], b]),
     'weighted_sum': lambda e, a, b: integer.weighted_sum(e, [a, b, a[:, :1]], [6, -3, 1], offset=-2),
@@ -84,8 +92,18 @@ _ANY = {
     'quotient': lambda e, a, b: integer.divide(e, a, 10)[0],
     'remainder': lambda e, a, b: integer.divide(e, a, 12, output_encoding='boolean')[1],
     'floor_divide': lambda e, a, b: integer.floor_divide(e, a, 7),
+    'divide_encrypted_q': lambda e, a, b: integer.divide(
+        e, integer.cast(e, a, 4), integer.cast(e, b, 4))[0],
+    'divide_encrypted_r': lambda e, a, b: integer.divide(
+        e, integer.cast(e, a, 4), integer.cast(e, b, 4), output_encoding='boolean')[1],
+    'floor_divide_encrypted': lambda e, a, b: integer.floor_divide(
+        e, integer.cast(e, a, 4), integer.cast(e, b, 4)),
     'lookup': lambda e, a, b: integer.lookup(
         e, [5, -3, 0, 100, 7], integer.cast(e, a, signed=False), output_encoding='boolean'),
+    'lookup_encrypted': lambda e, a, b: integer.lookup(
+        e, a[0], integer.cast(e, b, 2, signed=False), output_encoding='boolean'),
+    'lookup_encrypted_public_idx': lambda e, a, b: integer.lookup(
+        e, a, [2, 5], output_encoding='boolean'),
     'pack_flags': lambda e, a, b: integer.sum_of(e, e.pack_bits([integer.lt(e, a, b)]), axis=0),
 }
 for _gate in integer.ALL_TWO_INPUT_GATES:
@@ -227,6 +245,9 @@ def test_recorded_results_are_refused_elsewhere():
                  # Circuits that need no bootstrap of this operand
                  lambda: integer.weighted_sum(other, [total], [0]), lambda: integer.lookup(other, [0], total),
                  lambda: integer.floor_divide(other, total, 256), lambda: integer.divide(other, total, 256),
+                 lambda: integer.rotate_left(other, integer.cast(other, a, 1), total),
+                 lambda: integer.lookup(other, total, 10),
+                 lambda: integer.divide(other, a, total),
                  lambda: integer.bitwise_gate(other, 'false', a, total),
                  lambda: integer.bitwise_gate(other, 'a', a, total),
                  lambda: other.pbs_wave([(batch.linear_comb([(1, batch.unpack_bits(total)[0])]), 'sign_s')])):
@@ -314,3 +335,33 @@ def test_long_chains_need_no_recursion():
     x, flag = batch.run(x, flag)
     numpy.testing.assert_array_equal(ev.decrypt_integer(x), 255 - X)
     numpy.testing.assert_array_equal(ev.decrypt_bits(flag), X >= 3)
+
+
+def test_public_index_lookup_defers_reads_during_recording(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    table = ev.encrypt_integer([2, 4, 6], 4)
+    batch, other = ev.batch(), ev.batch()
+
+    orig_getitem = BitArray.__getitem__
+
+    def trap_getitem(self, index):
+        if self is table:
+            raise AssertionError("eager read of concrete table during batch recording")
+        return orig_getitem(self, index)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(BitArray, '__getitem__', trap_getitem)
+        all_in = integer.lookup(batch, table, [2, 0])
+        mixed = integer.lookup(batch, table, [1, 7])
+        scalar = integer.lookup(batch, table, 1)
+
+    for rec in (all_in, mixed, scalar):
+        with pytest.raises((TypeError, AttributeError), match='only recorded'):
+            ev.decrypt_integer(rec)
+        with pytest.raises(ValueError, match='recorded'):
+            other.run(rec)
+
+    r_all, r_mixed, r_scalar = batch.run(all_in, mixed, scalar)
+    assert ev.decrypt_integer(r_all).tolist() == [6, 2]
+    assert ev.decrypt_integer(r_mixed).tolist() == [4, 0]
+    assert int(ev.decrypt_integer(r_scalar)) == 4

@@ -1381,7 +1381,7 @@ def _single_public_operand(a, b):
     return None
 
 
-def _check_recorded(ev, *operands):
+def _check_recorded(ev: Evaluator, *operands: object) -> None:
     for x in operands:
         if isinstance(x, BitArray) and getattr(x.data, 'batch', ev) is not ev:
             raise ValueError(_RECORDED_ERROR)
@@ -2684,38 +2684,236 @@ def _extended_bits(ev, x, count: int) -> list[BitArray]:
     return bits + (bits[-1:] * count if x.signed else _zeros(ev, x, count))
 
 
-def _shift_operands(x, amount) -> tuple[BitArray, int]:
+def _check_operands(ev: Evaluator, *operands: BitArray) -> None:
+    _check_recorded(ev, *operands)
+    check_open = getattr(ev, '_check_open', None)
+    if check_open is not None:
+        check_open()
+    check_ct = getattr(ev, '_ciphertext', None)
+    if check_ct is not None:
+        for x in operands:
+            check_ct(x)
+    else:
+        check_batch = getattr(ev, '_check', None)
+        if check_batch is not None:
+            check_batch(*operands)
+
+
+def _unit_signed_pair(ev: Evaluator, a: BitArray, b: BitArray) -> tuple[BitArray, BitArray]:
+    """Refresh one or both integers to unit signed bits, sharing one wave when both need it."""
+    if a is b:
+        u = _unit_signed(ev, a)
+        return u, u
+    if not _is_unit_signed(a) and not _is_unit_signed(b):
+        wa = a.bit_width
+        assert wa is not None
+        bits = ev.unpack_bits(a) + ev.unpack_bits(b)
+        refreshed = ev.pbs_wave([_refresh_item(ev, (1, bit), Encoding.SIGNED) for bit in bits])
+        return (ev.pack_bits(refreshed[:wa], signed=a.signed),
+                ev.pack_bits(refreshed[wa:], signed=b.signed))
+    return _unit_signed(ev, a), _unit_signed(ev, b)
+
+
+def _shift_operands(x: BitArray, amount: object) -> tuple[BitArray, int]:
     if isinstance(amount, (bool, numpy.timedelta64)) or not isinstance(amount, (int, numpy.integer)) or amount < 0:
         raise ValueError(f"The shift amount must be one public nonnegative integer, got {amount!r}")
     return _encrypted_integer(x), int(amount)
 
 
-def shift_left(ev: Evaluator, x: BitArray, amount: int) -> BitArray:
-    """``x * 2**amount`` modulo ``2**bit_width`` for a public ``amount``."""
-    x, amount = _shift_operands(x, amount)
-    amount = min(amount, x.bit_width)
-    bits = _zeros(ev, x, amount) + ev.unpack_bits(x)
-    return ev.pack_bits(bits[:x.bit_width], signed=x.signed)
+def _encrypted_shift(
+        ev: Evaluator, x: BitArray, amount: BitArray, *, left: bool, rotate: bool,
+        output_encoding: Encoding | str | None) -> BitArray:
+    x = _encrypted_integer(x)
+    width = x.bit_width
+    assert width is not None
+    out_enc = x.encoding if output_encoding is None else _as_encoding(output_encoding)
+    amt_width = amount.bit_width
+    if amt_width is None:
+        raise ValueError("The shift amount must be an unsigned integer")
+    if amount.signed:
+        raise ValueError("The shift amount must be unsigned; use cast to convert it")
+    try:
+        batch_shape = numpy.broadcast_shapes(x.batch_shape, amount.batch_shape)
+    except ValueError:
+        raise ValueError(f"Mismatched shapes: {x.batch_shape} vs {amount.batch_shape}") from None
+    _check_operands(ev, x, amount)
+
+    top_fill = x.signed and not left and not rotate
+    same = x is amount
+    if x.batch_shape != batch_shape:
+        x = ev.copy_bit(x, batch_shape + (width,))
+        same = False
+    if amount.batch_shape != batch_shape:
+        amount = ev.copy_bit(amount, batch_shape + (amt_width,))
+        same = False
+    if same:
+        amount = x
+
+    if width == 1 and (rotate or top_fill):
+        return to_encoding(ev, x, out_enc) if x.encoding is not out_enc else ev.copy_bit(x)
+
+    x, amount = _unit_signed_pair(ev, x, amount)
+    cur = ev.unpack_bits(x)
+    controls = ev.unpack_bits(amount)
+    if rotate:
+        stages = [(c, (1 << d) % width) for d, c in enumerate(controls) if (1 << d) % width]
+        high: list[BitArray] = []
+    else:
+        n_stages = (width - 1).bit_length()
+        stages = [(c, 1 << d) for d, c in enumerate(controls[:n_stages])]
+        high = controls[n_stages:]
+
+    for idx, (c, step) in enumerate(stages):
+        last_stage = (idx == len(stages) - 1) and not high
+        stage_enc = out_enc if last_stage else Encoding.SIGNED
+        zero_out: list[int] = []
+        mux_targets: list[tuple[int, int]] = []
+        unique_srcs: list[int] = []
+        seen_srcs: set[int] = set()
+        for i in range(width):
+            if rotate:
+                src_idx: int | None = (i - step) % width if left else (i + step) % width
+            elif left:
+                src_idx = i - step if i >= step else None
+            else:
+                src_idx = i + step if i + step < width else (width - 1 if top_fill else None)
+            if src_idx == i:
+                continue
+            if src_idx is None:
+                zero_out.append(i)
+            else:
+                mux_targets.append((i, src_idx))
+                if src_idx not in seen_srcs:
+                    seen_srcs.add(src_idx)
+                    unique_srcs.append(src_idx)
+        wave1 = [_two_input_expr_and_lut(ev, 'andyn', cur[i], c, stage_enc) for i in zero_out]
+        wave1.extend(_two_input_expr_and_lut(ev, 'xnor', c, cur[s], Encoding.SIGNED) for s in unique_srcs)
+        first = ev.pbs_wave(wave1)
+        nxt = list(cur)
+        for i, bit in zip(zero_out, first):
+            nxt[i] = bit
+        ties = dict(zip(unique_srcs, first[len(zero_out):]))
+        if mux_targets:
+            lut = _lut_name('sign', stage_enc)
+            wave2 = [
+                (ev.linear_comb([(1, cur[s]), (1, cur[i]), (1, ties[s])]), lut)
+                for i, s in mux_targets]
+            convert_top = last_stage and top_fill and cur[-1].encoding is not stage_enc
+            if convert_top:
+                wave2.append(_refresh_item(ev, (1, cur[-1]), stage_enc))
+            res = ev.pbs_wave(wave2)
+            for (i, _), bit in zip(mux_targets, res):
+                nxt[i] = bit
+            if convert_top:
+                nxt[-1] = res[-1]
+        cur = nxt
+
+    if high:
+        if top_fill:
+            over = _threshold_trees(ev, [[(1, c) for c in high]], 1, Encoding.SIGNED)[0]
+            (tie,) = ev.pbs_wave([_two_input_expr_and_lut(ev, 'xnor', over[1], cur[-1], Encoding.SIGNED)])
+            lut = _lut_name('sign', out_enc)
+            wave2 = [(ev.linear_comb([(1, cur[-1]), (1, cur[i]), (1, tie)]), lut) for i in range(width - 1)]
+            convert_top = cur[-1].encoding is not out_enc
+            if convert_top:
+                wave2.append(_refresh_item(ev, (1, cur[-1]), out_enc))
+            res = ev.pbs_wave(wave2)
+            top = res[-1] if convert_top else cur[-1]
+            return ev.pack_bits(res[:width - 1] + [top], signed=True)
+        inside = _threshold_trees(ev, [[(-1, c) for c in high]], -1, Encoding.SIGNED)[0]
+        lut = _lut_name('sign', out_enc)
+        cur = ev.pbs_wave([(ev.linear_comb([(1, b), inside], constant_t32=-SIGNED_THETA), lut) for b in cur])
+    return ev.pack_bits(cur, signed=x.signed)
 
 
-def shift_right(ev: Evaluator, x: BitArray, amount: int) -> BitArray:
-    """``x // 2**amount``, rounded down also for negative integers, for a public ``amount``."""
-    x, amount = _shift_operands(x, amount)
-    amount = min(amount, x.bit_width)
-    return ev.pack_bits(_extended_bits(ev, x, amount)[amount:], signed=x.signed)
+def shift_left(
+        ev: Evaluator, x: BitArray, amount: int | BitArray, *,
+        output_encoding: Encoding | str | None = None) -> BitArray:
+    """``x * 2**amount`` modulo ``2**bit_width`` for an encrypted ``x`` and unsigned ``amount``.
+
+    ``x`` must be a :py:class:`BitArray` of integers (wrap a public value with
+    :py:func:`constant` first if needed). ``amount`` is a public nonnegative integer or an
+    encrypted unsigned integer, which may have a different width and broadcasts batch shapes
+    with ``x``.
+
+    Amounts at or above ``x.bit_width`` give ``0``. A public amount needs no bootstraps when
+    ``output_encoding`` matches ``x.encoding`` (the default); changing encoding adds one
+    bootstrap per bit. An encrypted ``amount`` uses a barrel shifter.
+    """
+    if isinstance(amount, BitArray):
+        return _encrypted_shift(ev, x, amount, left=True, rotate=False, output_encoding=output_encoding)
+    x, shift = _shift_operands(x, amount)
+    width = x.bit_width
+    assert width is not None
+    _check_recorded(ev, x)
+    out_enc = x.encoding if output_encoding is None else _as_encoding(output_encoding)
+    shift = min(shift, width)
+    bits = _zeros(ev, x, shift) + ev.unpack_bits(x)
+    res = ev.pack_bits(bits[:width], signed=x.signed)
+    return res if res.encoding is out_enc else to_encoding(ev, res, out_enc)
 
 
-def rotate_left(ev: Evaluator, x: BitArray, amount: int) -> BitArray:
-    """Rotate the bits by a public ``amount`` towards the highest bit."""
-    x, amount = _shift_operands(x, amount)
-    return rotate_right(ev, x, -amount % x.bit_width)
+def shift_right(
+        ev: Evaluator, x: BitArray, amount: int | BitArray, *,
+        output_encoding: Encoding | str | None = None) -> BitArray:
+    """``x // 2**amount``, rounded down also for negative integers.
+
+    ``x`` must be an encrypted integer, and ``amount`` is a public nonnegative integer or an
+    encrypted unsigned integer (possibly of a different width). Amounts at or above
+    ``x.bit_width`` give ``0`` for unsigned or nonnegative signed integers, and ``-1`` (all
+    sign bits) for negative signed integers. See :py:func:`shift_left` for broadcasting and
+    ``output_encoding``.
+    """
+    if isinstance(amount, BitArray):
+        return _encrypted_shift(ev, x, amount, left=False, rotate=False, output_encoding=output_encoding)
+    x, shift = _shift_operands(x, amount)
+    width = x.bit_width
+    assert width is not None
+    _check_recorded(ev, x)
+    out_enc = x.encoding if output_encoding is None else _as_encoding(output_encoding)
+    shift = min(shift, width)
+    res = ev.pack_bits(_extended_bits(ev, x, shift)[shift:], signed=x.signed)
+    return res if res.encoding is out_enc else to_encoding(ev, res, out_enc)
 
 
-def rotate_right(ev: Evaluator, x: BitArray, amount: int) -> BitArray:
-    """Rotate the bits by a public ``amount`` towards the lowest bit."""
-    x, amount = _shift_operands(x, amount)
-    bits, amount = ev.unpack_bits(x), amount % x.bit_width
-    return ev.pack_bits(bits[amount:] + bits[:amount], signed=x.signed)
+def rotate_left(
+        ev: Evaluator, x: BitArray, amount: int | BitArray, *,
+        output_encoding: Encoding | str | None = None) -> BitArray:
+    """Rotate the bits of encrypted ``x`` by ``amount mod x.bit_width`` towards the highest bit.
+
+    ``amount`` is a public nonnegative integer or an encrypted unsigned integer (possibly of a
+    different width), including for widths that are not powers of two. Rotating a 1-bit integer
+    returns the broadcast identity. See :py:func:`shift_left` for broadcasting and
+    ``output_encoding``.
+    """
+    if isinstance(amount, BitArray):
+        return _encrypted_shift(ev, x, amount, left=True, rotate=True, output_encoding=output_encoding)
+    x, shift = _shift_operands(x, amount)
+    width = x.bit_width
+    assert width is not None
+    return rotate_right(ev, x, -shift % width, output_encoding=output_encoding)
+
+
+def rotate_right(
+        ev: Evaluator, x: BitArray, amount: int | BitArray, *,
+        output_encoding: Encoding | str | None = None) -> BitArray:
+    """Rotate the bits of encrypted ``x`` by ``amount mod x.bit_width`` towards the lowest bit.
+
+    ``amount`` is a public nonnegative integer or an encrypted unsigned integer (possibly of a
+    different width), including for widths that are not powers of two. Rotating a 1-bit integer
+    returns the broadcast identity. See :py:func:`shift_left` for broadcasting and
+    ``output_encoding``.
+    """
+    if isinstance(amount, BitArray):
+        return _encrypted_shift(ev, x, amount, left=False, rotate=True, output_encoding=output_encoding)
+    x, shift = _shift_operands(x, amount)
+    width = x.bit_width
+    assert width is not None
+    _check_recorded(ev, x)
+    out_enc = x.encoding if output_encoding is None else _as_encoding(output_encoding)
+    bits, shift = ev.unpack_bits(x), shift % width
+    res = ev.pack_bits(bits[shift:] + bits[:shift], signed=x.signed)
+    return res if res.encoding is out_enc else to_encoding(ev, res, out_enc)
 
 
 def concatenate(arrays: Sequence[BitArray], axis: int = 0) -> BitArray:
@@ -3034,95 +3232,470 @@ def _quotient(ev, x, divisor: int, out_enc: Encoding) -> BitArray:
         invert_top=constant >> (width - 1) & 1 == 1, skip=shift)
 
 
-def _division_operands(x, divisor) -> tuple[BitArray, int]:
-    x, divisor = _encrypted_integer(x), _public_integer(divisor, "The divisor")
-    if divisor < 1:
-        raise ValueError(f"The divisor must be positive, got {divisor}")
-    return x, divisor
+def _division_operands(x: object, divisor: object) -> tuple[BitArray, int]:
+    x_arr, div = _encrypted_integer(x), _public_integer(divisor, "The divisor")
+    if div < 1:
+        raise ValueError(f"The divisor must be positive, got {div}")
+    return x_arr, div
 
 
-def floor_divide(
-        ev: Evaluator, x: BitArray, divisor: int, *,
-        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
-    """``x // divisor`` for one public positive integer ``divisor``, rounded down as in Python.
+def _shared_and_trees(
+        ev: Evaluator, trees: Sequence[Sequence[tuple[int, BitArray]]]
+) -> list[tuple[int, BitArray]]:
+    """Evaluate AND trees in shared waves, deduplicating identical groups per wave."""
+    current = [list(terms) for terms in trees]
+    while any(len(terms) > 1 for terms in current):
+        unique: dict[tuple[tuple[int, int], ...], list[tuple[int, BitArray]]] = {}
+        layout: list[tuple[list[tuple[tuple[int, int], ...]], list[tuple[int, BitArray]]]] = []
+        for terms in current:
+            groups = [terms[i:i + 3] for i in range(0, len(terms), 3)]
+            alone = groups.pop() if len(groups[-1]) == 1 else []
+            keys = []
+            for group in groups:
+                key = tuple((s, id(bit)) for s, bit in group)
+                unique.setdefault(key, group)
+                keys.append(key)
+            layout.append((keys, alone))
+        items = [
+            (ev.linear_comb(group, constant_t32=-(len(group) - 1) * SIGNED_THETA), 'sign_s')
+            for group in unique.values()]
+        results = dict(zip(unique, ev.pbs_wave(items)))
+        current = [[(1, results[key]) for key in keys] + alone for keys, alone in layout]
+    return [terms[0] for terms in current]
 
-    The result has the width and the type of ``x``. A power of two only moves bits.
+
+def _long_division(
+        ev: Evaluator, a: BitArray, b: BitArray, *, need_remainder: bool, need_d_is_zero: bool,
+        out_enc: Encoding) -> tuple[BitArray, BitArray | None, BitArray | None]:
+    """Unsigned restoring division of equal-width unit signed integers.
+
+    For ``b == 0`` the quotient has all 1 bits and the remainder is ``a``.
     """
-    x, divisor = _division_operands(x, divisor)
-    _check_recorded(ev, x)
-    return cast(ev, _quotient(ev, x, divisor, _as_encoding(output_encoding)), x.bit_width)
+    K = a.bit_width
+    assert K is not None
+    a_bits, b_bits = ev.unpack_bits(a), ev.unpack_bits(b)
+    zero: dict[int, bool | tuple[int, BitArray]] = {K - 1: True}
+    # Reverse suffixes from MSB downward so identical leading triples share gates.
+    spans = [[(-1, b_bits[j]) for j in range(K - 1, i, -1)] for i in range(K - 1)]
+    if need_d_is_zero:
+        spans.append([(-1, b_bits[j]) for j in range(K - 1, -1, -1)])
+    if spans:
+        reduced = _shared_and_trees(ev, spans)
+        if K > 1:
+            zero.update(zip(range(K - 1), reduced[:K - 1]))
+        if need_d_is_zero:
+            z_sign, z_bit = reduced[-1]
+            d_is_zero: BitArray | None = z_bit if z_sign > 0 else ev.negate_bit(z_bit)
+        else:
+            d_is_zero = None
+    else:
+        d_is_zero = None
+
+    zero_bit = ev.trivial_constant(False, a.batch_shape, encoding=Encoding.SIGNED)
+    rest_bits: list[BitArray] = []
+    quotient_bits: list[BitArray] = []
+    remainder: BitArray | None = None
+
+    for i in range(K - 1, -1, -1):
+        rest_bits = [a_bits[i]] + rest_bits
+        n = len(rest_bits)
+        rest_arr = ev.pack_bits(rest_bits)
+        if i == 0 and not need_remainder:
+            quotient_bits.insert(0, le(ev, b, rest_arr))
+            break
+        if n < 64:
+            sub_bits = ev.unpack_bits(sub(
+                ev, ev.pack_bits(rest_bits + [zero_bit]), ev.pack_bits(b_bits[:n] + [zero_bit])))
+            diff, borrow = ev.pack_bits(sub_bits[:n]), sub_bits[n]
+            guard = zero[n - 1]
+            if isinstance(guard, bool):
+                q_bit = ev.negate_bit(borrow)
+            else:
+                (q_bit,) = ev.pbs_wave([
+                    (ev.linear_comb([(-1, borrow), guard], constant_t32=-SIGNED_THETA), 'sign_s')])
+        else:
+            # 64-bit final step: 65-bit padding exceeds BitArray width, so compare and subtract.
+            q_bit = le(ev, b, rest_arr)
+            diff = sub(ev, rest_arr, b)
+        quotient_bits.insert(0, q_bit)
+        step_enc = out_enc if (i == 0 and not need_d_is_zero) else Encoding.SIGNED
+        updated = select(ev, q_bit, diff, rest_arr, output_encoding=step_enc)
+        if i == 0:
+            remainder = updated
+        else:
+            rest_bits = ev.unpack_bits(updated)
+
+    quotient = ev.pack_bits(quotient_bits)
+    if not need_d_is_zero and quotient.encoding is not out_enc:
+        quotient = to_encoding(ev, quotient, out_enc)
+    return quotient, remainder, d_is_zero
 
 
-def divide(
-        ev: Evaluator, x: BitArray, divisor: int, *,
-        output_encoding: Encoding | str = Encoding.SIGNED) -> tuple[BitArray, BitArray]:
-    """Return ``(x // divisor, x % divisor)`` for one public positive integer ``divisor``.
-
-    The rounding is that of Python: -7 divided by 10 gives -1 and 3. The quotient has the width
-    and the type of ``x``. The remainder is unsigned and has the smallest width for every
-    possible remainder. If this is more than 64 bits, which needs a signed ``x`` and a divisor
-    above ``2**64``, this raises ``ValueError``. :py:func:`floor_divide` returns only the
-    quotient with fewer bootstraps.
-    """
-    x, divisor = _division_operands(x, divisor)
-    _check_recorded(ev, x)
+def _encrypted_divide(
+        ev: Evaluator, x: BitArray | Integers, divisor: BitArray, *, need_remainder: bool,
+        output_encoding: Encoding | str) -> tuple[BitArray, BitArray | None]:
     out_enc = _as_encoding(output_encoding)
-    below = not x.signed and divisor >= 1 << x.bit_width  # x is the remainder
-    _, width = _integer_type(0, (1 << x.bit_width if below else divisor) - 1)
+    width = divisor.bit_width
+    if width is None:
+        raise ValueError("Integer operations require BitArray operands with bit_width >= 1")
+    if isinstance(x, BitArray):
+        if x.bit_width is None:
+            raise ValueError("Integer operations require BitArray operands with bit_width >= 1")
+        if x.signed != divisor.signed:
+            raise ValueError("Cannot mix signed and unsigned integers; use cast to convert one of them")
+        if x.bit_width != width:
+            raise ValueError(f"Mismatched bit_width: {x.bit_width} vs {width}")
+        try:
+            batch_shape = numpy.broadcast_shapes(x.batch_shape, divisor.batch_shape)
+        except ValueError:
+            raise ValueError(f"Mismatched shapes: {x.batch_shape} vs {divisor.batch_shape}") from None
+        _check_operands(ev, x, divisor)
+        same = x is divisor
+        a = x if x.batch_shape == batch_shape else ev.copy_bit(x, batch_shape + (width,))
+        b = a if same else (
+            divisor if divisor.batch_shape == batch_shape else ev.copy_bit(divisor, batch_shape + (width,)))
+    else:
+        _check_operands(ev, divisor)
+        bits = _public_bits(x, width, divisor.signed)
+        try:
+            batch_shape = numpy.broadcast_shapes(bits.shape[:-1], divisor.batch_shape)
+        except ValueError:
+            raise ValueError(f"Mismatched shapes: {bits.shape[:-1]} vs {divisor.batch_shape}") from None
+        a_const = ev.trivial_constant(
+            bits, bits.shape, encoding=divisor.encoding, bit_width=width, signed=divisor.signed)
+        a = a_const if a_const.batch_shape == batch_shape else ev.copy_bit(a_const, batch_shape + (width,))
+        b = divisor if divisor.batch_shape == batch_shape else ev.copy_bit(divisor, batch_shape + (width,))
+
+    a, b = _unit_signed_pair(ev, a, b)
+    if not a.signed:
+        quotient, remainder, _ = _long_division(
+            ev, a, b, need_remainder=need_remainder, need_d_is_zero=False, out_enc=out_enc)
+        return quotient, remainder
+
+    sa, sb = ev.unpack_bits(a)[-1], ev.unpack_bits(b)[-1]
+    ax = absolute(ev, a)
+    ad = ax if a is b else absolute(ev, b)
+    q_u, r_u, d_is_zero = _long_division(
+        ev, ax, ad, need_remainder=True, need_d_is_zero=True, out_enc=Encoding.SIGNED)
+    assert r_u is not None and d_is_zero is not None
+    diff_sign = bitwise_xor(ev, sa, sb, output_encoding=Encoding.SIGNED)
+    rem_nz = any_of(ev, r_u)
+    diff_sign_q = bitwise_andyn(ev, diff_sign, d_is_zero, output_encoding=Encoding.SIGNED)
+    q_neg = select(ev, rem_nz, bitwise_not(ev, q_u), negative(ev, q_u))
+    quotient = replace(select(ev, diff_sign_q, q_neg, q_u, output_encoding=out_enc), signed=True)
+    if not need_remainder:
+        return quotient, None
+    adjust = bitwise_and(ev, diff_sign, rem_nz, output_encoding=Encoding.SIGNED)
+    r_mag = select(ev, adjust, sub(ev, ad, r_u), r_u)
+    remainder = replace(select(ev, sb, negative(ev, r_mag), r_mag, output_encoding=out_enc), signed=True)
+    return quotient, remainder
+
+
+@overload
+def floor_divide(
+    ev: Evaluator, x: BitArray, divisor: int | BitArray, *,
+    output_encoding: Encoding | str = ...) -> BitArray: ...
+@overload
+def floor_divide(
+    ev: Evaluator, x: Integers, divisor: BitArray, *,
+    output_encoding: Encoding | str = ...) -> BitArray: ...
+def floor_divide(
+        ev: Evaluator, x: BitArray | Integers, divisor: int | BitArray, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``x // divisor`` rounded down as in Python, for a public positive or encrypted ``divisor``.
+
+    A public power of two needs no bootstraps when ``output_encoding`` matches ``x.encoding``.
+    An encrypted ``divisor`` broadcasts batch shapes with ``x`` and must have the same width
+    and type; a public ``x`` takes the type of ``divisor``. For signed integers, the overflow
+    ``(-2**(bit_width - 1)) // -1`` wraps modulo ``2**bit_width``.
+
+    Division by an encrypted zero cannot raise an error: the quotient has all 1 bits
+    (``2**bit_width - 1`` for unsigned integers, ``-1`` for signed integers). Test the divisor
+    with ``integer.eq(ev, divisor, 0)``. Unsigned ``floor_divide`` skips the final remainder
+    step; signed ``floor_divide`` still computes the unsigned remainder internally for floor
+    rounding. Encrypted division is sequential in ``bit_width`` and much slower than public
+    division; prefer a public divisor when possible.
+    """
+    if isinstance(divisor, BitArray):
+        quotient, _ = _encrypted_divide(
+            ev, x, divisor, need_remainder=False, output_encoding=output_encoding)
+        return quotient
+    x_arr, pub_div = _division_operands(x, divisor)
+    _check_recorded(ev, x_arr)
+    return cast(ev, _quotient(ev, x_arr, pub_div, _as_encoding(output_encoding)), x_arr.bit_width)
+
+
+@overload
+def divide(
+    ev: Evaluator, x: BitArray, divisor: int | BitArray, *,
+    output_encoding: Encoding | str = ...) -> tuple[BitArray, BitArray]: ...
+@overload
+def divide(
+    ev: Evaluator, x: Integers, divisor: BitArray, *,
+    output_encoding: Encoding | str = ...) -> tuple[BitArray, BitArray]: ...
+def divide(
+        ev: Evaluator, x: BitArray | Integers, divisor: int | BitArray, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> tuple[BitArray, BitArray]:
+    """Return ``(x // divisor, x % divisor)`` for a public positive or encrypted ``divisor``.
+
+    The rounding is that of Python: -7 divided by 10 gives -1 and 3, and 7 divided by -3 gives
+    -3 and -2. A nonzero remainder has the sign of ``divisor``. For a public ``divisor``, the
+    quotient has the width and type of ``x``, and the remainder is unsigned with the smallest
+    width for every possible remainder (raising ``ValueError`` if that needs more than 64 bits).
+
+    An encrypted ``divisor`` broadcasts batch shapes with ``x`` and must have the same width
+    and type (a public ``x`` takes the type of ``divisor``); both results keep that width and
+    type. For signed integers, ``(-2**(bit_width - 1)) // -1`` wraps modulo ``2**bit_width``
+    with remainder ``0``.
+
+    Division by an encrypted zero cannot raise an error: the quotient has all 1 bits
+    (``2**bit_width - 1`` for unsigned integers, ``-1`` for signed integers) and the remainder
+    is ``x`` unchanged, so ``q * divisor + r == x`` modulo ``2**bit_width`` still holds. Test
+    the divisor with ``integer.eq(ev, divisor, 0)`` and choose a fallback with
+    :py:func:`select`. Encrypted division is sequential in ``bit_width`` and much slower than
+    public division. :py:func:`floor_divide` returns only the quotient with fewer bootstraps.
+    """
+    if isinstance(divisor, BitArray):
+        quotient, remainder = _encrypted_divide(
+            ev, x, divisor, need_remainder=True, output_encoding=output_encoding)
+        assert remainder is not None
+        return quotient, remainder
+    x_arr, pub_div = _division_operands(x, divisor)
+    x_width = x_arr.bit_width
+    assert x_width is not None
+    _check_recorded(ev, x_arr)
+    out_enc = _as_encoding(output_encoding)
+    below = not x_arr.signed and pub_div >= 1 << x_width  # x is the remainder
+    _, width = _integer_type(0, (1 << x_width if below else pub_div) - 1)
     if width > 64:
         raise ValueError(
             f"The remainder needs {width} bits, but integers have at most 64; "
             "use floor_divide for the quotient")
-    if below or divisor & (divisor - 1) == 0:
+    if below or pub_div & (pub_div - 1) == 0:
         # Both results are copies of the bits of x.
-        x = to_encoding(ev, x, out_enc)
-        quotient = _quotient(ev, x, divisor, out_enc)
+        x_arr = to_encoding(ev, x_arr, out_enc)
+        quotient = _quotient(ev, x_arr, pub_div, out_enc)
     else:
-        x = _unit_signed(ev, x)
-        quotient = _quotient(ev, x, divisor, Encoding.SIGNED)
-    weights = [0, 0] if divisor == 1 else [1, 0 if below else -divisor]
+        x_arr = _unit_signed(ev, x_arr)
+        quotient = _quotient(ev, x_arr, pub_div, Encoding.SIGNED)
+    weights = [0, 0] if pub_div == 1 else [1, 0 if below else -pub_div]
     remainder = weighted_sum(
-        ev, [x, quotient], weights, bit_width=width, output_encoding=out_enc)
-    return (cast(ev, to_encoding(ev, quotient, out_enc), x.bit_width),
+        ev, [x_arr, quotient], weights, bit_width=width, output_encoding=out_enc)
+    return (cast(ev, to_encoding(ev, quotient, out_enc), x_width),
             replace(remainder, signed=False))
 
 
-def lookup(
-        ev: Evaluator, table: Sequence[int | numpy.integer[Any]] | NDArray[numpy.integer[Any]],
-        index: BitArray, *,
-        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
-    """``table[index]`` for a public table of integers and an encrypted unsigned ``index``.
-
-    An index beyond the table gives 0. The result has the smallest width for all entries and is
-    signed if an entry is negative. The evaluator can read the table.
-
-    The cost grows with the length of the table times the width of the result. Only the lowest
-    index bits that the table needs are decoded. The higher bits are only compared with zero.
-    A table with entries that the index cannot reach, or one that needs more than 65536 terms,
-    raises ``ValueError``.
-    """
-    index, out_enc = _encrypted_integer(index), _as_encoding(output_encoding)
-    _check_recorded(ev, index)
+def _check_lookup_index(size: int, index: BitArray) -> tuple[int, int]:
+    """Validate ``size`` against an encrypted unsigned ``index``; return ``(index_width, low_width)``."""
+    index = _encrypted_integer(index)
+    index_width = index.bit_width
+    assert index_width is not None
     if index.signed:
         raise ValueError("The index must be unsigned; use cast to convert it")
-    if isinstance(table, (BitArray, LweSampleArray)):
-        raise TypeError("The table must contain public integers")
-    size = len(table)
     if size < 1:
         raise ValueError("The table needs at least one entry")
-    if size > 1 << index.bit_width:
+    if size > 1 << index_width:
         raise ValueError(
-            f"The table has {size} entries, but an index of {index.bit_width} bits reaches only "
-            f"{1 << index.bit_width}")
+            f"The table has {size} entries, but an index of {index_width} bits reaches only "
+            f"{1 << index_width}")
     if size > _MAX_REDUCTION_BITS:
         raise ValueError(f"The table has {size} entries, but the limit is {_MAX_REDUCTION_BITS}")
+    return index_width, (size - 1).bit_length()
+
+
+def _decode_index_matches(
+        ev: Evaluator, index: BitArray, low_width: int, values: Sequence[int]
+) -> tuple[dict[int, tuple[int, BitArray]], list[tuple[int, BitArray]]]:
+    """Return ``(matches, in_range)`` where ``matches[v]`` is the term ``index == v``."""
+    bits = ev.unpack_bits(_unit_signed(ev, index))
+    low, high = bits[:low_width], bits[low_width:]
+    # Decode groups of low bits, so that a value and "high bits are 0" are at most three terms.
+    parts = [part.tolist() for part in numpy.array_split(range(low_width), 2 if high else 3) if part.size]
+    groups: dict[tuple[tuple[int, int], ...], list[tuple[int, BitArray]]] = {}
+    for value in values:
+        for part in parts:
+            key = tuple((i, value >> i & 1) for i in part)
+            groups[key] = [(1 if bit else -1, low[i]) for i, bit in key]
+    trees = [*groups.values(), *([[(-1, bit) for bit in high]] if high else [])]
+    decoded = _threshold_trees(ev, trees, -1, Encoding.SIGNED)
+    in_range = decoded[len(groups):]
+    decoded_groups = dict(zip(groups, decoded))
+    matches = dict(zip(values, _threshold_trees(ev, [
+        [decoded_groups[tuple((i, value >> i & 1) for i in part)] for part in parts] + in_range
+        for value in values], -1, Encoding.SIGNED)))
+    return matches, in_range
+
+
+def _public_indices(index: Integers, size: int) -> NDArray[numpy.intp]:
+    """Validate nonnegative public integer indices and clamp out-of-range values to ``size``."""
+    _validate_plaintext(index)
+    if isinstance(index, numpy.ndarray):
+        if index.dtype.kind in 'iu':
+            if index.size:
+                if index.dtype.kind == 'i' and int(index.min()) < 0:
+                    raise ValueError("The index must be nonnegative integers")
+                if size > numpy.iinfo(index.dtype).max:
+                    return index.astype(numpy.intp)
+                limit = index.dtype.type(size)
+                return numpy.where(index < limit, index, limit).astype(numpy.intp)
+            return index.astype(numpy.intp, copy=False)
+        if index.dtype.kind in 'mM':
+            raise ValueError("The index must be nonnegative integers")
+    exact = numpy.asarray(index, dtype=object)
+    flat = exact.ravel()
+    if not all(isinstance(v, (int, numpy.integer))
+               and not isinstance(v, (bool, numpy.bool_, numpy.timedelta64)) for v in flat):
+        raise ValueError("The index must be nonnegative integers")
+    if any(int(v) < 0 for v in flat):
+        raise ValueError("The index must be nonnegative integers")
+    return numpy.asarray([min(int(v), size) for v in flat], dtype=numpy.intp).reshape(exact.shape)
+
+
+def _index_table(ev: Evaluator, arr: BitArray, index: Any) -> BitArray:
+    """Index ``arr`` along batch axes, deferring concrete-table gathers inside a ``Batch``."""
+    if isinstance(ev, Batch) and not isinstance(arr.data, _Pending):
+        full = (index if isinstance(index, tuple) else (index,)) + (slice(None),)
+        return replace(arr, data=ev._index(arr.data, full))
+    return arr[index]
+
+
+def _lookup_encrypted_table(
+        ev: Evaluator, table: BitArray, index: BitArray | Integers, out_enc: Encoding) -> BitArray:
+    table = _encrypted_integer(table)
+    width = table.bit_width
+    assert width is not None
+    if not table.batch_shape:
+        raise ValueError("The table needs a batch axis")
+    lead_shape, size = table.batch_shape[:-1], table.batch_shape[-1]
+    signed = table.signed
+    if size < 1:
+        raise ValueError("The table needs at least one entry")
+
+    if not isinstance(index, BitArray):
+        clamped = _public_indices(index, size)
+        try:
+            batch_shape = numpy.broadcast_shapes(lead_shape, clamped.shape)
+        except ValueError:
+            raise ValueError(f"Mismatched shapes: {lead_shape} vs {clamped.shape}") from None
+        _check_reduction_size(ev, width, batch_shape)
+        _check_operands(ev, table)
+        if math.prod(batch_shape) == 0 or bool((clamped == size).all()):
+            return ev.trivial_constant(
+                False, batch_shape + (width,), encoding=out_enc, bit_width=width, signed=signed)
+        if clamped.ndim == 0:
+            entry = _index_table(ev, table, (Ellipsis, int(clamped)))
+            if entry.encoding is not out_enc:
+                return to_encoding(ev, entry, out_enc)
+            return entry if isinstance(ev, Batch) else ev.copy_bit(entry)
+        in_range = clamped < size
+        if bool(in_range.all()):
+            source, mapped = table, clamped
+        else:
+            used = numpy.unique(clamped[in_range])
+            sub_table = _index_table(ev, table, (Ellipsis, used))
+            zero_entry = ev.trivial_constant(
+                False, lead_shape + (1, width), encoding=table.encoding, bit_width=width, signed=signed)
+            source = concatenate([sub_table, zero_entry], axis=-1)
+            mapped = numpy.searchsorted(used, clamped)
+        rank, lead_rank = len(batch_shape), len(lead_shape)
+        lead_idx = tuple(
+            numpy.zeros((1,) * rank, dtype=numpy.intp) if d == 1
+            else numpy.arange(d, dtype=numpy.intp).reshape(
+                (1,) * (rank - lead_rank + k) + (d,) + (1,) * (lead_rank - 1 - k))
+            for k, d in enumerate(lead_shape))
+        gathered = _index_table(ev, source, (*lead_idx, mapped))
+        return gathered if gathered.encoding is out_enc else to_encoding(ev, gathered, out_enc)
+
+    index_width, low_width = _check_lookup_index(size, index)
+    terms = size * width
+    if terms > _MAX_REDUCTION_BITS:
+        raise ValueError(
+            f"The lookup needs {terms} terms for each result, but the limit is "
+            f"{_MAX_REDUCTION_BITS}; use a smaller table")
+    try:
+        batch_shape = numpy.broadcast_shapes(lead_shape, index.batch_shape)
+    except ValueError:
+        raise ValueError(f"Mismatched shapes: {lead_shape} vs {index.batch_shape}") from None
+    high_bits = index_width - low_width
+    _check_reduction_size(ev, max(terms, width, high_bits), batch_shape)
+    _check_operands(ev, table, index)
+
+    if size == 2 and index_width == 1:
+        cond = ev.unpack_bits(index)[0]
+        return select(
+            ev, cond, _index_table(ev, table, (Ellipsis, 1)),
+            _index_table(ev, table, (Ellipsis, 0)), output_encoding=out_enc)
+
+    same = table is index and index.batch_shape == batch_shape
+    if index.batch_shape != batch_shape:
+        index = ev.copy_bit(index, batch_shape + (index_width,))
+    if same:
+        table_signed = index = _unit_signed(ev, table)
+    else:
+        table_signed = _unit_signed(ev, table)
+    hot, _ = _decode_index_matches(ev, index, low_width, range(size))
+    rows = [ev.unpack_bits(_index_table(ev, table_signed, (Ellipsis, j))) for j in range(size)]
+    mask_lut = _lut_name('sign', out_enc if size == 1 else Encoding.SIGNED)
+    masked = ev.pbs_wave([
+        (ev.linear_comb([hot[j], (1, rows[j][k])], constant_t32=-SIGNED_THETA), mask_lut)
+        for j in range(size) for k in range(width)])
+    if size == 1:
+        return ev.pack_bits(masked, signed=signed)
+    groups = [[(1, masked[j * width + k]) for j in range(size)] for k in range(width)]
+    merged = _threshold_trees(ev, groups, 1, out_enc)
+    return ev.pack_bits([bit for _, bit in merged], signed=signed)
+
+
+@overload
+def lookup(
+    ev: Evaluator, table: BitArray, index: BitArray | Integers, *,
+    output_encoding: Encoding | str = ...) -> BitArray: ...
+@overload
+def lookup(
+    ev: Evaluator, table: Sequence[int | numpy.integer[Any]] | NDArray[numpy.integer[Any]],
+    index: BitArray, *,
+    output_encoding: Encoding | str = ...) -> BitArray: ...
+def lookup(
+        ev: Evaluator,
+        table: BitArray | Sequence[int | numpy.integer[Any]] | NDArray[numpy.integer[Any]],
+        index: BitArray | Integers, *,
+        output_encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
+    """``table[index]`` for a public or encrypted table and an unsigned index.
+
+    An index beyond the table gives ``0``. At least one of ``table`` and ``index`` must be
+    encrypted: a public ``table`` requires an encrypted unsigned ``index``, while an encrypted
+    ``table`` accepts either an encrypted unsigned ``index`` or a public nonnegative integer
+    scalar or array.
+
+    For a public table of integers, the result has the smallest width for all entries and is
+    signed if an entry is negative; the evaluator can read the table.
+
+    For an encrypted table (a :py:class:`BitArray` of integers), the last batch axis is the
+    table axis, and any leading batch axes broadcast with ``index``. The result keeps the width
+    and type of ``table``. A public ``index`` needs no bootstraps when ``output_encoding``
+    matches ``table.encoding`` and has no 65536-entry table cap.
+
+    For an encrypted index, only the lowest index bits that the table needs are decoded; higher
+    bits are only compared with zero. An empty table or a table with entries that an encrypted
+    index cannot reach raises ``ValueError``. The term limit of 65536 applies to chosen terms
+    for a public table, and to ``table_size * table.bit_width`` for an encrypted table with an
+    encrypted index.
+    """
+    out_enc = _as_encoding(output_encoding)
+    if isinstance(table, BitArray):
+        return _lookup_encrypted_table(ev, table, index, out_enc)
+    if isinstance(table, LweSampleArray):
+        raise TypeError("The table must contain public integers or be a BitArray of integers")
+    index_arr = _encrypted_integer(index)
+    _check_recorded(ev, index_arr)
+    size = len(table)
+    index_width, low_width = _check_lookup_index(size, index_arr)
     entries = [_public_integer(value, "Each table entry") for value in table]
     signed, width = _integer_type(min(entries), max(entries))
     if width > 64:
         raise ValueError(f"The table needs {width} bits, but integers have at most 64")
 
     # An output bit is the OR of the index values with a 1, or NOT the OR of those with a 0.
-    low_width = (size - 1).bit_length()
     rows = numpy.zeros((1 << low_width, width), dtype=bool)
     rows[:size] = _split_integers(entries, width, signed)
     inverted = 2 * rows.sum(axis=0) > len(rows)
@@ -3132,26 +3705,14 @@ def lookup(
         raise ValueError(
             f"The lookup needs {terms} terms for each result, but the limit is "
             f"{_MAX_REDUCTION_BITS}; use a smaller table")
-    high_bits = index.bit_width - low_width if terms or inverted.any() else 0
-    _check_reduction_size(ev, max(terms, width, high_bits), index.batch_shape)
+    high_bits = index_width - low_width if terms or inverted.any() else 0
+    _check_reduction_size(ev, max(terms, width, high_bits), index_arr.batch_shape)
 
-    bits = ev.unpack_bits(_unit_signed(ev, index)) if terms or inverted.any() else []
-    low, high = bits[:low_width], bits[low_width:]
-    # Decode groups of low bits, so that a value and "high bits are 0" are at most three terms.
-    parts = [part.tolist() for part in numpy.array_split(range(low_width), 2 if high else 3) if part.size]
     values = numpy.flatnonzero(chosen.any(axis=1)).tolist()
-    groups = {}
-    for value in values:
-        for part in parts:
-            key = tuple((i, value >> i & 1) for i in part)
-            groups[key] = [(1 if bit else -1, low[i]) for i, bit in key]
-    trees = [*groups.values(), *([[(-1, bit) for bit in high]] if high else [])]
-    decoded = _threshold_trees(ev, trees, -1, Encoding.SIGNED)
-    in_range = decoded[len(groups):]
-    decoded = dict(zip(groups, decoded))
-    matches = dict(zip(values, _threshold_trees(ev, [
-        [decoded[tuple((i, value >> i & 1) for i in part)] for part in parts] + in_range
-        for value in values], -1, Encoding.SIGNED)))
+    if terms or inverted.any():
+        matches, in_range = _decode_index_matches(ev, index_arr, low_width, values)
+    else:
+        matches, in_range = {}, []
 
     # Equal columns share a tree.
     columns = [(bool(invert), tuple(numpy.flatnonzero(column).tolist()))
@@ -3161,14 +3722,14 @@ def lookup(
              for column in columns}
     trees = {column: tree for column, tree in trees.items() if tree}
     merged = dict(zip(trees, _threshold_trees(ev, trees.values(), 1, out_enc)))
-    results = []
+    results: list[bool | tuple[int, BitArray]] = []
     for column in columns:
         if column not in merged:
             results.append(column[0])
         else:
             sign, bit = merged[column]
             results.append((-sign if column[0] else sign, bit))
-    return ev.pack_bits(_term_bits(ev, results, index.batch_shape, out_enc), signed=signed)
+    return ev.pack_bits(_term_bits(ev, results, index_arr.batch_shape, out_enc), signed=signed)
 
 
 # integer_batch uses the names above.

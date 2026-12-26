@@ -1064,7 +1064,7 @@ def test_signed_type_errors():
         integer.mul(ev, *[ev.encrypt_integer([-1], 33, signed=True)] * 2, full=True)
 
     for op in (integer.shift_left, integer.shift_right, integer.rotate_left, integer.rotate_right):
-        for amount in (1.0, True, -1, [1], unsigned):
+        for amount in (1.0, True, -1, [1], signed):
             with pytest.raises(ValueError, match='shift amount'):
                 op(ev, signed, amount)
         with pytest.raises(TypeError, match='BitArray of integers'):
@@ -1347,7 +1347,7 @@ def test_division_circuits_and_errors():
         integer.divide(ev, signed, 2**64 + 1)
 
     for op in (integer.divide, integer.floor_divide):
-        for divisor in (True, 2.0, '2', None, [2], unsigned):
+        for divisor in (True, 2.0, '2', None, [2]):
             with pytest.raises(ValueError, match='divisor must be a public integer'):
                 op(ev, unsigned, divisor)
         for divisor in (0, -3):
@@ -1406,7 +1406,7 @@ def test_lookup_circuits_and_errors(monkeypatch):
     with pytest.raises(ValueError, match='index must be unsigned'):
         integer.lookup(ev, [1], replace(index, signed=True))
     with pytest.raises(TypeError, match='public integers'):
-        integer.lookup(ev, index, index)
+        integer.lookup(ev, _host_ciphertext((2, 4)), index)
     with pytest.raises(TypeError, match='BitArray of integers'):
         integer.lookup(ev, [1, 2], 1)
     # The limits apply before anything is built.
@@ -1445,3 +1445,359 @@ def test_integer_arguments_reject_other_types():
     for e in (ev, ev.batch()):
         with pytest.raises(NoiseBudgetExceededError):
             integer.add(e, huge, huge)
+
+
+# ---------------------------------------------------------------------------
+# Encrypted shifts and rotations
+# ---------------------------------------------------------------------------
+
+
+def _ref_shift_rotate(op_name, value, amount, width, signed):
+    mask = (1 << width) - 1
+    if op_name == 'shift_left':
+        raw = 0 if amount >= width else (value << amount) & mask
+        return _wrap([raw], width)[0] if signed else raw
+    if op_name == 'shift_right':
+        if amount >= width:
+            return -1 if signed and value < 0 else 0
+        return value >> amount
+    r = amount % width
+    raw = value & mask
+    if op_name == 'rotate_left':
+        rot = ((raw << r) | (raw >> (width - r))) & mask if r else raw
+    else:
+        rot = ((raw >> r) | (raw << (width - r))) & mask if r else raw
+    return _wrap([rot], width)[0] if signed else rot
+
+
+@pytest.mark.parametrize('signed', [False, True])
+@pytest.mark.parametrize('width, amt_width', [(1, 1), (1, 3), (3, 3), (3, 4), (4, 2), (4, 4), (5, 4)])
+def test_encrypted_shifts_exhaustive(width, amt_width, signed):
+    ev = PlaintextSignedEvaluator()
+    low = -1 << (width - 1) if signed else 0
+    xs = list(range(low, low + (1 << width)))
+    amts = list(range(1 << amt_width))
+    x_vals, a_vals = zip(*itertools.product(xs, amts))
+    x = ev.encrypt_integer(x_vals, width, signed=signed)
+    amt = ev.encrypt_integer(a_vals, amt_width)
+    for name in ('shift_left', 'shift_right', 'rotate_left', 'rotate_right'):
+        op = getattr(integer, name)
+        res = op(ev, x, amt)
+        assert (res.bit_width, res.signed, res.encoding) == (width, signed, Encoding.SIGNED)
+        expected = [_ref_shift_rotate(name, v, a, width, signed) for v, a in zip(x_vals, a_vals)]
+        assert ev.decrypt_integer(res).tolist() == expected
+
+
+def test_encrypted_shifts_shapes_aliases_widths_and_chaining():
+    ev = PlaintextSignedEvaluator()
+    # Prototype fault: 1-bit rotate of shape (2, 1) by amounts of shape (3,) must return (2, 3).
+    for signed in (False, True):
+        x1 = ev.encrypt_integer([[0], [-1 if signed else 1]], 1, signed=signed)
+        a1 = ev.encrypt_integer([0, 1, 2], 2)
+        for name in ('shift_left', 'shift_right', 'rotate_left', 'rotate_right'):
+            res = getattr(integer, name)(ev, x1, a1)
+            assert res.batch_shape == (2, 3) and res.signed is signed and res.bit_width == 1
+            x_arr = numpy.array([[0], [-1 if signed else 1]])
+            a_arr = numpy.array([0, 1, 2])
+            xb, ab = numpy.broadcast_arrays(x_arr, a_arr)
+            expected = numpy.vectorize(
+                lambda v, a: _ref_shift_rotate(name, int(v), int(a), 1, signed))(xb, ab)
+            numpy.testing.assert_array_equal(ev.decrypt_integer(res), expected)
+
+    # Broadcasting, same object (x is amount), mixed encodings / l1_norm=2, and chaining.
+    x = ev.encrypt_integer([[0, 5, 13], [7, 15, 2]], 4, encoding='boolean')
+    x.l1_norm = 2
+    for name in ('shift_left', 'shift_right', 'rotate_left', 'rotate_right'):
+        op = getattr(integer, name)
+        same = op(ev, x, x)
+        assert same.encoding is Encoding.BOOLEAN and same.l1_norm == 1
+        vals = numpy.array([[0, 5, 13], [7, 15, 2]])
+        expected = numpy.vectorize(lambda v: _ref_shift_rotate(name, int(v), int(v), 4, False))(vals)
+        numpy.testing.assert_array_equal(ev.decrypt_integer(same), expected)
+        # Use result again as both data and shift amount.
+        chained = op(ev, same, same, output_encoding='signed')
+        assert chained.encoding is Encoding.SIGNED
+        expected2 = numpy.vectorize(
+            lambda v: _ref_shift_rotate(name, int(v), int(v), 4, False))(expected)
+        numpy.testing.assert_array_equal(ev.decrypt_integer(chained), expected2)
+
+    # Wide 8, 16, 32, 64 bits (including non-power-of-two width 6 and 64-bit amounts).
+    rng = random.Random(2026)
+    for width, amt_width, signed in ((6, 8, True), (8, 8, True), (16, 5, False), (32, 7, True), (64, 64, True), (64, 64, False)):
+        low = -1 << (width - 1) if signed else 0
+        high = low + (1 << width) - 1
+        xs = [low, low + 1, -1 if signed else 0, 0, 1, high] + [rng.randint(low, high) for _ in range(4)]
+        amts = [0, 1, width - 1, width, width + 1, (1 << amt_width) - 1] + [
+            rng.randint(0, min((1 << amt_width) - 1, 2 * width)) for _ in range(4)]
+        x_ct = ev.encrypt_integer(xs, width, signed=signed)
+        a_ct = ev.encrypt_integer(amts, amt_width)
+        for name in ('shift_left', 'shift_right', 'rotate_left', 'rotate_right'):
+            res = getattr(integer, name)(ev, x_ct, a_ct)
+            expected = [_ref_shift_rotate(name, v, a, width, signed) for v, a in zip(xs, amts)]
+            assert ev.decrypt_integer(res).tolist() == expected
+
+
+def test_encrypted_shifts_errors():
+    ev = PlaintextSignedEvaluator()
+    x = ev.encrypt_integer([[1], [2]], 4, signed=True)
+    bad_shape = ev.encrypt_integer([[1, 2], [3, 4], [5, 6]], 4)
+    flag = ev.encrypt_bits([True])
+    for op in (integer.shift_left, integer.shift_right, integer.rotate_left, integer.rotate_right):
+        with pytest.raises(ValueError, match='unsigned'):
+            op(ev, x, x)
+        with pytest.raises(ValueError, match='shift amount'):
+            op(ev, x, flag)
+        with pytest.raises(ValueError, match='Mismatched shapes'):
+            op(ev, x, bad_shape)
+        with pytest.raises(ValueError, match='Unknown encoding'):
+            op(ev, x, 1, output_encoding='invalid')
+
+
+# ---------------------------------------------------------------------------
+# Encrypted table lookup
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('signed', [False, True])
+@pytest.mark.parametrize('size, idx_width, val_width', [
+    (1, 1, 1), (1, 3, 4), (2, 1, 4), (3, 2, 4), (5, 4, 3), (8, 3, 4), (5, 64, 64)])
+def test_encrypted_lookup_exhaustive(size, idx_width, val_width, signed):
+    ev = PlaintextSignedEvaluator()
+    rng = random.Random(size * 100 + idx_width * 10 + val_width + int(signed))
+    low = -1 << (val_width - 1) if signed else 0
+    high = low + (1 << val_width) - 1
+    entries = [low, high, 0, -1 if signed else 1][:size]
+    while len(entries) < size:
+        entries.append(rng.randint(low, high))
+    if idx_width <= 4:
+        indices = list(range(1 << idx_width))
+    else:
+        needed = max(1, (size - 1).bit_length())
+        indices = list(range(min(size + 3, 16))) + [1 << k | j for k in (needed, idx_width - 1) for j in (0, size - 1)]
+        indices.append((1 << idx_width) - 1)
+    expected = [entries[i] if i < size else 0 for i in indices]
+
+    table = ev.encrypt_integer(entries, val_width, signed=signed)
+    index = ev.encrypt_integer(indices, idx_width)
+    for out_enc in ('signed', 'boolean'):
+        res = integer.lookup(ev, table, index, output_encoding=out_enc)
+        assert (res.bit_width, res.signed, res.encoding) == (val_width, signed, out_enc)
+        assert ev.decrypt_integer(res).tolist() == expected
+        # Public index into encrypted table matches encrypted index.
+        pub_res = integer.lookup(ev, table, indices, output_encoding=out_enc)
+        assert (pub_res.bit_width, pub_res.signed, pub_res.encoding) == (val_width, signed, out_enc)
+        assert ev.decrypt_integer(pub_res).tolist() == expected
+
+
+def test_encrypted_lookup_broadcast_alias_public_and_chaining():
+    ev = PlaintextSignedEvaluator()
+    # Leading table batch axes (2, 1, 4) broadcast with index (3,) -> (2, 3).
+    vals = numpy.array([[[-8, 3, 7, -1]], [[5, -2, 0, 4]]])
+    idx_vals = numpy.array([0, 2, 5])
+    table = ev.encrypt_integer(vals, 4, signed=True, encoding='boolean')
+    table.l1_norm = 2
+    idx = ev.encrypt_integer(idx_vals, 3, encoding='boolean')
+    idx.l1_norm = 2
+    expected = numpy.array([[-8, 7, 0], [5, 0, 0]])
+    for query in (idx, idx_vals):
+        res = integer.lookup(ev, table, query)
+        assert res.batch_shape == (2, 3) and res.signed and res.bit_width == 4
+        numpy.testing.assert_array_equal(ev.decrypt_integer(res), expected)
+
+    # Scalar public index (in range and out of range) uses zero bootstraps when encoding matches.
+    ev.reset_stats()
+    table_s = ev.encrypt_integer(vals, 4, signed=True)
+    in_r = integer.lookup(ev, table_s, 1)
+    out_r = integer.lookup(ev, table_s, 10)
+    assert ev.stats['waves'] == []
+    numpy.testing.assert_array_equal(ev.decrypt_integer(in_r), [[3], [-2]])
+    numpy.testing.assert_array_equal(ev.decrypt_integer(out_r), [[0], [0]])
+
+    # Both operands the same object: x[x[i]], then chained again.
+    arr = numpy.array([2, 0, 4, 1])
+    x = ev.encrypt_integer(arr, 4)
+    first = integer.lookup(ev, x, x)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(first), [4, 2, 0, 0])
+    second = integer.lookup(ev, x, first)
+    numpy.testing.assert_array_equal(ev.decrypt_integer(second), [0, 4, 2, 2])
+
+
+def test_encrypted_lookup_errors_and_limits(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    table = ev.encrypt_integer([10, 20, 30], 8)
+    idx = ev.encrypt_integer([0, 1], 4)
+
+    # Wide public indices and empty list succeed.
+    assert ev.decrypt_integer(integer.lookup(ev, table, [0, 2**100])).tolist() == [10, 0]
+    assert ev.decrypt_integer(integer.lookup(ev, table, [])).shape == (0,)
+
+    # Empty table, 0D table, signed index, flag table, bad public index (incl. mixed bool), shapes.
+    with pytest.raises(ValueError, match='at least one entry'):
+        integer.lookup(ev, table[:0], idx)
+    with pytest.raises(ValueError, match='batch axis'):
+        integer.lookup(ev, table[0], 0)
+    with pytest.raises(ValueError, match='index must be unsigned'):
+        integer.lookup(ev, table, integer.cast(ev, idx, signed=True))
+    with pytest.raises(TypeError, match='BitArray of integers'):
+        integer.lookup(ev, ev.encrypt_bits([True, False]), idx)
+    for bad_idx in (-1, [-1, 0], True, 1.5, '0', [False, 1], [1, True], (False, 1),
+                    (1, True), [numpy.int32(1), numpy.bool_(False)], [[1, False]]):
+        with pytest.raises(ValueError):
+            integer.lookup(ev, table, bad_idx)
+    table2d = ev.encrypt_integer([[1, 2], [3, 4]], 4)
+    with pytest.raises(ValueError, match='Mismatched shapes'):
+        integer.lookup(ev, table2d, ev.encrypt_integer([0, 1, 0], 2))
+
+    # Limits and shape errors checked before unpacking/allocation; unreachable entries rejected.
+    monkeypatch.setattr(ev, 'unpack_bits', None)
+    monkeypatch.setattr(ev, 'trivial_constant', None)
+    with pytest.raises(ValueError, match='Mismatched shapes'):
+        integer.lookup(ev, table2d, [0, 1, 0])
+    with pytest.raises(ValueError, match='reaches only 2'):
+        integer.lookup(ev, table, ev.encrypt_integer([0], 1))
+    huge_table = BitArray(numpy.broadcast_to(numpy.int32(SIGNED_THETA), (1 << 15, 4)), 'signed', bit_width=4)
+    wide_idx = ev.encrypt_integer([0], 16)
+    with pytest.raises(ValueError, match='limit is 65536'):
+        integer.lookup(ev, huge_table, wide_idx)
+    monkeypatch.setattr(PlaintextSignedEvaluator, '_bit_capacity', lambda self: 16)
+    with pytest.raises(ValueError, match='device memory'):
+        integer.lookup(ev, table, idx)
+
+
+# ---------------------------------------------------------------------------
+# Encrypted division
+# ---------------------------------------------------------------------------
+
+
+def _ref_divmod(a, b, width, signed):
+    if b == 0:
+        return (-1 if signed else (1 << width) - 1), a
+    q, r = divmod(a, b)
+    if signed:
+        q = _wrap([q], width)[0]
+    return q, r
+
+
+@pytest.mark.parametrize('signed', [False, True])
+@pytest.mark.parametrize('width', [1, 2, 3, 4])
+def test_encrypted_division_exhaustive(width, signed):
+    ev = PlaintextSignedEvaluator()
+    low = -1 << (width - 1) if signed else 0
+    vals = list(range(low, low + (1 << width)))
+    xs, ds = zip(*itertools.product(vals, vals))
+    x = ev.encrypt_integer(xs, width, signed=signed)
+    d = ev.encrypt_integer(ds, width, signed=signed)
+    for out_enc in ('signed', 'boolean'):
+        q, r = integer.divide(ev, x, d, output_encoding=out_enc)
+        fq = integer.floor_divide(ev, x, d, output_encoding=out_enc)
+        for arr in (q, r, fq):
+            assert (arr.bit_width, arr.signed, arr.encoding) == (width, signed, out_enc)
+        expected = [_ref_divmod(a, b, width, signed) for a, b in zip(xs, ds)]
+        exp_q, exp_r = [p[0] for p in expected], [p[1] for p in expected]
+        assert ev.decrypt_integer(q).tolist() == exp_q
+        assert ev.decrypt_integer(r).tolist() == exp_r
+        assert ev.decrypt_integer(fq).tolist() == exp_q
+        # Identity: q * d + r == x (mod 2**width), including d == 0 and MIN_INT // -1.
+        rebuilt = integer.add(ev, integer.mul(ev, q, d), r)
+        assert ev.decrypt_integer(rebuilt).tolist() == list(xs)
+
+
+@pytest.mark.parametrize('signed', [False, True])
+@pytest.mark.parametrize('width', [8, 16, 32, 64])
+def test_encrypted_division_wide(width, signed):
+    ev, rng = PlaintextSignedEvaluator(), random.Random(width * 10 + int(signed))
+    low = -1 << (width - 1) if signed else 0
+    high = low + (1 << width) - 1
+    edges = [low, low + 1, -1 if signed else 0, 0, 1, high]
+    pairs = [(a, b) for a in edges[:4] for b in (0, 1, -1 if signed else high, low)]
+    pairs += [(rng.randint(low, high), rng.randint(low, high)) for _ in range(12)]
+    xs, ds = zip(*pairs)
+    x = ev.encrypt_integer(xs, width, signed=signed)
+    d = ev.encrypt_integer(ds, width, signed=signed)
+    q, r = integer.divide(ev, x, d)
+    fq = integer.floor_divide(ev, x, d)
+    expected = [_ref_divmod(a, b, width, signed) for a, b in pairs]
+    assert ev.decrypt_integer(q).tolist() == [p[0] for p in expected]
+    assert ev.decrypt_integer(r).tolist() == [p[1] for p in expected]
+    assert ev.decrypt_integer(fq).tolist() == [p[0] for p in expected]
+
+
+def test_encrypted_division_broadcast_alias_public_and_errors():
+    ev = PlaintextSignedEvaluator()
+    # Broadcasting (2, 1) with (3,) -> (2, 3), mixed encodings and l1_norm=2.
+    xs = numpy.array([[-128], [7]])
+    ds = numpy.array([0, -3, 10])
+    x = ev.encrypt_integer(xs, 8, signed=True, encoding='boolean')
+    x.l1_norm = 2
+    d = ev.encrypt_integer(ds, 8, signed=True)
+    q, r = integer.divide(ev, x, d)
+    assert q.batch_shape == r.batch_shape == (2, 3)
+    xb, db = numpy.broadcast_arrays(xs, ds)
+    for i in range(2):
+        for j in range(3):
+            eq, er = _ref_divmod(int(xb[i, j]), int(db[i, j]), 8, True)
+            assert int(ev.decrypt_integer(q)[i, j]) == eq
+            assert int(ev.decrypt_integer(r)[i, j]) == er
+
+    # Public dividend with encrypted divisor.
+    pq, pr = integer.divide(ev, -7, d)
+    assert ev.decrypt_integer(pq).tolist() == [-1, 2, -1]
+    assert ev.decrypt_integer(pr).tolist() == [-7, -1, 3]
+    assert ev.decrypt_integer(integer.floor_divide(ev, -7, d)).tolist() == [-1, 2, -1]
+
+    # Same object (x is divisor) and result reused as input.
+    same_q, same_r = integer.divide(ev, d, d)
+    assert ev.decrypt_integer(same_q).tolist() == [-1, 1, 1]
+    assert ev.decrypt_integer(same_r).tolist() == [0, 0, 0]
+    again = integer.floor_divide(ev, x, integer.add(ev, same_q, 4))
+    assert again.batch_shape == (2, 3)
+    assert ev.decrypt_integer(again).tolist() == [[-43, -26, -26], [2, 1, 1]]
+
+    # Zero-divisor guard pattern using integer.eq.
+    is_zero = integer.eq(ev, d, 0)
+    safe_q = integer.select(ev, is_zero, 0, q)
+    assert ev.decrypt_integer(safe_q)[:, 0].tolist() == [0, 0]
+
+    # Errors: mixed sign, mismatched width, mismatched shape, flag operand.
+    u = ev.encrypt_integer([1, 2, 3], 8)
+    narrow = ev.encrypt_integer([1, 2, 3], 4, signed=True)
+    for op in (integer.divide, integer.floor_divide):
+        with pytest.raises(ValueError, match='use cast'):
+            op(ev, d, u)
+        with pytest.raises(ValueError, match='use cast'):
+            op(ev, u, d)
+        with pytest.raises(ValueError, match='Mismatched bit_width'):
+            op(ev, d, narrow)
+        with pytest.raises(ValueError, match='Mismatched shapes'):
+            op(ev, d, ev.encrypt_integer([1, 2], 8, signed=True))
+        with pytest.raises(ValueError, match='bit_width >= 1'):
+            op(ev, ev.encrypt_bits([True]), ev.encrypt_bits([True]))
+
+
+def test_invalid_encrypted_operands_fail_before_work(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    d2 = ev.encrypt_integer([1, 2], 4)
+    flag = ev.encrypt_bits([True, False])
+    valid_lwe_scalar = BitArray(_host_ciphertext((4,)), 'signed', bit_width=4)
+    valid_bool_table = BitArray(_host_ciphertext((3, 4)), 'boolean', bit_width=4)
+    bad_plaintext = ev.encrypt_integer([1, 2], 4)
+
+    def trap(*args, **kwargs):
+        raise AssertionError("device work before operand validation")
+
+    for name in ('trivial_constant', 'copy_bit', 'linear_comb', 'pbs_wave'):
+        monkeypatch.setattr(ev, name, trap)
+
+    for op in (integer.divide, integer.floor_divide):
+        with pytest.raises(ValueError, match='Mismatched shapes'):
+            op(ev, [0, 1, 2], d2)
+        with pytest.raises(ValueError, match='bit_width >= 1'):
+            op(ev, 0, flag)
+
+    # Simulate SignedIntegerEvaluator._ciphertext rejecting plaintext-backed BitArrays.
+    monkeypatch.setattr(ev, '_ciphertext', lambda arr: arr.to_lwe(), raising=False)
+    for op in (integer.divide, integer.floor_divide):
+        with pytest.raises(TypeError, match='LweSampleArray'):
+            op(ev, valid_lwe_scalar, bad_plaintext)
+    with pytest.raises(TypeError, match='LweSampleArray'):
+        integer.lookup(ev, valid_bool_table, bad_plaintext)

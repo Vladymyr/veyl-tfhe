@@ -71,6 +71,8 @@ def operations(
         integer.bitwise_and(evaluator, x, 0x0F), integer.bitwise_not(evaluator, x),
         integer.bitwise_gate(evaluator, "xor", 1, x),
         integer.cast(evaluator, x, 16, signed=True), integer.shift_left(evaluator, x, 2),
+        integer.shift_left(evaluator, x, y), integer.shift_right(evaluator, x, y, output_encoding="boolean"),
+        integer.rotate_left(evaluator, x, y), integer.rotate_right(evaluator, x, y, output_encoding="boolean"),
         integer.constant(evaluator, [-1], 8, signed=True), integer.constant_uint(evaluator, 5, 8)]
     joined = integer.concatenate([x, y])
     total: integer.BitArray = integer.sum_of(evaluator, joined)
@@ -84,8 +86,14 @@ def operations(
     waves: int = evaluator.stats["pbs_calls"] + len(evaluator.stats_snapshot()["waves"])
     print(results, total, score, capped, chosen, count, waves, integer.any_of(evaluator, over))
     quotient, remainder = integer.divide(evaluator, x, 10)
-    print(quotient, remainder, integer.floor_divide(evaluator, x, 3),
-          integer.lookup(evaluator, [5, -1], x), integer.lookup(evaluator, np.arange(4), x))
+    eq_q, eq_r = integer.divide(evaluator, x, y)
+    pub_q, pub_r = integer.divide(evaluator, 10, y)
+    print(quotient, remainder, eq_q, eq_r, pub_q, pub_r,
+          integer.floor_divide(evaluator, x, 3), integer.floor_divide(evaluator, x, y),
+          integer.floor_divide(evaluator, 10, y),
+          integer.lookup(evaluator, [5, -1], x), integer.lookup(evaluator, np.arange(4), x),
+          integer.lookup(evaluator, x, y), integer.lookup(evaluator, x, 1),
+          integer.lookup(evaluator, x, [0, 1]))
     batch = evaluator.batch()
     price = integer.add(batch, x, y)
     price, low = batch.run(price, integer.lt(batch, price, 100))

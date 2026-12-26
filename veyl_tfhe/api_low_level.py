@@ -451,10 +451,10 @@ def t32_to_bool(mu):
     return numpy.asarray(numpy.greater(mu, 0))
 
 
-def _validate_plaintext(vals):
+def _validate_plaintext(vals: object) -> None:
     from .integer import BitArray
 
-    def validate(value):
+    def validate(value: object) -> None:
         if (isinstance(value, (LweSampleArray, BitArray))
                 or hasattr(value, '__cuda_array_interface__')):
             raise TypeError(

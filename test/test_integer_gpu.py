@@ -378,6 +378,108 @@ def test_gpu_lookup(integer_context_and_keys):
     numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, result), [[-100, 127, 31], [-128, 0, 0]])
 
 
+def test_gpu_encrypted_shifts(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    # 1-bit rotate broadcast (2, 1) by (3,) -> (2, 3).
+    x1 = ctx.encrypt_integer(sk, [[0], [-1]], 1, signed=True)
+    a1 = ctx.encrypt_integer(sk, [0, 1, 2], 2)
+    rot1 = integer_mod.rotate_left(ev, x1, a1)
+    assert rot1.batch_shape == (2, 3)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, rot1), [[0, 0, 0], [-1, -1, -1]])
+
+    # 8-bit signed shifts and rotations with broadcasting and out-of-range amounts.
+    xs = numpy.array([[-128], [0x5A]])
+    amts = numpy.array([0, 3, 8, 11])
+    x = ctx.encrypt_integer(sk, xs, 8, signed=True)
+    amt = ctx.encrypt_integer(sk, amts, 4)
+    sl = integer_mod.shift_left(ev, x, amt)
+    sr = integer_mod.shift_right(ev, x, amt, output_encoding='boolean')
+    rl = integer_mod.rotate_left(ev, x, amt)
+    rr = integer_mod.rotate_right(ev, x, amt)
+    assert sr.encoding is Encoding.BOOLEAN
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, sl), [[-128, 0, 0, 0], [0x5A, -48, 0, 0]])
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, sr), [[-128, -16, -1, -1], [0x5A, 11, 0, 0]])
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, rl), [[-128, 4, -128, 4], [0x5A, -46, 0x5A, -46]])
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, rr), [[-128, 16, -128, 16], [0x5A, 75, 0x5A, 75]])
+
+    # Non-power-of-two width 5 with amount >= width and same object.
+    u5 = ctx.encrypt_integer(sk, [0, 5, 19, 31], 5)
+    same = integer_mod.rotate_left(ev, u5, u5)
+    expected = [((v << (v % 5)) | (v >> (5 - (v % 5)))) & 31 if v % 5 else v for v in (0, 5, 19, 31)]
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, same), expected)
+
+
+def test_gpu_encrypted_lookup(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    vals = numpy.array([[[-100, 5, 0, 127, -1]], [[77, -128, 9, 31, 42]]])
+    table = ctx.encrypt_integer(sk, vals, 8, signed=True)
+    idx_vals = numpy.array([0, 4, 5, 12])
+    idx = ctx.encrypt_integer(sk, idx_vals, 4)
+    expected = numpy.array([[-100, -1, 0, 0], [77, 42, 0, 0]])
+
+    res = integer_mod.lookup(ev, table, idx, output_encoding='boolean')
+    assert res.encoding is Encoding.BOOLEAN and res.signed and res.batch_shape == (2, 4)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, res), expected)
+
+    pub_res = integer_mod.lookup(ev, table, idx_vals)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, pub_res), expected)
+
+    # Same object: x[x[i]], and 2-entry 1-bit select path.
+    x = ctx.encrypt_integer(sk, [2, 0, 5, 1], 4)
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, integer_mod.lookup(ev, x, x)), [5, 2, 0, 0])
+    t2 = ctx.encrypt_integer(sk, [-12, 77], 8, signed=True)
+    i1 = ctx.encrypt_integer(sk, [0, 1, 0], 1)
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, integer_mod.lookup(ev, t2, i1)), [-12, 77, -12])
+
+
+def test_gpu_encrypted_divide_unsigned(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    ux = ctx.encrypt_integer(sk, [0, 17, 255], 8)
+    ud = ctx.encrypt_integer(sk, [0, 5, 255], 8)
+    uq, ur = integer_mod.divide(ev, ux, ud)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, uq), [255, 3, 1])
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, ur), [0, 2, 0])
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, integer_mod.floor_divide(ev, ud, ud)), [255, 1, 1])
+
+
+def test_gpu_encrypted_divide_signed(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    xs = numpy.array([[-128], [7]])
+    ds = numpy.array([0, -3, 10])
+    x = ctx.encrypt_integer(sk, xs, 8, signed=True)
+    d = ctx.encrypt_integer(sk, ds, 8, signed=True)
+    q, r = integer_mod.divide(ev, x, d, output_encoding='boolean')
+    assert q.encoding is r.encoding is Encoding.BOOLEAN
+    assert q.signed and r.signed and q.batch_shape == (2, 3)
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, q), [[-1, 42, -13], [-1, -3, 0]])
+    numpy.testing.assert_array_equal(
+        ctx.decrypt_integer(sk, r), [[-128, -2, 2], [7, -2, 7]])
+
+
+def test_gpu_encrypted_floor_divide_signed(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    x = ctx.encrypt_integer(sk, [-128, 7, -7, 0], 8, signed=True)
+    d = ctx.encrypt_integer(sk, [-1, -3, 10, 0], 8, signed=True)
+    fq = integer_mod.floor_divide(ev, x, d)
+    assert fq.signed and fq.batch_shape == (4,)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, fq), [-128, -3, -1, -1])
+    pq = integer_mod.floor_divide(ev, -7, d)
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, pq), [7, 2, -1, -1])
+
+
 def _mixed_program(ev, a, b):
     total = integer_mod.add(ev, a, b)
     return [total, integer_mod.lt(ev, total, b), integer_mod.mul(ev, a, 11),
