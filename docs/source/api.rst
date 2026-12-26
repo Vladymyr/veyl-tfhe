@@ -50,6 +50,27 @@ seed assumption in ``docs/security.md``.
     :members: dump, dumps, expand
 
 
+Decrypt-only results
+~~~~~~~~~~~~~~~~~~~~
+
+Call :py:meth:`LweSampleArray.to_decrypt_only` or
+:py:meth:`BitArray.to_decrypt_only <veyl_tfhe.integer.BitArray.to_decrypt_only>`
+on a finished result to round each mask coefficient to 13 bits (round-half-to-even
+with mean compensation on the body) for smaller downloads. Load the bytes on the
+client with :py:meth:`Context.load_decrypt_only_ciphertext` or
+:py:meth:`Context.load_decrypt_only_integer`, then decrypt with
+:py:meth:`Context.decrypt` or :py:meth:`Context.decrypt_integer` (works with
+``api='CPU'`` without CuPy). Decrypt-only results cannot be used in gates, integer
+operations or batches. See ``docs/security.md`` for the covered result forms and
+download trust limits.
+
+.. autoclass:: DecryptOnlyCiphertext
+    :members: dump, dumps, load, loads
+
+.. autoclass:: DecryptOnlyInteger
+    :members: dump, dumps, load, loads, batch_shape
+
+
 Parameters and keys
 ~~~~~~~~~~~~~~~~~~~
 

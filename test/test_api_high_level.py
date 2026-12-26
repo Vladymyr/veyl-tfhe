@@ -225,3 +225,60 @@ def test_compact_evaluation(profile):
         a = ctx.load_integer(values.dumps())
         total = integer.add(ev, a, values.expand(ctx))
         numpy.testing.assert_array_equal(ctx.decrypt_integer(key, total), [-4, 2])
+
+
+def test_decrypt_only_gpu_matches_cpu_and_end_to_end():
+    from veyl_tfhe import integer
+
+    with veyl_tfhe.Context(api='CPU') as cpu, veyl_tfhe.Context(enable_memory_pool=True) as gpu:
+        key, cloud = cpu.make_key_pair(security_profile='integer-128', compact=True)
+        gpu_cloud = cloud.expand(gpu)
+        vm, ev = gpu.make_virtual_machine(gpu_cloud), gpu.make_integer_evaluator(gpu_cloud)
+
+        # Bitwise gates (including MUX, non-contiguous slice, scalar, empty) -> CPU decrypt.
+        bits_a = numpy.array([[True, False, True, False], [False, True, True, True]])
+        bits_b = numpy.array([[True, True, False, False], [True, False, True, False]])
+        ga = cpu.encrypt(key, bits_a, compact=True).expand(gpu)
+        gb = cpu.encrypt(key, bits_b, compact=True).expand(gpu)
+        mux_res = vm.gate_mux(ga, gb, vm.gate_nand(ga, gb))
+        expected_mux = numpy.where(bits_a, bits_b, ~(bits_a & bits_b))
+        gpu_small = mux_res.to_decrypt_only()
+        assert gpu_small.dumps() == cpu.load_ciphertext(mux_res.dumps()).to_decrypt_only().dumps()
+        assert len(gpu_small.dumps()) < len(mux_res.dumps()) / 2
+        numpy.testing.assert_array_equal(
+            cpu.decrypt(key, cpu.load_decrypt_only_ciphertext(gpu_small.dumps())), expected_mux)
+        slice_small = mux_res[:, ::2].to_decrypt_only()
+        assert slice_small.dumps() == cpu.load_ciphertext(mux_res[:, ::2].dumps()).to_decrypt_only().dumps()
+        numpy.testing.assert_array_equal(
+            cpu.decrypt(key, cpu.load_decrypt_only_ciphertext(slice_small.dumps())), expected_mux[:, ::2])
+        assert cpu.decrypt(key, cpu.load_decrypt_only_ciphertext(mux_res[0, 1].to_decrypt_only().dumps())).shape == ()
+        assert cpu.decrypt(key, cpu.load_decrypt_only_ciphertext(vm.empty_ciphertext((2, 0)).to_decrypt_only().dumps())).shape == (2, 0)
+
+        # CUDA chunk boundary (> 65535 rows) matches CPU bit-for-bit.
+        tiny_key = gpu.make_secret_key(security_profile=None, lwe_dimension=8, tlwe_polynomial_degree=64)
+        big_ct = gpu.encrypt(tiny_key, numpy.arange(65537) % 2 == 0)
+        assert big_ct.to_decrypt_only().dumps() == cpu.load_ciphertext(big_ct.dumps()).to_decrypt_only().dumps()
+
+        # Integer ops + Batch -> to_decrypt_only -> CPU decrypt.
+        x = cpu.encrypt_integer(key, [-10, 25], 8, signed=True, compact=True).expand(gpu)
+        y = cpu.encrypt_integer(key, [7, -12], 8, signed=True, compact=True).expand(gpu)
+        batch = ev.batch()
+        rec_sum, rec_lt = integer.add(batch, x, y), integer.lt(batch, x, y)
+        with pytest.raises(TypeError):
+            rec_sum.to_decrypt_only()
+        total, is_lt = batch.run(rec_sum, rec_lt)
+        small_total, small_lt = total.to_decrypt_only(), is_lt.to_decrypt_only()
+        assert small_total.dumps() == cpu.load_integer(total.dumps()).to_decrypt_only().dumps()
+        numpy.testing.assert_array_equal(
+            cpu.decrypt_integer(key, cpu.load_decrypt_only_integer(small_total.dumps())), [-3, 13])
+        numpy.testing.assert_array_equal(
+            cpu.decrypt(key, cpu.load_decrypt_only_integer(small_lt.dumps())), [True, False])
+
+        # Refusal in GPU VM, evaluator, and batch.
+        for call in (
+                lambda: vm.gate_nand(gpu_small, ga), lambda: vm.gate_not(ga, dest=gpu_small),
+                lambda: vm.gate_constant(True, dest=gpu_small), lambda: integer.add(ev, small_total, x),
+                lambda: integer.select(ev, small_lt, x, y), lambda: ev.unpack_bits(small_total),
+                lambda: ev.batch().run(small_total)):
+            with pytest.raises(TypeError):
+                call()

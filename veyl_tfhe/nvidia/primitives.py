@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 from dataclasses import dataclass
 from functools import lru_cache, wraps
+from typing import Any
 
 import numpy
 
@@ -241,6 +242,76 @@ extern "C" __global__ void modulus_switch_phases(
             - (unsigned long long)total_e
             + (unsigned long long)interval) & 0x1FFFFFFFFULL;
         barb[batch_idx] = (int)(num >> (interval_log2 + 1));
+    }
+}
+
+extern "C" __global__ void round_pack_lwe_13(
+        unsigned char *__restrict__ out_packed,
+        int *__restrict__ out_b,
+        const int *__restrict__ source_a,
+        const int *__restrict__ source_b,
+        long long batch_len,
+        int lwe_size,
+        int row_bytes)
+{
+    long long batch_idx = (long long)blockIdx.x;
+    if (batch_idx >= batch_len)
+    {
+        return;
+    }
+
+    const int *src_row = source_a + batch_idx * (long long)lwe_size;
+    unsigned char *dst_row = out_packed + batch_idx * (long long)row_bytes;
+    int num_groups = (lwe_size + 7) >> 3;
+
+    long long local_r_sum = 0LL;
+    for (int g = (int)threadIdx.x; g < num_groups; g += (int)blockDim.x)
+    {
+        int base_c = g << 3;
+        unsigned int v[8];
+        #pragma unroll
+        for (int j = 0; j < 8; ++j)
+        {
+            int c = base_c + j;
+            if (c < lwe_size)
+            {
+                unsigned int u = (unsigned int)src_row[c];
+                unsigned int q = (u + 0x3FFFFu + ((u >> 19) & 1u)) >> 19;
+                v[j] = q;
+                local_r_sum += (long long)(int)((q << 19) - u);
+            }
+            else
+            {
+                v[j] = 0u;
+            }
+        }
+        unsigned char buf[13];
+        buf[0]  = (unsigned char)(v[0] & 0xFFu);
+        buf[1]  = (unsigned char)((v[0] >> 8) | ((v[1] & 0x07u) << 5));
+        buf[2]  = (unsigned char)((v[1] >> 3) & 0xFFu);
+        buf[3]  = (unsigned char)((v[1] >> 11) | ((v[2] & 0x3Fu) << 2));
+        buf[4]  = (unsigned char)((v[2] >> 6) | ((v[3] & 0x01u) << 7));
+        buf[5]  = (unsigned char)((v[3] >> 1) & 0xFFu);
+        buf[6]  = (unsigned char)((v[3] >> 9) | ((v[4] & 0x0Fu) << 4));
+        buf[7]  = (unsigned char)((v[4] >> 4) & 0xFFu);
+        buf[8]  = (unsigned char)((v[4] >> 12) | ((v[5] & 0x7Fu) << 1));
+        buf[9]  = (unsigned char)((v[5] >> 7) | ((v[6] & 0x03u) << 6));
+        buf[10] = (unsigned char)((v[6] >> 2) & 0xFFu);
+        buf[11] = (unsigned char)((v[6] >> 10) | ((v[7] & 0x1Fu) << 3));
+        buf[12] = (unsigned char)(v[7] >> 5);
+        int base_byte = g * 13;
+        int limit = min(13, row_bytes - base_byte);
+        for (int k = 0; k < limit; ++k)
+        {
+            dst_row[base_byte + k] = buf[k];
+        }
+    }
+
+    long long total_r = block_reduce_sum_i64(local_r_sum);
+    if (threadIdx.x == 0)
+    {
+        long long comp = round_half_even_div2(total_r);
+        out_b[batch_idx] = (int)((unsigned int)source_b[batch_idx] + (unsigned int)comp);
     }
 }
 
@@ -1968,6 +2039,7 @@ class _KernelBundle:
     module: object
     fused_gate_phases: object
     modulus_switch_phases: object
+    round_pack_lwe_13: object
     fused_gate_phases_init_accum: object
     modulus_switch_init_accum: object
     modulus_switch_init_accum_lut: object
@@ -2006,6 +2078,7 @@ def _compile_kernels(device_id: int, arch: str):
         module=module,
         fused_gate_phases=load('fused_gate_phases'),
         modulus_switch_phases=load('modulus_switch_phases'),
+        round_pack_lwe_13=load('round_pack_lwe_13'),
         fused_gate_phases_init_accum=load('fused_gate_phases_init_accum'),
         modulus_switch_init_accum=load('modulus_switch_init_accum'),
         modulus_switch_init_accum_lut=load('modulus_switch_init_accum_lut'),
@@ -2508,6 +2581,35 @@ class NvidiaKernelPrimitives:
             barb_original[...] = barb_work.reshape(barb_original.shape)
 
     @_with_device
+    def round_pack_lwe_13(
+            self, out_packed: Any, out_b: Any, source_a: Any, source_b: Any) -> None:
+        source_a_arr = cupy.asarray(source_a)
+        source_b_arr = cupy.asarray(source_b)
+        lwe_size = int(source_a_arr.shape[-1])
+        batch_len = _batch_len(source_b_arr.shape)
+        if batch_len == 0:
+            return
+        row_bytes = (lwe_size * 13 + 7) // 8
+        out_packed_work, out_packed_original = _prepare_output(out_packed, (batch_len, row_bytes))
+        out_b_work, out_b_original = _prepare_output(out_b, (batch_len,))
+        source_a_input = _prepare_input(source_a_arr, (batch_len, lwe_size), numpy.int32)
+        source_b_input = _prepare_input(source_b_arr, (batch_len,), numpy.int32)
+
+        stream_ptr = int(cupy.cuda.get_current_stream().ptr)
+        for start in range(0, batch_len, 65535):
+            stop = min(batch_len, start + 65535)
+            chunk = stop - start
+            _launch_blockwise(
+                self._kernels.round_pack_lwe_13, chunk, _BLOCK_SIZE, stream_ptr,
+                out_packed_work[start:stop], out_b_work[start:stop],
+                source_a_input[start:stop], source_b_input[start:stop],
+                ctypes.c_int64(chunk), int(lwe_size), int(row_bytes))
+        if out_packed_original is not None:
+            out_packed_original[...] = out_packed_work.reshape(out_packed_original.shape)
+        if out_b_original is not None:
+            out_b_original[...] = out_b_work.reshape(out_b_original.shape)
+
+    @_with_device
     def combine_mux_lwe(
             self,
             ext_a,
@@ -2890,6 +2992,14 @@ def modulus_switch_phases_cuda(
         source_a,
         source_b,
         mspace_size=mspace_size)
+
+
+@_with_requested_device
+def round_pack_lwe_13_cuda(
+        out_packed: Any, out_b: Any, source_a: Any, source_b: Any, *,
+        device_id: int | None = None) -> None:
+    dev = cupy.cuda.runtime.getDevice() if device_id is None else int(device_id)
+    _primitives_for_device(dev).round_pack_lwe_13(out_packed, out_b, source_a, source_b)
 
 
 @_with_requested_device

@@ -128,6 +128,8 @@ class Batch:
         return _Pending(self, shape, arrays, lambda ev, *xs: integer.concatenate(xs, axis).data)
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
+        if not isinstance(arr, BitArray):
+            raise TypeError(f"Expected a BitArray, got {type(arr).__name__}")
         if arr.bit_width is None:
             raise ValueError("Cannot unpack a scalar BitArray without bit_width")
         self._check(arr)

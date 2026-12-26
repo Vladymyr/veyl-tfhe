@@ -124,3 +124,21 @@ def compact_files(ctx: veyl_tfhe.Context) -> None:
     ctx.decrypt_integer(key, values.expand(ctx, max_bytes=1024**3))
     ctx.load_cloud_key(again.dumps(), max_bytes=1024**3)
     print(bits.shape, values.shape)
+
+
+def decrypt_only_results(ctx: veyl_tfhe.Context) -> None:
+    key, cloud = ctx.make_key_pair(security_profile="integer-128")
+    vm = ctx.make_virtual_machine(cloud)
+    ev = ctx.make_integer_evaluator(cloud)
+    bits = vm.gate_nand(ctx.encrypt(key, [True]), ctx.encrypt(key, [False]))
+    small_bits: veyl_tfhe.DecryptOnlyCiphertext = bits.to_decrypt_only()
+    loaded_bits = ctx.load_decrypt_only_ciphertext(small_bits.dumps(), max_bytes=1024**3)
+    out_bits: np.ndarray[Any, np.dtype[np.bool_]] = ctx.decrypt(key, loaded_bits)
+    total = integer.add(ev, ctx.encrypt_integer(key, [3], 8), 5)
+    small_int: veyl_tfhe.DecryptOnlyInteger = total.to_decrypt_only()
+    loaded_int = ctx.load_decrypt_only_integer(small_int.dumps(), max_bytes=1024**3)
+    out_int: np.ndarray[Any, Any] = ctx.decrypt_integer(key, loaded_int)
+    flag = integer.lt(ev, total, 10).to_decrypt_only()
+    out_flag: np.ndarray[Any, np.dtype[np.bool_]] = ctx.decrypt(key, flag)
+    print(small_bits.shape, loaded_int.batch_shape, loaded_int.bit_width, loaded_int.signed,
+          out_bits, out_int, out_flag)

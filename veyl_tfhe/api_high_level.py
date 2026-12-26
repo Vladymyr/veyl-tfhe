@@ -1,17 +1,19 @@
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Iterable, Literal, Sequence, overload
+from typing import Any, Iterable, Literal, Sequence, overload
 
 import numpy
 from numpy.typing import NDArray
 
 from .cuda_env import thread_device as _thread_device
 from .cpu_client import CpuThread
-from ._serialization import DEFAULT_MAX_BYTES, Writer, open_source
-from ._typing import Bits, Integers, Shape, Source, Thread, WritableFile
+from ._serialization import DEFAULT_MAX_BYTES, open_source
+from ._typing import Bits, Integers, Shape, Source, Thread
 from .integer import BitArray, SignedIntegerEvaluator
-from .lwe import LweSampleArray, _Ciphertext
+from .lwe import (
+    DecryptOnlyCiphertext, DecryptOnlyInteger, LweSampleArray,
+    _Ciphertext, _DecryptOnly, _Transport)
 from .api_low_level import (
     VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
     _require_key, encrypt, decrypt, empty_ciphertext)
@@ -39,6 +41,9 @@ def concatenate(
     Concatenates several ciphertext arrays along ``axis``. For encrypted integers
     (:py:class:`~veyl_tfhe.integer.BitArray`), ``axis`` is a batch axis and ``out`` is not supported.
     """
+    for item in (*lwe_sample_arrays, out):
+        if isinstance(item, _DecryptOnly):
+            raise TypeError(f"{type(item).__name__} is decrypt-only and cannot be concatenated")
     if any(isinstance(x, BitArray) for x in (*lwe_sample_arrays, out)):
         if out is not None:
             raise ValueError("concatenate does not support out for encrypted integers")
@@ -157,27 +162,6 @@ def find_devices(
     if len(device_ids) == 0:
         raise ValueError("No devices found satisfying the given search criteria")
     return device_ids
-
-
-@dataclass(frozen=True, slots=True)
-class _Transport:
-    _data: bytes = field(repr=False)
-
-    def dump(self, file_obj: WritableFile) -> None:
-        """Write the complete snapshot to a binary stream."""
-        Writer(file_obj).write(self._data)
-
-    def dumps(self) -> bytes:
-        """Return the original immutable bytes."""
-        return self._data
-
-    if not TYPE_CHECKING:  # Type checkers accept every name of a class that has __getattr__.
-        def __getattr__(self, name):
-            if name.startswith('_'):  # optional protocols of Python and its tools
-                raise AttributeError(name)
-            raise TypeError(
-                f"{type(self).__name__} is only for transport and has no {name!r}; "
-                "call expand(context) first")
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,11 +477,12 @@ class Context:
 
     def decrypt(
             self, secret_key: VeylSecretKey,
-            ciphertext: LweSampleArray | BitArray) -> NDArray[numpy.bool_]:
+            ciphertext: LweSampleArray | BitArray | DecryptOnlyCiphertext | DecryptOnlyInteger
+    ) -> NDArray[numpy.bool_]:
         """
-        Decrypts a message: an :py:class:`LweSampleArray`, or the
-        :py:class:`~veyl_tfhe.integer.BitArray` of a comparison.
-        For integers use :py:meth:`decrypt_integer`.
+        Decrypts a message: an :py:class:`LweSampleArray`, a :py:class:`DecryptOnlyCiphertext`,
+        or the :py:class:`~veyl_tfhe.integer.BitArray` / :py:class:`DecryptOnlyInteger` of a
+        comparison. For integers use :py:meth:`decrypt_integer`.
 
         The low-level analogue: :py:func:`decrypt`.
 
@@ -505,6 +490,13 @@ class Context:
             and the same `shape` as ``ciphertext``.
         """
         self._check_open()
+        if isinstance(ciphertext, DecryptOnlyInteger) and ciphertext.bit_width is not None:
+            raise ValueError("The ciphertext contains integers; use decrypt_integer")
+        if isinstance(ciphertext, _DecryptOnly):
+            _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
+            return _compact.decrypt_only_bits(
+                ciphertext._data, ciphertext._payload_offset, ciphertext._params,
+                ciphertext.shape, secret_key.lwe_key)
         if isinstance(ciphertext, BitArray):
             if ciphertext.bit_width is not None:
                 raise ValueError("The ciphertext contains integers; use decrypt_integer")
@@ -555,7 +547,8 @@ class Context:
             self.thread, self.rng, secret_key, values, bit_width, signed=signed)
 
     def decrypt_integer(
-            self, secret_key: VeylSecretKey, ciphertext: BitArray) -> NDArray[numpy.integer[Any]] | Any:
+            self, secret_key: VeylSecretKey,
+            ciphertext: BitArray | DecryptOnlyInteger) -> NDArray[numpy.integer[Any]] | Any:
         """
         Decrypts integers. The ciphertext records whether they are signed.
 
@@ -566,6 +559,9 @@ class Context:
         """
         self._check_open()
         _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
+        if isinstance(ciphertext, DecryptOnlyCiphertext):
+            raise ValueError(
+                f"Expected encrypted integers, got {ciphertext!r}; use decrypt for encrypted bits")
         if getattr(ciphertext, 'bit_width', None) is None:
             raise ValueError(
                 f"Expected encrypted integers, got {ciphertext!r}; use decrypt for encrypted bits")
@@ -654,6 +650,24 @@ class Context:
         """
         self._check_open()
         return BitArray.load(open_source(file_or_bytestring), self.thread, max_bytes=max_bytes)
+
+    def load_decrypt_only_ciphertext(
+            self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> DecryptOnlyCiphertext:
+        """Load a :py:class:`DecryptOnlyCiphertext` (works with ``api='CPU'`` without CuPy).
+
+        Bytes-like inputs must hold one complete record; file objects read one record.
+        """
+        self._check_open()
+        return DecryptOnlyCiphertext._from_source(file_or_bytestring, max_bytes)
+
+    def load_decrypt_only_integer(
+            self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> DecryptOnlyInteger:
+        """Load a :py:class:`DecryptOnlyInteger` (works with ``api='CPU'`` without CuPy).
+
+        Bytes-like inputs must hold one complete record; file objects read one record.
+        """
+        self._check_open()
+        return DecryptOnlyInteger._from_source(file_or_bytestring, max_bytes)
 
     def load_secret_key(self, file_or_bytestring: Source) -> VeylSecretKey:
         """
@@ -773,8 +787,13 @@ class Context:
 
 def _check_gate_inputs(args):
     for arg in args:
-        if (hasattr(arg, 'to_lwe') or isinstance(arg, numpy.ndarray)
-                or not hasattr(arg, 'shape')):
+        if not isinstance(arg, LweSampleArray):
+            if isinstance(arg, _DecryptOnly):
+                raise TypeError(
+                    f"{type(arg).__name__} is decrypt-only and cannot be used in gates")
+            if isinstance(arg, _Transport):
+                raise TypeError(
+                    f"{type(arg).__name__} is only for transport; call expand(context) first")
             hint = "encrypt it first or use gate_constant for public values"
             if hasattr(arg, 'to_lwe'):
                 hint = "use veyl_tfhe.integer.bitwise_gate for encrypted integers"
@@ -836,6 +855,8 @@ class VirtualMachine:
         self._check_open()
         if name != 'gate_constant':
             _check_gate_inputs(args)
+        if dest is not None:
+            _check_gate_inputs((dest,))
         with _thread_device(self.thread):
             if name == 'gate_constant':
                 phases = gates._constant_phases(*args)

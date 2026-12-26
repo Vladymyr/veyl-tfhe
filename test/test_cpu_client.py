@@ -602,3 +602,173 @@ def test_compact_inputs_have_no_truth_value():
             with pytest.raises(TypeError):
                 call(item)
         assert numpy.shape(item) == item.shape and item == copy.copy(item)
+
+
+def test_decrypt_only_rounding_ties_wrap_and_compensation():
+    from veyl_tfhe import _compact
+
+    # Cover ties-to-even (even vs odd quotient), wraparound, and signed int32 extremes.
+    test_a = numpy.array([[
+        0x00000000,  # exact 0 -> q=0, r=0
+        0x00040000,  # tie between 0 and 1 -> even q=0, r=-2^18
+        0x00040001,  # just above tie -> q=1, r=+2^18-1
+        0x000C0000,  # tie between 1 and 2 -> even q=2, r=+2^18
+        0x000BFFFF,  # just below tie -> q=1, r=-2^18+1
+        0x80000000,  # -2^31 -> q=4096, r=0
+        0xFFFBFFFF,  # just below wrap tie -> q=8191, r=-2^18+1
+        0xFFFC0000,  # tie between 8191 and 0 mod 8192 -> even q=0, r=+2^18
+        0xFFFFFFFF,  # -1 -> q=0, r=+1
+    ]], dtype=numpy.uint32).view(numpy.int32)
+    test_b = numpy.array([123456789], dtype=numpy.int32)
+    expected_q = [0, 0, 1, 2, 1, 4096, 8191, 0, 0]
+    expected_r = [0, -2**18, 2**18 - 1, 2**18, -(2**18 - 1), 0, -(2**18 - 1), 2**18, 1]
+    expected_comp = 1  # sum(expected_r) == 2
+
+    out_b, out_packed = _compact._round_pack_13_cpu(test_a, test_b)
+    row_bytes = (len(expected_q) * 13 + 7) // 8
+    packed_int = sum(q << (13 * i) for i, q in enumerate(expected_q))
+    assert out_packed[0].tobytes() == packed_int.to_bytes(row_bytes, 'little')
+    assert int(out_b[0]) == int(test_b[0]) + expected_comp
+    # Check round-half-to-even compensation for odd positive and negative residual sums.
+    for residual, want_comp in ((1, 0), (3, 2), (-1, 0), (-3, -2)):
+        row_a = numpy.array([[(-residual) & 0xFFFFFFFF]], dtype=numpy.uint32).view(numpy.int32)
+        comp_b, _ = _compact._round_pack_13_cpu(row_a, numpy.array([10], dtype=numpy.int32))
+        assert int(comp_b[0]) == 10 + want_comp
+    # Exercise the real phase decoder across binary keys.
+    params = veyl_tfhe.lwe.LweParams(9, 1e-5, 0.1)
+    sample = veyl_tfhe.LweSampleArray(params, test_a, test_b, numpy.zeros(1, numpy.float32))
+    snap = sample.to_decrypt_only()
+    for key_bits in ([0] * 9, [1] * 9, [1, 0, 1, 0, 1, 0, 1, 0, 1]):
+        key = LweKey(params, numpy.array(key_bits, dtype=numpy.int32))
+        orig_phase = (int(test_b[0]) - int(test_a[0].astype(numpy.int64) @ key.key)) % 2**32
+        new_phase = int(_compact.decrypt_only_phases(
+            snap._data, snap._payload_offset, params, snap.shape, key)[0]) % 2**32
+        diff = (new_phase - orig_phase + 2**31) % 2**32 - 2**31
+        assert diff == expected_comp - sum(ri * int(si) for ri, si in zip(expected_r, key_bits))
+
+
+@pytest.mark.parametrize('shape,dim', [
+    ((), 17), ((0,), 20), ((2, 0), 24), ((1,), 18), ((3, 5), 23),
+])
+def test_decrypt_only_cpu_round_trip(shape, dim):
+    with veyl_tfhe.Context(rng=veyl_tfhe.DeterministicRNG(7), api='CPU') as ctx:
+        key = ctx.make_secret_key(**{**_SMALL, 'lwe_dimension': dim})
+        bits = numpy.random.RandomState(dim + len(shape)).randint(0, 2, shape).astype(bool)
+        small = ctx.encrypt(key, bits).to_decrypt_only()
+        assert isinstance(small, veyl_tfhe.DecryptOnlyCiphertext) and small.shape == shape
+        loaded = ctx.load_decrypt_only_ciphertext(small.dumps())
+        assert loaded == small and veyl_tfhe.DecryptOnlyCiphertext.loads(small.dumps()) == small
+        decrypted = ctx.decrypt(key, loaded)
+        assert isinstance(decrypted, numpy.ndarray) and decrypted.dtype == numpy.bool_ and decrypted.shape == shape
+        numpy.testing.assert_array_equal(decrypted, bits)
+        numpy.testing.assert_array_equal(veyl_tfhe.decrypt(ctx.thread, key, loaded), bits)
+
+        for signed, width in ((False, 8), (True, 64)):
+            vals = numpy.ones(shape, dtype=numpy.int64) * (-5 if signed else 11)
+            small_int = ctx.encrypt_integer(
+                key, vals, width, signed=signed, allow_unaudited_params=True).to_decrypt_only()
+            assert (isinstance(small_int, veyl_tfhe.DecryptOnlyInteger)
+                    and small_int.shape == shape + (width,) and small_int.batch_shape == shape
+                    and small_int.bit_width == width and small_int.signed is signed)
+            loaded_int = ctx.load_decrypt_only_integer(small_int.dumps())
+            assert loaded_int == small_int
+            numpy.testing.assert_array_equal(ctx.decrypt_integer(key, loaded_int), vals)
+            if not signed:
+                numpy.testing.assert_array_equal(
+                    integer.decrypt_signed_uint(ctx.thread, key, loaded_int), vals)
+
+        small_flag = integer.encrypt_signed_bits(ctx.thread, ctx.rng, key, bits).to_decrypt_only()
+        assert small_flag.bit_width is None and small_flag.shape == shape
+        numpy.testing.assert_array_equal(
+            ctx.decrypt(key, ctx.load_decrypt_only_integer(small_flag.dumps())), bits)
+        with pytest.raises(ValueError, match='use decrypt for encrypted bits'):
+            ctx.decrypt_integer(key, small_flag)
+
+
+def test_decrypt_only_restrictions_and_immutability():
+    with veyl_tfhe.Context(rng=veyl_tfhe.DeterministicRNG(9), api='CPU') as ctx:
+        key, cloud = ctx.make_key_pair(**_SMALL)
+        other_key = ctx.make_secret_key(**{**_SMALL, 'lwe_dimension': 24})
+        bits = ctx.encrypt(key, [True, False])
+        nums = ctx.encrypt_integer(key, [-2, 3], 4, signed=True, allow_unaudited_params=True)
+        flag = integer.encrypt_signed_bits(ctx.thread, ctx.rng, key, [True, False])
+        small_bits, small_nums, small_flag = (
+            bits.to_decrypt_only(), nums.to_decrypt_only(), flag.to_decrypt_only())
+
+        # Immutability, bool(), NumPy rejection, structural equality/copy/pickle.
+        for item in (small_bits, small_nums, small_flag):
+            with pytest.raises(AttributeError):
+                item._data = b''
+            with pytest.raises(AttributeError):
+                item.shape = (1,)
+            for call in (bool, numpy.asarray, numpy.sum, lambda x: numpy.add(x, 1)):
+                with pytest.raises(TypeError):
+                    call(item)
+            assert numpy.shape(item) == item.shape
+            assert numpy.array_equal(item, copy.copy(item))
+            assert copy.deepcopy(item) == pickle.loads(pickle.dumps(item)) == item
+
+        # Width > 64 is rejected at conversion (64-bit unsigned succeeds).
+        ct64 = ctx.encrypt(key, numpy.zeros((1, 64), bool))
+        ct65 = ctx.encrypt(key, numpy.zeros((1, 65), bool))
+        assert integer.BitArray(ct64, integer.Encoding.SIGNED, bit_width=64).to_decrypt_only().bit_width == 64
+        with pytest.raises(ValueError, match=r'\[1, 64\]'):
+            integer.BitArray(ct65, integer.Encoding.SIGNED, bit_width=65).to_decrypt_only()
+
+        # Refusal in gates, evaluator, integer ops, BitArray wrapping, batch, and low-level decrypt.
+        plain_ev = integer.PlaintextSignedEvaluator()
+        plain_x = plain_ev.encrypt_integer([1, 2], 4, signed=True)
+        batch = plain_ev.batch()
+        refused = [
+            lambda: _check_gate_inputs([small_bits]), lambda: _check_gate_inputs([small_nums]),
+            lambda: veyl_tfhe.gate_nand(ctx.thread, cloud, bits, small_bits, bits),
+            lambda: veyl_tfhe.gate_not(ctx.thread, cloud, small_bits, bits),
+            lambda: veyl_tfhe.gate_mux(ctx.thread, cloud, bits, small_bits, bits, bits),
+            lambda: veyl_tfhe.gate_constant(ctx.thread, cloud, small_bits, [True, False]),
+            lambda: veyl_tfhe.concatenate([small_bits, small_bits]),
+            lambda: veyl_tfhe.concatenate([bits, bits], out=small_bits),
+            lambda: veyl_tfhe.concatenate([small_nums, small_nums]),
+            lambda: ctx.encrypt(key, small_bits),
+            lambda: integer.BitArray(small_bits, integer.Encoding.SIGNED),
+            lambda: integer.BitArray(small_nums, integer.Encoding.SIGNED),
+            lambda: integer.BitArray.from_boolean_ciphertext(small_bits, l1_norm=1),
+            lambda: integer.decrypt_signed_bits(ctx.thread, key, small_bits),
+            lambda: integer.add(plain_ev, small_nums, plain_x), lambda: integer.add(batch, small_nums, plain_x),
+            lambda: integer.bitwise_not(plain_ev, small_nums), lambda: integer.to_encoding(plain_ev, small_nums, 'boolean'),
+            lambda: integer.select(plain_ev, small_bits, plain_x, plain_x),
+            lambda: integer.select(plain_ev, small_flag, plain_x, plain_x),
+            lambda: integer.lookup(plain_ev, small_nums, plain_ev.encrypt_integer([0], 2)),
+            lambda: integer.lookup(plain_ev, plain_x, small_nums),
+            lambda: integer.lookup(plain_ev, [small_nums], plain_ev.encrypt_integer([0], 2)),
+            lambda: integer.shift_left(plain_ev, plain_x, small_nums),
+            lambda: integer.shift_right(plain_ev, small_nums, plain_ev.encrypt_integer([1], 2)),
+            lambda: integer.rotate_left(plain_ev, plain_x, small_nums),
+            lambda: integer.rotate_right(plain_ev, small_nums, 1),
+            lambda: integer.divide(plain_ev, plain_x, small_nums),
+            lambda: integer.divide(plain_ev, small_nums, plain_x),
+            lambda: integer.floor_divide(plain_ev, plain_x, small_nums),
+            lambda: integer.floor_divide(plain_ev, small_nums, plain_x),
+            lambda: integer.cast(plain_ev, small_nums, 8), lambda: integer.sum_of(plain_ev, small_nums),
+            lambda: integer.count_ones(plain_ev, small_flag), lambda: integer.concatenate([small_nums, small_nums]),
+            lambda: plain_ev.unpack_bits(small_flag), lambda: batch.unpack_bits(small_flag),
+            lambda: batch.run(small_nums), lambda: plain_x.to_decrypt_only(),
+            lambda: integer.add(batch, plain_x, plain_x).to_decrypt_only(),
+        ]
+        for call in refused:
+            with pytest.raises(TypeError):
+                call()
+
+        # Cross-loader hints, flag error on low-level decrypt, and key mismatch.
+        for call, pattern in [
+            (lambda: ctx.load_ciphertext(small_bits.dumps()), 'load_decrypt_only_ciphertext'),
+            (lambda: ctx.load_integer(small_nums.dumps()), 'load_decrypt_only_integer'),
+            (lambda: ctx.load_decrypt_only_ciphertext(small_nums.dumps()), 'load_decrypt_only_integer'),
+            (lambda: ctx.load_decrypt_only_integer(small_bits.dumps()), 'load_decrypt_only_ciphertext'),
+            (lambda: veyl_tfhe.decrypt(ctx.thread, key, small_flag), 'Context.decrypt'),
+            (lambda: ctx.decrypt(key, small_nums), 'use decrypt_integer'),
+            (lambda: ctx.decrypt_integer(key, small_bits), 'use decrypt for encrypted bits'),
+            (lambda: ctx.decrypt(other_key, small_bits), 'Mismatched LWE parameters'),
+            (lambda: ctx.decrypt_integer(other_key, small_nums), 'Mismatched LWE parameters'),
+        ]:
+            with pytest.raises(ValueError, match=pattern):
+                call()

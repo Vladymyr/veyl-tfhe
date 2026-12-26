@@ -37,6 +37,7 @@ from .tgsw import clear_nvidia_caches, nvidia_cache_diagnostics
 
 from .api_high_level import (
     CompactCiphertext, CompactCloudKey, CompactInteger,
+    DecryptOnlyCiphertext, DecryptOnlyInteger,
     concatenate,
     find_devices,
     Context,
@@ -50,6 +51,8 @@ __all__ = [
     'CompactInteger',
     'Context',
     'CpuThread',
+    'DecryptOnlyCiphertext',
+    'DecryptOnlyInteger',
     'DeterministicRNG',
     'LweSampleArray',
     'SecureRNG',

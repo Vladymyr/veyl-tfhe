@@ -12,7 +12,9 @@ from ._typing import Bits, ReadableFile, Thread, WritableFile
 from .cpu_client import CpuThread
 from .numeric_functions import phase_to_t32
 from .parameter_tuning import recommended_decomposition_parameters, SECURITY_PROFILES
-from .lwe import LweParams, LweKey, LweSampleArray, lwe_encrypt, lwe_decrypt, LweKeyswitchKey
+from .lwe import (
+    DecryptOnlyCiphertext, DecryptOnlyInteger, LweParams, LweKey, LweSampleArray,
+    _Ciphertext, lwe_encrypt, lwe_decrypt, LweKeyswitchKey)
 from .memory_management import GPUMemoryPool
 from .random_numbers import DeterministicRNG, SecureRNG
 from .tgsw import TGswParams, TGswKey
@@ -452,10 +454,8 @@ def t32_to_bool(mu):
 
 
 def _validate_plaintext(vals: object) -> None:
-    from .integer import BitArray
-
     def validate(value: object) -> None:
-        if (isinstance(value, (LweSampleArray, BitArray))
+        if (isinstance(value, _Ciphertext)
                 or hasattr(value, '__cuda_array_interface__')):
             raise TypeError(
                 f"Expected plaintext values on the host, got {type(value).__name__}")
@@ -503,16 +503,27 @@ def encrypt(
 
 
 def decrypt(
-        thr: Thread, key: VeylSecretKey, ciphertext: LweSampleArray) -> NDArray[numpy.bool_]:
+        thr: Thread, key: VeylSecretKey,
+        ciphertext: LweSampleArray | DecryptOnlyCiphertext) -> NDArray[numpy.bool_]:
     """
     Decrypts a message.
 
     :param key: the secret key.
-    :param ciphertext: an encrypted message.
+    :param ciphertext: an encrypted message (or a :py:class:`~veyl_tfhe.DecryptOnlyCiphertext`).
     :returns: a ``numpy.ndarray`` object of the type ``numpy.bool``
         and the same `shape` as ``ciphertext``.
     """
     _require_key(key, 'lwe_key', 'VeylSecretKey')
+    if isinstance(ciphertext, DecryptOnlyInteger):
+        if ciphertext.bit_width is None:
+            raise ValueError(
+                "Use Context.decrypt or integer.decrypt_signed_bits for decrypt-only comparison bits")
+        raise ValueError("Expected encrypted bits; use decrypt_integer for DecryptOnlyInteger")
+    if isinstance(ciphertext, DecryptOnlyCiphertext):
+        from ._compact import decrypt_only_bits
+        return decrypt_only_bits(
+            ciphertext._data, ciphertext._payload_offset, ciphertext._params,
+            ciphertext.shape, key.lwe_key)
     mus = lwe_decrypt(thr, ciphertext, key.lwe_key)
     return t32_to_bool(mus)
 

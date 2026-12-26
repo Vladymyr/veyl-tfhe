@@ -1,4 +1,6 @@
-"""Exact transport of fresh samples. Check sizes before reading the raw little-endian payload."""
+"""Compact transport of fresh samples and 13-bit decrypt-only results."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass, field
 import io
@@ -6,8 +8,10 @@ import math
 import operator
 from os import getpid
 import sys
+from typing import Any
 
 import numpy
+from numpy.typing import NDArray
 
 from . import _seeded, random_numbers
 from .api_low_level import VeylCloudKey, _canonical_parameters
@@ -18,7 +22,8 @@ from .random_numbers import SecureRNG, _rand_gaussian_torus32
 from .tgsw import TGswKey, TGswSampleArray, _borrow_nvidia_tgsw_backend
 from .utils import host_array
 from ._keygen import BOOTSTRAP_LOAD_CHUNK_BYTES, keygen_chunk_size
-from ._serialization import HEADER_BYTES, _Reader, Writer, dump_object
+from ._serialization import HEADER_BYTES, _Reader, Writer, dump_object, load_object, open_source
+from ._typing import ReadableFile, Shape, Source
 
 
 def _scratch(rows, width):
@@ -99,6 +104,10 @@ def check_budget(sizes, max_bytes, *, available=None):
 _CLOUD = 'veyl-tfhe-compact-cloud-chacha20'
 _BITS = 'veyl-tfhe-compact-lwe-chacha20'
 _INTEGER = 'veyl-tfhe-compact-integer-chacha20'
+_DECRYPT_BITS = 'veyl-tfhe-decrypt-only-lwe'
+_DECRYPT_INTEGER = 'veyl-tfhe-decrypt-only-integer'
+_DECRYPT_MASK_BITS = 13
+_DECRYPT_CHUNK_BYTES = 8 * 1024**2
 
 
 def require_secure(rng):
@@ -339,3 +348,239 @@ def load_input(header, file_obj, thr, max_bytes, *, bit_width=None):
     seed = _words(_read(file_obj, 32), 'u4', (8,))
     bodies = _words(_read(file_obj, 4 * math.prod(shape)), 'i4', shape)
     return _expand_lwe(thr, params, seed, bodies, _seeded.CIPHERTEXT, 1)
+
+
+def _row_bytes_13(width: int) -> int:
+    return (width * _DECRYPT_MASK_BITS + 7) // 8
+
+
+def _decrypt_only_header(
+        params: LweParams, shape: Shape,
+        integer_meta: tuple[int | None, bool] | None) -> tuple[Any, ...]:
+    if integer_meta is None:
+        return (_DECRYPT_BITS, 1, params, shape, _DECRYPT_MASK_BITS)
+    bit_width, signed = integer_meta
+    return (_DECRYPT_INTEGER, 1, params, shape, bit_width, bool(signed), _DECRYPT_MASK_BITS)
+
+
+def decrypt_only_sizes(shape: Any, width: Any) -> tuple[int, int, int]:
+    if type(width) is not int or not 0 < width < 2**31:
+        raise ValueError("Invalid decrypt-only LWE dimension")
+    row_bytes = _row_bytes_13(width)
+    if (type(shape) is not tuple or len(shape) > 31
+            or any(type(n) is not int or not 0 <= n < 2**31 for n in shape)
+            or math.prod(max(1, n) for n in shape) * (4 + row_bytes) > sys.maxsize
+            or math.prod(max(1, n) for n in shape) * width > sys.maxsize):
+        raise ValueError("Invalid decrypt-only ciphertext shape")
+    rows = math.prod(shape)
+    payload = rows * (4 + row_bytes)
+    chunk = min(rows, max(1, _DECRYPT_CHUNK_BYTES // max(1, 4 * width))) if rows else 0
+    # Include the reader buffer, canonical snapshot copy, and bounded unpack scratch.
+    host = HEADER_BYTES + 3 * payload + chunk * (4 * width + row_bytes)
+    return HEADER_BYTES + payload, host, 0
+
+
+def _pack_13_cpu(
+        q: NDArray[numpy.uint32], width: int, row_bytes: int) -> NDArray[numpy.uint8]:
+    rows = q.shape[0]
+    if rows == 0:
+        return numpy.empty((0, row_bytes), numpy.uint8)
+    num_groups = (width + 7) // 8
+    padded = q.astype(numpy.uint16, copy=False)
+    if num_groups * 8 != width:
+        padded = numpy.pad(padded, ((0, 0), (0, num_groups * 8 - width)))
+    g = padded.reshape(rows, num_groups, 8)
+    v0, v1, v2, v3, v4, v5, v6, v7 = (g[:, :, i] for i in range(8))
+    out = numpy.empty((rows, num_groups, 13), numpy.uint8)
+    out[:, :, 0] = v0 & 0xFF
+    out[:, :, 1] = (v0 >> 8) | ((v1 & 0x07) << 5)
+    out[:, :, 2] = (v1 >> 3) & 0xFF
+    out[:, :, 3] = (v1 >> 11) | ((v2 & 0x3F) << 2)
+    out[:, :, 4] = (v2 >> 6) | ((v3 & 0x01) << 7)
+    out[:, :, 5] = (v3 >> 1) & 0xFF
+    out[:, :, 6] = (v3 >> 9) | ((v4 & 0x0F) << 4)
+    out[:, :, 7] = (v4 >> 4) & 0xFF
+    out[:, :, 8] = (v4 >> 12) | ((v5 & 0x7F) << 1)
+    out[:, :, 9] = (v5 >> 7) | ((v6 & 0x03) << 6)
+    out[:, :, 10] = (v6 >> 2) & 0xFF
+    out[:, :, 11] = (v6 >> 10) | ((v7 & 0x1F) << 3)
+    out[:, :, 12] = v7 >> 5
+    flat = out.reshape(rows, num_groups * 13)
+    return flat[:, :row_bytes].copy() if flat.shape[1] != row_bytes else flat
+
+
+def _round_pack_13_cpu(
+        a: NDArray[numpy.int32], b: NDArray[numpy.int32]
+) -> tuple[NDArray[numpy.int32], NDArray[numpy.uint8]]:
+    width = a.shape[-1]
+    rows = b.size
+    row_bytes = _row_bytes_13(width)
+    a2 = numpy.ascontiguousarray(a, dtype=numpy.int32).reshape(rows, width)
+    b1 = numpy.ascontiguousarray(b, dtype=numpy.int32).reshape(rows)
+    out_b = numpy.empty(rows, numpy.int32)
+    out_packed = numpy.empty((rows, row_bytes), numpy.uint8)
+    step = max(1, _DECRYPT_CHUNK_BYTES // max(1, 4 * width))
+    with numpy.errstate(over='ignore'):
+        for start in range(0, rows, step):
+            stop = min(rows, start + step)
+            u = a2[start:stop].view(numpy.uint32)
+            q = (u + numpy.uint32(0x3FFFF) + ((u >> numpy.uint32(19)) & numpy.uint32(1))) >> numpy.uint32(19)
+            r = ((q << numpy.uint32(19)) - u).view(numpy.int32)
+            total_r = r.sum(axis=-1, dtype=numpy.int64)
+            comp = (total_r + ((total_r >> 1) & 1)) >> 1
+            out_b[start:stop] = (
+                b1[start:stop].view(numpy.uint32) + comp.astype(numpy.uint64).astype(numpy.uint32)
+            ).view(numpy.int32)
+            out_packed[start:stop] = _pack_13_cpu(q, width, row_bytes)
+    return out_b, out_packed
+
+
+def decrypt_only_bytes(
+        sample: LweSampleArray, *,
+        integer_meta: tuple[int | None, bool] | None = None) -> tuple[bytes, int]:
+    params, shape = sample.params, sample.shape
+    width = params.size
+    row_bytes = _row_bytes_13(width)
+    decrypt_only_sizes(shape, width)
+    stream = io.BytesIO()
+    dump_object(_decrypt_only_header(params, shape, integer_meta), stream)
+    payload_offset = stream.tell()
+    rows = math.prod(shape)
+    if rows:
+        if isinstance(sample.a, numpy.ndarray):
+            out_b, out_packed = _round_pack_13_cpu(sample.a, sample.b)
+        else:
+            import cupy
+            from .memory_management import track_pooled_use
+            from .nvidia.primitives import round_pack_lwe_13_cuda
+            device_id = sample.a.device.id
+            with cupy.cuda.Device(device_id), track_pooled_use(sample):
+                dev_packed = cupy.empty((rows, row_bytes), numpy.uint8)
+                dev_b = cupy.empty((rows,), numpy.int32)
+                round_pack_lwe_13_cuda(dev_packed, dev_b, sample.a, sample.b, device_id=device_id)
+                out_b = dev_b.get()
+                out_packed = dev_packed.get()
+        writer = Writer(stream)
+        writer.write(out_b.astype('<i4', copy=False).tobytes())
+        writer.write(out_packed.tobytes())
+    return stream.getvalue(), payload_offset
+
+
+def load_decrypt_only(
+        file_obj: ReadableFile, max_bytes: int, *,
+        expect_integer: bool) -> tuple[bytes, int, LweParams, Shape, int | None, bool]:
+    header = load_object(file_obj, limit=HEADER_BYTES)
+    tag = _DECRYPT_INTEGER if expect_integer else _DECRYPT_BITS
+    other = _DECRYPT_BITS if expect_integer else _DECRYPT_INTEGER
+    if type(header) is tuple and header[:1] == (other,):
+        hint = "load_decrypt_only_ciphertext" if expect_integer else "load_decrypt_only_integer"
+        raise ValueError(f"Wrong decrypt-only result type; use Context.{hint}")
+    expected_len = 7 if expect_integer else 5
+    if (type(header) is not tuple or len(header) != expected_len or type(header[0]) is not str
+            or header[0] != tag or type(header[1]) is not int or header[1] != 1):
+        raise ValueError(f"Unsupported decrypt-only {'integer' if expect_integer else 'ciphertext'} format")
+    if expect_integer:
+        params, shape, bit_width, signed, bits = header[2:]
+        if (not (bit_width is None or type(bit_width) is int and 1 <= bit_width <= 64)
+                or type(signed) is not bool or (signed and bit_width is None)):
+            raise ValueError("Invalid decrypt-only integer metadata")
+    else:
+        params, shape, bits = header[2:]
+        bit_width, signed = None, False
+    if (type(params) is not LweParams or type(params.size) is not int or not 0 < params.size < 2**31
+            or not 0 < params.min_noise <= params.max_noise <= 1
+            or type(bits) is not int or bits != _DECRYPT_MASK_BITS):
+        raise ValueError("Invalid decrypt-only LWE parameters")
+    sizes = decrypt_only_sizes(shape, params.size)
+    if bit_width is not None and (not shape or shape[-1] != bit_width):
+        raise ValueError("Decrypt-only integer shape does not match bit_width")
+    check_budget(sizes, max_bytes)
+    rows = math.prod(shape)
+    row_bytes = _row_bytes_13(params.size)
+    payload_len = rows * (4 + row_bytes)
+    _check_remaining(file_obj, payload_len)
+    payload = _read(file_obj, payload_len) if payload_len else b''
+    used_bits = (params.size * _DECRYPT_MASK_BITS) % 8
+    if rows and used_bits:
+        packed_view = numpy.frombuffer(
+            memoryview(payload)[4 * rows:], numpy.uint8).reshape(rows, row_bytes)
+        pad_mask = (~((1 << used_bits) - 1)) & 0xFF
+        if numpy.any(packed_view[:, -1] & pad_mask):
+            raise ValueError("Invalid padding bits in decrypt-only ciphertext")
+    stream = io.BytesIO()
+    meta = (bit_width, signed) if expect_integer else None
+    dump_object(_decrypt_only_header(params, shape, meta), stream)
+    payload_offset = stream.tell()
+    if payload:
+        stream.write(payload)
+    return stream.getvalue(), payload_offset, params, shape, bit_width, signed
+
+
+def load_decrypt_only_source(
+        source: Source, max_bytes: int, *,
+        expect_integer: bool) -> tuple[bytes, int, LweParams, Shape, int | None, bool]:
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        limit = operator.index(max_bytes)
+        if not 0 < limit <= sys.maxsize:
+            raise ValueError("max_bytes must be a positive byte count")
+        size = memoryview(source).nbytes
+        if size > limit:
+            raise ValueError(
+                f"Compact input budget exceeded: need {size} bytes, max_bytes={limit}. "
+                "Pass a larger max_bytes for a trusted file")
+        stream = io.BytesIO(source)
+        result = load_decrypt_only(stream, limit, expect_integer=expect_integer)
+        if stream.tell() != size:
+            raise ValueError("Trailing data after decrypt-only record")
+        return result
+    return load_decrypt_only(open_source(source), max_bytes, expect_integer=expect_integer)
+
+
+def decrypt_only_phases(
+        data: bytes, payload_offset: int, params: LweParams, shape: Shape,
+        key: LweKey) -> NDArray[numpy.int32]:
+    if key.params != params:
+        raise ValueError(
+            "Mismatched LWE parameters: the keys and ciphertexts use different profiles")
+    rows = math.prod(shape)
+    if rows == 0:
+        return numpy.empty(shape, numpy.int32)
+    width = params.size
+    row_bytes = _row_bytes_13(width)
+    num_groups = (width + 7) // 8
+    padded_bytes = num_groups * 13
+    view = memoryview(data)[payload_offset:]
+    bodies = numpy.frombuffer(view[:4 * rows], '<i4').astype(numpy.int32, copy=False)
+    packed = numpy.frombuffer(view[4 * rows:], numpy.uint8).reshape(rows, row_bytes)
+    key_u32 = host_array(key.key).astype(numpy.int32, copy=False).view(numpy.uint32)
+    k_pad = numpy.pad(key_u32, (0, num_groups * 8 - width)) if num_groups * 8 != width else key_u32
+    k8 = numpy.ascontiguousarray(k_pad.reshape(num_groups, 8).T)
+    phases = numpy.empty(rows, numpy.int32)
+    step = max(1, min(256, _DECRYPT_CHUNK_BYTES // max(1, 4 * width)))
+    with numpy.errstate(over='ignore'):
+        for start in range(0, rows, step):
+            stop = min(rows, start + step)
+            chunk = packed[start:stop]
+            if padded_bytes != row_bytes:
+                chunk = numpy.pad(chunk, ((0, 0), (0, padded_bytes - row_bytes)))
+            b = numpy.ascontiguousarray(
+                chunk.reshape(stop - start, num_groups, 13).transpose(2, 0, 1), dtype=numpy.uint32)
+            b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12 = b
+            acc = (b0 | ((b1 & 0x1F) << 8)) @ k8[0]
+            acc += ((b1 >> 5) | (b2 << 3) | ((b3 & 0x03) << 11)) @ k8[1]
+            acc += ((b3 >> 2) | ((b4 & 0x7F) << 6)) @ k8[2]
+            acc += ((b4 >> 7) | (b5 << 1) | ((b6 & 0x0F) << 9)) @ k8[3]
+            acc += ((b6 >> 4) | (b7 << 4) | ((b8 & 0x01) << 12)) @ k8[4]
+            acc += ((b8 >> 1) | ((b9 & 0x3F) << 7)) @ k8[5]
+            acc += ((b9 >> 6) | (b10 << 2) | ((b11 & 0x07) << 10)) @ k8[6]
+            acc += ((b11 >> 3) | (b12 << 5)) @ k8[7]
+            phases[start:stop] = (bodies[start:stop].view(numpy.uint32) - (acc << 19)).view(numpy.int32)
+    return phases.reshape(shape)
+
+
+def decrypt_only_bits(
+        data: bytes, payload_offset: int, params: LweParams, shape: Shape,
+        key: LweKey) -> NDArray[numpy.bool_]:
+    return numpy.asarray(
+        numpy.greater(decrypt_only_phases(data, payload_offset, params, shape, key), 0),
+        dtype=numpy.bool_)

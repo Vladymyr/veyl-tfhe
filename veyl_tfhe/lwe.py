@@ -4,8 +4,8 @@ LWE (Learning With Errors) functions.
 
 import io
 import logging
-from dataclasses import dataclass
-from typing import Any, NoReturn, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, Sequence
 
 import numpy
 
@@ -15,9 +15,9 @@ from ._keygen import (
     KEYSWITCH_CHUNK_BYTES, keygen_chunk_size, keygen_scratch, keyswitch_chunk_row_bytes,
     seeded_keyswitch_enabled,
 )
-from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, dump_object, load_array, load_object
+from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, Writer, dump_object, load_array, load_object
 from .cuda_env import thread_device
-from ._typing import ReadableFile, Thread, WritableFile
+from ._typing import ReadableFile, Shape, Source, Thread, WritableFile
 from .lwe_cpu import _validate_keyswitch_decomp
 from .memory_management import GPUMemoryPool, record_pooled_sample_use, track_pooled_use
 from .utils import array_module, arrays_equal, check_same_memory, host_array
@@ -166,6 +166,10 @@ def _check_loaded_params(params, owner):
         hint = ""
         if isinstance(params, tuple) and params[:1] == ('veyl-tfhe-bit-array',):
             hint = "; the file contains encrypted integers, use Context.load_integer"
+        elif isinstance(params, tuple) and params[:1] == ('veyl-tfhe-decrypt-only-lwe',):
+            hint = "; the file contains a decrypt-only ciphertext, use Context.load_decrypt_only_ciphertext"
+        elif isinstance(params, tuple) and params[:1] == ('veyl-tfhe-decrypt-only-integer',):
+            hint = "; the file contains decrypt-only integers, use Context.load_decrypt_only_integer"
         elif type(params).__name__ == 'VeylParameters':
             hint = "; the file contains a key, use Context.load_secret_key or load_cloud_key"
         raise ValueError(f"Expected LweParams for {owner}, got {type(params).__name__}{hint}")
@@ -259,8 +263,11 @@ class LweSampleArrayShapeInfo:
 
 def _check_lwe_params(params, *samples):
     for sample in samples:
+        if getattr(sample, '_is_decrypt_only', False):
+            raise TypeError(
+                f"{type(sample).__name__} is decrypt-only and cannot be used in gates or LWE operations")
         found = getattr(sample, 'params', None)
-        if found is None:
+        if not isinstance(sample, LweSampleArray) or found is None:
             raise TypeError(f"Expected a ciphertext (LweSampleArray), got {type(sample).__name__}")
         if found is not params and found != params:
             raise ValueError(
@@ -350,6 +357,127 @@ class _Ciphertext:
         if type(a1) is type(a2) and equal_nan is False:
             return a1 == a2
         raise TypeError("Use == for structural equality of encrypted data.")
+
+
+@dataclass(frozen=True, slots=True)
+class _Transport:
+    _data: bytes = field(repr=False)
+
+    def dump(self, file_obj: WritableFile) -> None:
+        """Write the complete snapshot to a binary stream."""
+        Writer(file_obj).write(self._data)
+
+    def dumps(self) -> bytes:
+        """Return the original immutable bytes."""
+        return self._data
+
+    if not TYPE_CHECKING:  # Type checkers accept every name of a class that has __getattr__.
+        def __getattr__(self, name):
+            if name.startswith('_'):  # optional protocols of Python and its tools
+                raise AttributeError(name)
+            raise TypeError(
+                f"{type(self).__name__} is only for transport and has no {name!r}; "
+                "call expand(context) first")
+
+
+@dataclass(frozen=True, slots=True)
+class _DecryptOnly(_Transport, _Ciphertext):
+    _params: LweParams = field(repr=False)
+    _payload_offset: int = field(repr=False)
+
+    _is_decrypt_only: ClassVar[bool] = True
+
+    if not TYPE_CHECKING:  # Type checkers accept every name of a class that has __getattr__.
+        def __getattr__(self, name):
+            if name.startswith('_'):  # optional protocols of Python and its tools
+                raise AttributeError(name)
+            raise TypeError(
+                f"{type(self).__name__} is decrypt-only and has no {name!r}; "
+                "it can only be saved or decrypted, never used in gates or integer operations")
+
+
+@dataclass(frozen=True, slots=True)
+class DecryptOnlyCiphertext(_DecryptOnly):
+    """Finished encrypted bits rounded for smaller downloads; decrypt with :py:meth:`Context.decrypt`.
+
+    As on :py:class:`CompactCiphertext`, ``==``, ``copy`` and ``pickle`` compare or copy
+    the stored snapshot structurally.
+
+    .. py:attribute:: shape
+
+        Shape of the encrypted bit array.
+    """
+
+    shape: Shape
+
+    @classmethod
+    def _from_source(cls, source: Source, max_bytes: int) -> 'DecryptOnlyCiphertext':
+        from ._compact import load_decrypt_only_source
+        data, offset, params, shape, _, _ = load_decrypt_only_source(
+            source, max_bytes, expect_integer=False)
+        return cls(data, params, offset, shape)
+
+    @classmethod
+    def load(cls, file_obj: ReadableFile, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'DecryptOnlyCiphertext':
+        """Read one decrypt-only ciphertext record from a binary file object."""
+        return cls._from_source(file_obj, max_bytes)
+
+    @classmethod
+    def loads(cls, data: bytes | bytearray | memoryview, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'DecryptOnlyCiphertext':
+        """Deserialize one decrypt-only ciphertext from bytes. Rejects trailing bytes."""
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError(f"Expected bytes-like data, got {type(data).__name__}")
+        return cls._from_source(data, max_bytes)
+
+
+@dataclass(frozen=True, slots=True)
+class DecryptOnlyInteger(_DecryptOnly):
+    """Finished encrypted integers or comparison bits rounded for smaller downloads.
+
+    Decrypt with :py:meth:`Context.decrypt_integer` (or :py:meth:`Context.decrypt` when
+    ``bit_width is None``). As on :py:class:`CompactInteger`, ``==``, ``copy`` and
+    ``pickle`` compare or copy the stored snapshot structurally.
+
+    .. py:attribute:: shape
+
+        Full array shape; the final axis holds the bits when ``bit_width`` is set.
+
+    .. py:attribute:: bit_width
+
+        Integer bit width in ``1..64``, or ``None`` for comparison bits.
+
+    .. py:attribute:: signed
+
+        ``True`` for two's-complement signed integers.
+    """
+
+    shape: Shape
+    bit_width: int | None
+    signed: bool
+
+    @property
+    def batch_shape(self) -> Shape:
+        """Shape of the integer array without the trailing bit axis."""
+        return self.shape[:-1] if self.bit_width is not None else self.shape
+
+    @classmethod
+    def _from_source(cls, source: Source, max_bytes: int) -> 'DecryptOnlyInteger':
+        from ._compact import load_decrypt_only_source
+        data, offset, params, shape, bit_width, signed = load_decrypt_only_source(
+            source, max_bytes, expect_integer=True)
+        return cls(data, params, offset, shape, bit_width, signed)
+
+    @classmethod
+    def load(cls, file_obj: ReadableFile, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'DecryptOnlyInteger':
+        """Read one decrypt-only integer record from a binary file object."""
+        return cls._from_source(file_obj, max_bytes)
+
+    @classmethod
+    def loads(cls, data: bytes | bytearray | memoryview, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'DecryptOnlyInteger':
+        """Deserialize one decrypt-only integer record from bytes. Rejects trailing bytes."""
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError(f"Expected bytes-like data, got {type(data).__name__}")
+        return cls._from_source(data, max_bytes)
 
 
 class LweSampleArray(_Ciphertext):
@@ -531,6 +659,24 @@ class LweSampleArray(_Ciphertext):
         file_obj = io.BytesIO()
         self.dump(file_obj)
         return file_obj.getvalue()
+
+    def to_decrypt_only(self) -> DecryptOnlyCiphertext:
+        """
+        Round and pack this finished ciphertext into a smaller decrypt-only snapshot.
+
+        Masks are rounded to 13 bits (round-half-to-even) with mean compensation on the
+        body. GPU arrays are rounded on the GPU. The returned object can only be saved
+        or decrypted; it cannot be used in gates or integer operations.
+
+        The documented 13-bit failure bounds cover fresh bits, standard Boolean gate
+        outputs (including ``gate_mux``), and copies or negations of them on the named
+        profiles. Unrefreshed linear combinations or custom parameters have no general
+        bound; refresh to the target encoding first if the output margin is uncertain.
+        """
+        from ._compact import decrypt_only_bytes
+
+        data, offset = decrypt_only_bytes(self)
+        return DecryptOnlyCiphertext(data, self.params, offset, self.shape)
 
     @classmethod
     def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'LweSampleArray':

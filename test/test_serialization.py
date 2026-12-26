@@ -530,3 +530,80 @@ def test_compact_little_endian_and_stream_boundaries():
         source = _Stream(first + second.dumps(), limit=7)
         assert ctx.load_cloud_key(source) == cloud.expand(ctx)
         assert ctx.load_ciphertext(source) == second.expand(ctx)
+
+
+def test_decrypt_only_budget_and_header_checks(monkeypatch):
+    from veyl_tfhe import DecryptOnlyCiphertext, DecryptOnlyInteger, _compact
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("read or allocated before checking decrypt-only metadata and budget")
+
+    params = VeylParameters().in_out_params
+    sizes = _compact.decrypt_only_sizes((2, 3), 17)
+    limit = max(sizes)
+    _compact.check_budget(sizes, limit)
+    with pytest.raises(ValueError, match='budget'):
+        _compact.check_budget(sizes, limit - 1)
+    with pytest.raises(ValueError, match='budget'):
+        _compact.check_budget(_compact.decrypt_only_sizes((2**30, 8), 992), 2 << 30)
+    for bad_shape in [(2**31,), (2**30, 2**30), (True,), (-1,), (0, 2**30, 2**30)]:
+        with pytest.raises(ValueError):
+            _compact.decrypt_only_sizes(bad_shape, 992)
+
+    monkeypatch.setattr(_compact, '_read', unexpected)
+    monkeypatch.setattr(numpy, 'empty', unexpected)
+    btag, itag = _compact._DECRYPT_BITS, _compact._DECRYPT_INTEGER
+    for header in [
+            (btag, 1, params, (2,)), (btag, True, params, (2,), 13), (btag, 2, params, (2,), 13),
+            (btag, 1, params, (2,), 12), (btag, 1, params, (2,), 16),
+            (btag, 1, LweParams(2, 0., 1.), (1,), 13), (btag, 1, LweParams(2, .5, .4), (1,), 13)]:
+        with pytest.raises(ValueError):
+            DecryptOnlyCiphertext.load(_stream(header))
+    with pytest.raises(ValueError, match='budget'):
+        DecryptOnlyCiphertext.load(_stream((btag, 1, LweParams(2**31 - 1, .01, .1), (2,), 13)))
+    for header in [
+            (itag, 1, params, (4,), 4, False), (itag, 1, params, (4,), 4, 1, 13),
+            (itag, 1, params, (65,), 65, True, 13), (itag, 1, params, (65,), 65, False, 13),
+            (itag, 1, params, (0, 2**30), 2**30, False, 13),
+            (itag, 1, params, (4,), 3, False, 13),
+            (itag, 1, params, (4,), None, True, 13), (itag, 1, params, (4,), 4, False, 12)]:
+        with pytest.raises(ValueError):
+            DecryptOnlyInteger.load(_stream(header))
+    with pytest.raises(ValueError, match='budget'):
+        DecryptOnlyInteger.load(_stream((itag, 1, params, (1000, 8), 8, False, 13)), max_bytes=1024)
+
+
+def test_decrypt_only_padding_truncation_trailing_and_streams(monkeypatch):
+    from veyl_tfhe import DecryptOnlyCiphertext, DecryptOnlyInteger
+
+    with Context(api='CPU') as ctx:
+        key = ctx.make_secret_key(security_profile=None, lwe_dimension=17, tlwe_polynomial_degree=64)
+        first = ctx.encrypt(key, [True, False]).to_decrypt_only()
+        second = ctx.encrypt_integer(key, [5], 4, allow_unaudited_params=True).to_decrypt_only()
+        raw = bytearray(first.dumps())
+        with pytest.raises(ValueError, match='payload'):
+            DecryptOnlyCiphertext.loads(bytes(raw[:-1]))
+        # lwe_dimension=17 uses 17*13=221 bits -> 28 bytes with top 3 padding bits.
+        raw[-1] |= 0x80
+        with pytest.raises(ValueError, match='padding'):
+            DecryptOnlyCiphertext.loads(bytes(raw))
+        # Trailing bytes and concatenated records are rejected for bytes-like inputs.
+        for data, loaders in (
+                (first.dumps(), (DecryptOnlyCiphertext.loads, ctx.load_decrypt_only_ciphertext)),
+                (second.dumps(), (DecryptOnlyInteger.loads, ctx.load_decrypt_only_integer))):
+            for loader in loaders:
+                for bad in (data + b'x', bytearray(data + b'x'), memoryview(data + data)):
+                    with pytest.raises(ValueError, match='Trailing'):
+                        loader(bad)
+        # Bytes-like size is checked before io.BytesIO copies the buffer.
+        big = bytearray(2048)
+        monkeypatch.setattr(io, 'BytesIO', lambda *args: pytest.fail('copied bytes before budget check'))
+        for loader in (DecryptOnlyCiphertext.loads, DecryptOnlyInteger.loads,
+                       ctx.load_decrypt_only_ciphertext, ctx.load_decrypt_only_integer):
+            with pytest.raises(ValueError, match='budget'):
+                loader(big, max_bytes=1024)
+        monkeypatch.undo()
+        # File streams keep reading one record at a time.
+        stream = _Stream(first.dumps() + second.dumps(), limit=7)
+        assert ctx.load_decrypt_only_ciphertext(stream) == first
+        assert ctx.load_decrypt_only_integer(stream) == second

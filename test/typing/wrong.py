@@ -54,3 +54,15 @@ ctx.encrypt(secret_key, [True], True)  # type: ignore
 packed_ints = ctx.encrypt_integer(secret_key, [1], 4, compact=True)
 ctx.decrypt_integer(secret_key, packed_ints)  # type: ignore
 packed_ints.expand(ctx, max_bytes="512")  # type: ignore
+
+vm = ctx.make_virtual_machine(cloud_key)
+small_bits = bits.to_decrypt_only()
+small_ints = x.to_decrypt_only()
+vm.gate_nand(small_bits, bits)  # type: ignore
+vm.gate_not(bits, dest=small_bits)  # type: ignore
+ctx.decrypt_integer(secret_key, small_bits)  # type: ignore
+integer.add(ev, small_ints, 1)  # type: ignore
+ev.batch().run(small_ints)  # type: ignore
+small_bits.shape = (2,)  # type: ignore
+ctx.load_decrypt_only_ciphertext("out.bin")  # type: ignore
+ctx.load_decrypt_only_integer("out.bin")  # type: ignore

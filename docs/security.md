@@ -281,3 +281,44 @@ memory can lower the device limit. The estimates include expansion scratch
 and deferred CPU key-switch masks. They cannot bound the Python unpickler,
 allocator caches, concurrent use or total process memory. Isolate external
 file processing in a resource-limited process.
+
+### Decrypt-only results
+
+Calling `to_decrypt_only()` on a finished `LweSampleArray` or `BitArray` produces
+a `DecryptOnlyCiphertext` or `DecryptOnlyInteger` that is about 2.46x smaller for
+download. It is a deterministic, lossy transformation with no new key, secret,
+public seed or randomization; dropped low mask bits cannot be restored. It exposes
+the type, LWE parameters, shape, integer metadata, rounded masks and adjusted
+bodies, and provides no authentication, proof of computation, circuit privacy or
+unlinkability.
+
+Each 32-bit mask coefficient `a_i` is rounded to its top 13 bits with unbiased
+round-half-to-even (`r_i = tilde_a_i - a_i` in `[-2**18, 2**18]`), and the body
+uses public mean compensation:
+`tilde_b = b + round_half_even(sum(r_i) / 2) mod 2**32`. For every binary secret
+`s in {0, 1}^n` and any mask `a`, the added phase magnitude is at most
+`n * 2**-15 + 2**-33` (`0.03027` for `balanced-128`, `0.03516` for
+`conservative-128`, `0.03320` for `integer-128`). Deducting this bound from the
+decision margin under the `benchmarks/estimate_noise.py` model gives per-bit log2
+final decryption failure upper bounds (rounded toward zero) of:
+
+- `balanced-128`: `-486.3` (MUX), `-1355.7` (single-PBS Boolean gate)
+- `conservative-128`: `-420.3` (MUX), `-1485.7` (single-PBS Boolean gate)
+- `integer-128`: `-482.2` (MUX), `-1875.6` (single-PBS Boolean gate),
+  `-556.0` (single-PBS signed-bit integer output)
+
+These bounds cover fresh bits, standard Boolean gate outputs (including `gate_mux`),
+standard single-PBS signed-bit outputs on `integer-128`, and copies, negations,
+shifts or casts of them, assuming correct prior decisions; count one final decode
+per returned bit. Unrefreshed linear combinations, arbitrary phases and custom
+`security_profile=None` parameters have no general bound; refresh first if the
+margin is uncertain.
+
+Decrypt-only objects raise `TypeError` in gates, virtual machines, integer
+evaluators and batches. Authenticate and frame the complete download and bind it
+to the expected key, type, shape, width and signedness before decrypting; the
+loader cannot detect a different key with matching parameters or tampered payload
+bytes. Decryption runs on the host even with a CUDA context, copying a device
+secret key to host memory for that call. The default 2 GiB `max_bytes` limit
+applies separately to the estimated record and host allocations; keep external
+resource limits in place.

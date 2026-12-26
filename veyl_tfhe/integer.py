@@ -51,6 +51,7 @@ from .bootstrap import bootstrap_lut
 from .cpu_client import CpuThread
 from .cuda_env import thread_device as _thread_device
 from .lwe import (
+    DecryptOnlyInteger,
     LweSampleArray,
     _Ciphertext,
     concatenate as lwe_concatenate,
@@ -278,6 +279,9 @@ class BitArray(_Ciphertext):
     signed: bool = False
 
     def __post_init__(self):
+        if getattr(self.data, '_is_decrypt_only', False):
+            raise TypeError(
+                f"{type(self.data).__name__} is decrypt-only and cannot be wrapped in BitArray")
         self.encoding = _as_encoding(self.encoding)
         if isinstance(self.l1_norm, (bool, numpy.timedelta64)) or not isinstance(self.l1_norm, (int, numpy.integer)):
             raise ValueError(f"l1_norm must be a nonnegative integer, got {self.l1_norm!r}")
@@ -343,6 +347,9 @@ class BitArray(_Ciphertext):
         ``gate_mux`` outputs (two bootstraps before one key switch).
         Understating it can skip a required refresh in a carry chain.
         """
+        if not isinstance(ciphertext, LweSampleArray):
+            raise TypeError(
+                f"Expected an LweSampleArray ciphertext, got {type(ciphertext).__name__}")
         return cls(ciphertext, Encoding.BOOLEAN, l1_norm=l1_norm, bit_width=bit_width, signed=signed)
 
     def to_lwe(self) -> LweSampleArray:
@@ -376,6 +383,30 @@ class BitArray(_Ciphertext):
         file_obj = io.BytesIO()
         self.dump(file_obj)
         return file_obj.getvalue()
+
+    def to_decrypt_only(self) -> DecryptOnlyInteger:
+        """Round and pack this finished result into a smaller decrypt-only snapshot.
+
+        Masks are rounded to 13 bits (round-half-to-even) with mean compensation on the
+        body. GPU arrays are rounded on the GPU. Integer ``bit_width`` must be in
+        ``1..64`` (or ``None`` for unsigned comparison bits). The returned object can
+        only be saved or decrypted; it cannot be used in gates or integer operations.
+
+        The documented 13-bit failure bounds cover standard single-bootstrap signed-bit
+        outputs on ``integer-128``, standard Boolean gate outputs (including ``gate_mux``),
+        and copies, negations, shifts or casts of them. Unrefreshed linear combinations
+        or custom parameters have no general bound; refresh first (for example with
+        :py:func:`to_encoding`) if the output margin is uncertain.
+        """
+        from ._compact import decrypt_only_bytes
+
+        if self.bit_width is not None:
+            _check_width(self.bit_width)
+        ciphertext = self.to_lwe()
+        data, offset = decrypt_only_bytes(
+            ciphertext, integer_meta=(self.bit_width, self.signed))
+        return DecryptOnlyInteger(
+            data, ciphertext.params, offset, ciphertext.shape, self.bit_width, self.signed)
 
     @classmethod
     def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'BitArray':
@@ -414,6 +445,12 @@ def _parse_header(header) -> tuple[str, int, int | None, bool, str]:
     integers and compact storage of fresh integers.
     """
     if type(header) is not tuple or not header or type(header[0]) is not str or header[0] != _BIT_ARRAY_TAG:
+        if type(header) is tuple and header[:1] == ('veyl-tfhe-decrypt-only-integer',):
+            raise ValueError(
+                "The file contains decrypt-only integers; use Context.load_decrypt_only_integer")
+        if type(header) is tuple and header[:1] == ('veyl-tfhe-decrypt-only-lwe',):
+            raise ValueError(
+                "The file contains a decrypt-only ciphertext; use Context.load_decrypt_only_ciphertext")
         raise ValueError(
             "Expected data written by BitArray.dump; Context.load_ciphertext loads "
             "ciphertexts of single bits")
@@ -481,8 +518,15 @@ def encrypt_signed_bits(
 
 
 def decrypt_signed_bits(
-        thr: Thread, secret_key: VeylSecretKey, bit_array: BitArray) -> NDArray[numpy.bool_] | Any:
-    """Decrypt a :py:class:`BitArray` into a boolean NumPy array."""
+        thr: Thread, secret_key: VeylSecretKey,
+        bit_array: BitArray | DecryptOnlyInteger) -> NDArray[numpy.bool_] | Any:
+    """Decrypt a :py:class:`BitArray` or :py:class:`~veyl_tfhe.DecryptOnlyInteger` into booleans."""
+    if isinstance(bit_array, DecryptOnlyInteger):
+        from ._compact import decrypt_only_phases
+        phases = decrypt_only_phases(
+            bit_array._data, bit_array._payload_offset, bit_array._params,
+            bit_array.shape, secret_key.lwe_key)
+        return decode_bits_t32(phases)
     with _thread_device(thr):
         phases = lwe_decrypt(thr, bit_array.to_lwe(), secret_key.lwe_key)
     return decode_bits_t32(phases)
@@ -510,8 +554,9 @@ def encrypt_integer(
 
 
 def decrypt_integer(
-        thr: Thread, secret_key: VeylSecretKey, ciphertext: BitArray) -> NDArray[numpy.integer[Any]] | Any:
-    """Decrypt a :py:class:`BitArray` of integers. Signed integers give ``int64``."""
+        thr: Thread, secret_key: VeylSecretKey,
+        ciphertext: BitArray | DecryptOnlyInteger) -> NDArray[numpy.integer[Any]] | Any:
+    """Decrypt a :py:class:`BitArray` or :py:class:`~veyl_tfhe.DecryptOnlyInteger`. Signed integers give ``int64``."""
     if ciphertext.bit_width is None:
         raise ValueError("Expected encrypted integers; use decrypt_signed_bits for encrypted bits")
     return _combine_integers(decrypt_signed_bits(thr, secret_key, ciphertext), ciphertext.signed)
@@ -537,10 +582,11 @@ def encrypt_signed_uint(
 def decrypt_signed_uint(
         thr: Thread,
         secret_key: VeylSecretKey,
-        ciphertext: BitArray,
+        ciphertext: BitArray | DecryptOnlyInteger,
         bit_width: int | None = None) -> NDArray[numpy.integer[Any]] | Any:
-    """Decrypt a :py:class:`BitArray` integer into unsigned NumPy integers."""
-    _require_unsigned('decrypt_signed_uint', 'decrypt_integer', ciphertext)
+    """Decrypt a :py:class:`BitArray` or :py:class:`~veyl_tfhe.DecryptOnlyInteger` into unsigned NumPy integers."""
+    if getattr(ciphertext, 'signed', False):
+        raise ValueError("decrypt_signed_uint takes unsigned integers; use decrypt_integer for signed integers")
     width = ciphertext.bit_width if bit_width is None else bit_width
     if width is None:
         raise ValueError(
@@ -732,6 +778,8 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
         """Return the bits of integers, the lowest bit first."""
+        if not isinstance(arr, BitArray):
+            raise TypeError(f"Expected a BitArray, got {type(arr).__name__}")
         if arr.bit_width is None:
             raise ValueError("Cannot unpack a scalar BitArray without bit_width")
         return [
@@ -1029,6 +1077,8 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
         """Return the bits of integers, the lowest bit first."""
+        if not isinstance(arr, BitArray):
+            raise TypeError(f"Expected a BitArray, got {type(arr).__name__}")
         if arr.bit_width is None:
             raise ValueError("Cannot unpack a scalar BitArray without bit_width")
         ct = arr.to_lwe()
@@ -2084,6 +2134,8 @@ def select(
     """
     if isinstance(cond, LweSampleArray):
         cond = BitArray.from_boolean_ciphertext(cond, l1_norm=2)  # the noise count of gate_mux
+    if isinstance(cond, _Ciphertext) and not isinstance(cond, BitArray):
+        raise TypeError(f"cond must be a BitArray or LweSampleArray, got {type(cond).__name__}")
     if not isinstance(cond, BitArray) or cond.bit_width is not None:
         raise ValueError("cond must be a BitArray without bit_width, such as a comparison result")
     if not isinstance(if_true, BitArray) and not isinstance(if_false, BitArray):
@@ -2715,6 +2767,8 @@ def _unit_signed_pair(ev: Evaluator, a: BitArray, b: BitArray) -> tuple[BitArray
 
 
 def _shift_operands(x: BitArray, amount: object) -> tuple[BitArray, int]:
+    if getattr(amount, '_is_decrypt_only', False):
+        raise TypeError(f"{type(amount).__name__} is decrypt-only and cannot be used as a shift amount")
     if isinstance(amount, (bool, numpy.timedelta64)) or not isinstance(amount, (int, numpy.integer)) or amount < 0:
         raise ValueError(f"The shift amount must be one public nonnegative integer, got {amount!r}")
     return _encrypted_integer(x), int(amount)
@@ -3015,6 +3069,8 @@ def _reduction_shape(operands) -> tuple[int, ...]:
 
 
 def _public_integer(value, name: str) -> int:
+    if getattr(value, '_is_decrypt_only', False):
+        raise TypeError(f"{type(value).__name__} is decrypt-only and cannot be used here")
     if (isinstance(value, (bool, numpy.timedelta64))
             or not isinstance(value, (int, numpy.integer))):
         raise ValueError(f"{name} must be a public integer, got {value!r}")
@@ -3684,7 +3740,7 @@ def lookup(
     out_enc = _as_encoding(output_encoding)
     if isinstance(table, BitArray):
         return _lookup_encrypted_table(ev, table, index, out_enc)
-    if isinstance(table, LweSampleArray):
+    if isinstance(table, _Ciphertext):
         raise TypeError("The table must contain public integers or be a BitArray of integers")
     index_arr = _encrypted_integer(index)
     _check_recorded(ev, index_arr)
