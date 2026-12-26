@@ -2502,3 +2502,351 @@ def test_pool_restored_current_stream_monkeypatch_keeps_fencing():
     assert '_current_stream' not in pool.__dict__ and pool._stream_has_events(real_stream) is True
     pool._record_event(real_stream)
     assert recorded == [real_stream]
+
+
+@pytest.mark.parametrize('partial_failure', [False, True])
+def test_evaluator_lut_retires_behind_consumer_stream_events(monkeypatch, partial_failure):
+    stream_a, stream_b = Stream(check_wait=True), Stream(check_wait=True)
+    key_a, key_b = streams.StreamKey(0, 'stream', 701), streams.StreamKey(0, 'stream', 702)
+    current = (stream_a, key_a)
+    device_syncs, synced_streams = [], []
+    release_b, waiting_b = Event(), Event()
+    dev_cls = make_fake_device(sync_log=device_syncs)
+
+    def record_event(stream, event=None):
+        ev = stream.record(event)
+        if stream is stream_b:
+            def sync():
+                waiting_b.set()
+                assert release_b.wait(timeout=5.0)
+                synced_streams.append('b')
+                stream.drain()
+            ev.synchronize = sync
+        else:
+            ev.synchronize = lambda s=stream: (synced_streams.append('a'), s.drain())
+        return ev
+
+    monkeypatch.setattr(streams, 'current_stream_and_key', lambda _dev=None: current)
+    monkeypatch.setattr(streams, 'record_stream_event', record_event)
+    fake_cupy = make_fake_cupy(stream_fn=lambda: current[0], device_cls=dev_cls)
+
+    ev = object.__new__(integer.SignedIntegerEvaluator)
+    ev._cupy = fake_cupy
+    ev.thr = SimpleNamespace(nvidia_backend=True, device_id=0)
+    ev.cloud_key = SimpleNamespace(bootstrap_key=object(), keyswitch_key=object())
+    ev.params = ev.memory_pool = None
+    ev._lut_names = ('a', 'b')
+    ev._lut_index = {'a': 0, 'b': 1}
+    ev._upload_luts(numpy.arange(16, dtype=numpy.int32).reshape(2, 8))
+    ev._get_lut_indices(('a', 'b'), 3)
+    ev._wave_width = lambda lanes: 2
+    ev.reset_stats()
+
+    stream_a.drain()
+    current = (stream_b, key_b)
+    pending_refs, calls = [], [0]
+
+    def fake_bootstrap_lut(*args, lut_indices=None, **kwargs):
+        calls[0] += 1
+        pending_refs.extend([weakref.ref(args[4]), weakref.ref(lut_indices)])
+        if partial_failure and calls[0] == 2:
+            raise RuntimeError('mid-wave failure')
+
+    monkeypatch.setattr(integer, 'bootstrap_lut', fake_bootstrap_lut)
+    monkeypatch.setattr(integer, 'lwe_stack', lambda *a, **kw: numpy.ones((2, 3)))
+    monkeypatch.setattr(integer, 'empty_ciphertext', lambda *a, **kw: numpy.ones((2, 3)))
+
+    items = [(numpy.ones(3), name) for name in ('a', 'b', 'a', 'b')]
+    if partial_failure:
+        with pytest.raises(RuntimeError, match='mid-wave failure'):
+            ev._bootstrap_wave(items, [(1, 1)] * 4)
+    else:
+        ev._bootstrap_wave(items[:2], [(1, 1)] * 2)
+
+    table_ref = weakref.ref(ev._device_lut_table)
+    idx_ref = weakref.ref(ev._lut_idx_cache[(('a', 'b'), 3)].array)
+    del ev
+    gc.collect()
+    try:
+        assert waiting_b.wait(timeout=5.0)
+        assert table_ref() is not None and idx_ref() is not None
+        assert all(ref() is not None for ref in pending_refs)
+    finally:
+        release_b.set()
+
+    memory_management._POOL_CLEANUP.drain()
+    gc.collect()
+    assert table_ref() is None and idx_ref() is None
+    assert synced_streams == ['b'] and not device_syncs
+
+
+def test_evaluator_lut_cyclic_gc_and_failure_use_device_barrier(monkeypatch, caplog):
+    violations, destroyed_log, synced_events, device_syncs = [], [], [], []
+    dev_cls = make_fake_device(sync_log=device_syncs)
+    fake_cupy = make_fake_cupy(device_cls=dev_cls)
+    monkeypatch.setattr(cupy.cuda, 'Device', dev_cls)
+
+    ev = object.__new__(integer.SignedIntegerEvaluator)
+    ev._cupy = fake_cupy
+    ev.thr = SimpleNamespace(nvidia_backend=True, device_id=0)
+    ev.cloud_key = SimpleNamespace(bootstrap_key=object(), keyswitch_key=object())
+    ev.params = ev.memory_pool = None
+    ev._lut_names = ('a',)
+    ev._lut_index = {'a': 0}
+    ev._wave_width = lambda lanes: 2
+    ev.reset_stats()
+    ev_names = iter(('lut_ready', 'lut_use'))
+    cur_stream = [SimpleNamespace(wait_event=lambda _e: None), streams.StreamKey(0, 'stream', 801)]
+    monkeypatch.setattr(streams, 'current_stream_and_key', lambda _d=None: tuple(cur_stream))
+    monkeypatch.setattr(streams, 'record_stream_event', lambda _s, event=None: _PoisonOnDelEvent(
+        next(ev_names), violations, destroyed_log, done=False, synced_log=synced_events))
+    monkeypatch.setattr(integer, 'bootstrap_lut', lambda *a, **kw: None)
+    monkeypatch.setattr(integer, 'empty_ciphertext', lambda *a, **kw: numpy.ones((1, 3)))
+    ev._upload_luts(numpy.arange(8, dtype=numpy.int32).reshape(1, 8))
+    cur_stream[1] = streams.StreamKey(0, 'stream', 802)
+    ev._bootstrap_wave([(numpy.ones(3), 'a')], [(1, 1)])
+
+    refs = [weakref.ref(ev), weakref.ref(ev._device_lut_table)]
+    ev._cycle = [ev]
+    del ev
+    gc.collect()
+    memory_management._POOL_CLEANUP.drain()
+    gc.collect()
+    assert not violations and not synced_events and device_syncs == [0]
+    assert set(destroyed_log) == {'lut_ready', 'lut_use'}
+    assert all(r() is None for r in refs)
+
+    # Recording failure quarantines and falls back to device sync without masking submission errors.
+    device_syncs.clear()
+    ev2 = object.__new__(integer.SignedIntegerEvaluator)
+    ev2._cupy = fake_cupy
+    ev2.thr = SimpleNamespace(nvidia_backend=True, device_id=0)
+    ev2.cloud_key = SimpleNamespace(bootstrap_key=object(), keyswitch_key=object())
+    ev2.params = ev2.memory_pool = None
+    ev2._lut_names = ('a',)
+    ev2._lut_index = {'a': 0}
+    monkeypatch.setattr(streams, 'record_stream_event', lambda _s, event=None: SimpleNamespace(done=True))
+    ev2._upload_luts(numpy.arange(8, dtype=numpy.int32).reshape(1, 8))
+    ev2._wave_width = lambda lanes: 2
+    ev2.reset_stats()
+    monkeypatch.setattr(streams, 'record_stream_event',
+                        lambda _s, event=None: (_ for _ in ()).throw(RuntimeError('event err')))
+    monkeypatch.setattr(integer, 'bootstrap_lut',
+                        lambda *a, **kw: (_ for _ in ()).throw(ValueError('submit err')))
+    monkeypatch.setattr(integer, 'empty_ciphertext', lambda *a, **kw: numpy.ones((1, 3)))
+    with pytest.raises(ValueError, match='submit err'):
+        ev2._bootstrap_wave([(numpy.ones(3), 'a')], [(1, 1)])
+    quarantined = ev2._lut_use_quarantined
+    table_ref2 = weakref.ref(ev2._device_lut_table)
+    del ev2
+    assert quarantined is True
+    gc.collect()
+    memory_management._POOL_CLEANUP.drain()
+    gc.collect()
+    assert device_syncs == [0] and table_ref2() is None
+
+    # Failed device sync during retirement retains arrays until clear_nvidia_caches retries.
+    fail_sync = [True]
+
+    def flakey_sync(_dev_id):
+        if fail_sync[0]:
+            raise RuntimeError('sticky sync err')
+        device_syncs.append(_dev_id)
+
+    device_syncs.clear()
+    flakey_dev = make_fake_device(on_sync=flakey_sync)
+    flakey_cupy = make_fake_cupy(device_cls=flakey_dev)
+    monkeypatch.setattr(cupy.cuda, 'Device', flakey_dev)
+    monkeypatch.setattr(streams, 'record_stream_event', lambda _s, event=None: SimpleNamespace(done=False))
+    ev3 = object.__new__(integer.SignedIntegerEvaluator)
+    ev3._cupy = flakey_cupy
+    ev3.thr = SimpleNamespace(nvidia_backend=True, device_id=0)
+    ev3._lut_names = ('a',)
+    ev3._lut_index = {'a': 0}
+    ev3._upload_luts(numpy.arange(8, dtype=numpy.int32).reshape(1, 8))
+    ev3._lut_use_quarantined = True
+    table_ref3 = weakref.ref(ev3._device_lut_table)
+    del ev3
+    gc.collect()
+    memory_management._POOL_CLEANUP.drain()
+    gc.collect()
+    alive_before = table_ref3() is not None
+    assert alive_before and memory_management._POOL_CLEANUP.retained_jobs()
+    fail_sync[0] = False
+    tgsw_api.clear_nvidia_caches(free_cupy_pool=False)
+    caplog.clear()
+    gc.collect()
+    assert table_ref3() is None and not memory_management._POOL_CLEANUP.retained_jobs()
+
+
+def test_unload_cloud_key_contracts_and_failures(monkeypatch, backend_registry):
+    import io
+    import pickle
+    from veyl_tfhe import _compact, api_low_level, gates
+
+    dropped, closed, syncs = [], [], []
+    flags = {'sync': False, 'drop': False, 'close': False}
+
+    def make_backend(_params, device_id=0):
+        backend = new_backend(device_id=device_id)
+        orig_close = backend.close
+
+        def drop(ptr):
+            if flags['drop']:
+                raise MemoryError('drop boom')
+            dropped.append(ptr)
+
+        def close():
+            if flags['close']:
+                raise RuntimeError('close boom')
+            closed.append(backend)
+            orig_close()
+
+        backend.drop_key_graphs = drop
+        backend.close = close
+        backend.diagnostics = lambda: {
+            'workspace_cache_groups': 0, 'workspace_cache_bytes': 0,
+            'graph_count': 0, 'graph_capture_failures': 0}
+        return backend
+
+    monkeypatch.setattr(tgsw_api, 'NvidiaTGswNTT', make_backend)
+    params = api_low_level.VeylParameters(
+        security_profile=None, tlwe_polynomial_degree=16, lwe_dimension=8,
+        bootstrap_decomp_length=2, bootstrap_log2_base=8, keyswitch_decomp_length=2)
+
+    class StorageStub:
+        def __init__(self, ptr, dev_id=0):
+            self.data = SimpleNamespace(ptr=ptr)
+            self.device = SimpleNamespace(id=dev_id)
+
+    def make_key(ptr, dev_id=0):
+        tg = object.__new__(tgsw.NvidiaTransformedTGswSampleArray)
+        tg.params = params.tgsw_params
+        tg.storage = StorageStub(ptr, dev_id)
+        ks = lwe.LweKeyswitchKey(lwe.LweSampleArray(
+            params.in_out_params, array((16, 2, 8)), array((16, 2)), array((16, 2), numpy.float32)))
+        return api_high_level.VeylCloudKey(params, bootstrap.BootstrapKey(params.in_out_params, tg), ks)
+
+    def make_ctx(dev_id=0):
+        ctx = object.__new__(api_high_level.Context)
+
+        def sync():
+            syncs.append(ctx._close_lock.locked())
+            if flags['sync']:
+                raise RuntimeError('sync boom')
+
+        ctx.__dict__.update(
+            thread=SimpleNamespace(
+                nvidia_backend=True, device_id=dev_id, synchronize=sync,
+                close=lambda: None, array=array, to_device=lambda x: array(numpy.shape(x))),
+            _owns_thread=False, _close_lock=Lock(), _nvidia_backend_tokens=set(), _closed=False,
+            _is_finalizing=sys.is_finalizing, _finalize_nvidia_tgsw_backend=tgsw_api.finalize_nvidia_tgsw_backend,
+            memory_pool=SimpleNamespace(clear=lambda: (_ for _ in ()).throw(AssertionError('pool trimmed'))))
+        return ctx
+
+    ctx0, ctx_other, ctx_dev1 = make_ctx(0), make_ctx(0), make_ctx(1)
+    ck1, ck2 = make_key(0x1000, 0), make_key(0x2000, 0)
+    ctx0._retain_nvidia_backend(ck1)
+    ctx0._retain_nvidia_backend(ck2)
+
+    # Validation: wrong type, CPU context, wrong owner, mismatched device, shared/aliased key.
+    with pytest.raises(TypeError, match='VeylCloudKey'):
+        ctx0.unload_cloud_key(object())
+    with api_high_level.Context(api='CPU') as cpu_ctx, pytest.raises(ValueError, match='NVIDIA GPU'):
+        cpu_ctx.unload_cloud_key(ck1)
+    with pytest.raises(ValueError, match='not owned'):
+        ctx_other.unload_cloud_key(ck1)
+    with pytest.raises(ValueError, match='CUDA device 0.*context device 1'):
+        ctx_dev1.make_virtual_machine(ck1)
+    assert not ctx_dev1._nvidia_backend_tokens
+    assert tgsw_api._NVIDIA_KEY_REFS[((params.tgsw_params, 0), 0x1000)] == 1
+
+    ctx_other._retain_nvidia_backend(make_key(0x1000, 0))
+    with pytest.raises(RuntimeError, match='another context'):
+        ctx0.unload_cloud_key(ck1)
+    ctx_other.memory_pool = None
+    ctx_other.close()
+
+    # Sync failure runs outside locks and preserves the key and backend token.
+    flags['sync'] = True
+    with pytest.raises(RuntimeError, match='sync boom'):
+        ctx0.unload_cloud_key(ck1)
+    assert syncs == [False] and ck1.bootstrap_key is not None and len(ctx0._nvidia_backend_tokens) == 2
+    flags['sync'] = False
+
+    # Failed drop_key_graphs on a shared backend retains old storage until explicit clear.
+    vm1 = ctx0.make_virtual_machine(ck1)
+    ev1 = object.__new__(integer.SignedIntegerEvaluator)
+    ev1.__dict__.update(
+        _context=ctx0, thr=ctx0.thread, cloud_key=ck1, params=params,
+        signed_radius=0.125, max_gain=9, memory_pool=None)
+    batch1 = ev1.batch()
+    rec = batch1.trivial_constant([True], (1,))
+    storage_ref = weakref.ref(ck1.bootstrap_key.tgsw.storage)
+
+    flags['drop'] = True
+    with pytest.raises(MemoryError, match='drop boom'):
+        ctx0.unload_cloud_key(ck1)
+    gc.collect()
+    alive_after_fail = storage_ref() is not None
+    assert alive_after_fail and not dropped and tgsw_api._BACKEND_CLEANUP.retained_jobs()
+
+    flags['drop'] = False
+    tgsw_api.clear_nvidia_caches(free_cupy_pool=False)
+    gc.collect()
+    assert dropped == [0x1000] and not closed
+    assert not tgsw_api._BACKEND_CLEANUP.retained_jobs() and storage_ref() is None
+
+    # Repeated unload on owning context is a no-op; foreign context errors.
+    ctx0.unload_cloud_key(ck1)
+    assert len(syncs) == 2
+    with pytest.raises(ValueError, match='not owned'):
+        make_ctx(0).unload_cloud_key(ck1)
+
+    # Unloaded key is rejected across properties, dump, VM, evaluator, batch, multibit, and gates.
+    ct = lwe.LweSampleArray.empty(ctx0.thread, params.in_out_params, (1, 2))
+    ba = integer.BitArray(ct, integer.Encoding.SIGNED, l1_norm=1, bit_width=2)
+    for call in (
+        lambda: ck1.bootstrap_key,
+        lambda: ck1.keyswitch_key,
+        lambda: ck1.dump(io.BytesIO()),
+        lambda: ctx0.make_virtual_machine(ck1),
+        lambda: vm1.gate_nand(ct, ct),
+        lambda: ev1.batch(),
+        lambda: ev1.unpack_bits(ba),
+        lambda: batch1.run(rec),
+        lambda: gates.gate_nand(ctx0.thread, ck1, ct, ct, ct),
+        lambda: gates.gate_not(ctx0.thread, ck1, ct, ct),
+        lambda: gates.gate_copy(ctx0.thread, ck1, ct, ct),
+        lambda: gates.gate_constant(ctx0.thread, ck1, ct, True),
+        lambda: multibit.MultibitEvaluator(ctx0.thread, ck1, '2_2'),
+    ):
+        with pytest.raises(RuntimeError, match='Cloud key has been unloaded'):
+            call()
+
+    # Failed last-owner backend close retains job and leaves key unloaded.
+    flags['close'] = True
+    with pytest.raises(RuntimeError, match='close boom'):
+        ctx0.unload_cloud_key(ck2)
+    assert tgsw_api._BACKEND_CLEANUP.retained_jobs()
+    with pytest.raises(RuntimeError, match='Cloud key has been unloaded'):
+        _ = ck2.bootstrap_key
+    ctx0.unload_cloud_key(ck2)
+    ctx0.memory_pool = None
+    ctx0.close()
+    ctx_dev1.memory_pool = None
+    ctx_dev1.close()
+    with pytest.raises(RuntimeError, match='Context is closed'):
+        ctx0.unload_cloud_key(ck2)
+
+    # Legacy 0.8.0 pickle state ('bootstrap_key') and current state preserve DeferredSwitch lazily.
+    deferred = _compact.DeferredSwitch((8, 0.0, 1.0), (16, 2), b'\x00' * 160)
+    legacy = object.__new__(api_high_level.VeylCloudKey)
+    legacy.__dict__.update(params=params, bootstrap_key='legacy_bk', _keyswitch_key=deferred)
+    restored_old = pickle.loads(pickle.dumps(legacy))
+    assert restored_old.bootstrap_key == 'legacy_bk'
+    assert isinstance(restored_old._keyswitch_key, _compact.DeferredSwitch)
+    current = api_high_level.VeylCloudKey(params, 'current_bk', deferred)
+    restored_cur = pickle.loads(pickle.dumps(current))
+    assert restored_cur.bootstrap_key == 'current_bk'
+    assert isinstance(restored_cur._keyswitch_key, _compact.DeferredSwitch)

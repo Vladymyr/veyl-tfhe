@@ -112,6 +112,7 @@ def with_context(
         ctx: veyl_tfhe.Context, cloud_key: veyl_tfhe.VeylCloudKey, x: integer.BitArray) -> None:
     ev = ctx.make_integer_evaluator(cloud_key)
     print(ctx.load_integer(integer.add(ev, x, x).dumps()))
+    ctx.unload_cloud_key(cloud_key)
 
 
 def compact_files(ctx: veyl_tfhe.Context) -> None:

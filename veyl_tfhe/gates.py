@@ -18,7 +18,7 @@ from .lwe import (
     lwe_negate,
     lwe_copy,
     )
-from .api_low_level import VeylCloudKey, bool_to_t32, _plaintext_bits
+from .api_low_level import VeylCloudKey, _check_cloud_key_loaded, bool_to_t32, _plaintext_bits
 from .memory_management import GPUMemoryPool
 from .bootstrap import _direct_fused_gate_enabled, bootstrap, bootstrap_fused_gate
 from .nvidia.profiling import stage as _profile_stage
@@ -178,6 +178,7 @@ def gate_not(
     :param result: an empty ciphertext where the result will be stored.
     :param a: the source ciphertext.
     """
+    _check_cloud_key_loaded(cloud_key)
     _check_lwe_params(cloud_key.params.in_out_params, result, a)
     check_shape(result, a)
     lwe_negate(thr, result, a)
@@ -198,6 +199,7 @@ def gate_copy(
     :param result: an empty ciphertext where the result will be stored.
     :param a: the source ciphertext.
     """
+    _check_cloud_key_loaded(cloud_key)
     _check_lwe_params(cloud_key.params.in_out_params, result, a)
     check_shape(result, a)
     lwe_copy(thr, result, a)
@@ -234,6 +236,7 @@ def _constant_phases(vals):
 
 
 def _fill_constant(thr, cloud_key, result, vals):
+    _check_cloud_key_loaded(cloud_key)
     _check_lwe_params(cloud_key.params.in_out_params, result)
     if vals.ndim > len(result.shape) or vals.shape != result.shape[len(result.shape) - vals.ndim:]:
         _reject_shape(vals.shape, result)

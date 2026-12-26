@@ -120,7 +120,9 @@ calls scope allocations and launches to their owning device and restore the
 caller's current device on exit. When passing keys or ciphertexts between
 streams, order the producer and consumer with a CUDA event or stream
 synchronization. veyl-tfhe tracks pooled operands through submission, including copies,
-gathers and integer stacks. Keep keys, integer evaluators, unpooled inputs and owners of raw CuPy
+gathers and integer stacks. Integer evaluators retire their device LUTs and cached
+index arrays behind consumer-stream completion events, including after partial
+submission failures. Keep keys, unpooled inputs and owners of raw CuPy
 arrays used outside veyl-tfhe alive until their last consumer finishes. Pooled operands retire behind completion events, and idle per-stream pool buckets and slabs are reclaimed
 once their completion events finish under the pool's retained stream and byte
 caps.
@@ -158,17 +160,24 @@ more memory than the retention budget.
 
 ### Several customers and full GPU memory
 
-A context keeps the backend of each key until it closes. Use one context per
-customer, so that one key can be released while the others stay in use:
+To release one cloud key while keeping a context open for others, stop other
+threads from using it and call `ctx.unload_cloud_key(cloud_key)`. The key must
+be held only by `ctx`. The call synchronizes `ctx.thread`, drops its cached
+graphs (closing the backend on the last key), and marks it unloaded so later
+public uses raise `RuntimeError`. Independent ciphertexts remain usable; shallow
+key copies and saved raw arrays retain storage until dropped. It does not trim
+CuPy's pool or `ctx.memory_pool`; CuPy reuses freed blocks here, and
+`cupy.get_default_memory_pool().free_all_blocks()` returns free blocks to the
+device once no references remain.
+
+Or use one context per customer:
 
 1. Stop new submissions with this key and call `ctx.thread.synchronize()`.
 2. Close the context.
 3. Delete every reference to its keys, virtual machines, evaluators and ciphertexts.
 
-CuPy can then use the memory for new arrays. To return it to the device for other
-processes, also call `cupy.get_default_memory_pool().free_all_blocks()`. An
-`integer-128` key takes about 272 MiB. Its memory stays in use while a reference
-to the key exists, also after the context closes.
+An `integer-128` key takes about 272 MiB. Its memory stays in use while a
+reference to its arrays exists, also after the context closes.
 
 When an allocation finds no free GPU memory, the call raises `MemoryError`.
 CuPy's `OutOfMemoryError` is a subclass. Keys that are already loaded stay

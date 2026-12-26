@@ -55,7 +55,9 @@ from .streams import (
     device_context,
     event_status,
     record_stream_event,
+    record_use_event,
     stream_key_for,
+    wait_events_or_flag_barrier,
     )
 
 from ..tgsw import TGswParams
@@ -5038,18 +5040,15 @@ class NvidiaTGswNTT:
             events = getattr(self, '_table_use_events', None)
             if events is None:
                 self._table_use_events = events = {}
-            if stream is None:
-                stream = cupy.cuda.get_current_stream()
-            owner = self._current_stream_key()
             try:
-                events[owner] = record_stream_event(stream, event=events.get(owner))
+                if stream is None:
+                    stream = cupy.cuda.get_current_stream()
+                owner = self._current_stream_key()
+                if record_use_event(events, owner, stream, record=record_stream_event):
+                    self._table_use_quarantined = True
             except Exception:
                 self._table_use_quarantined = True
                 raise
-            if len(events) > 8:
-                for key, event in tuple(events.items()):
-                    if key != owner and event_status(event) == 'done':
-                        del events[key]
 
     def _reap_retired_workspaces(self):
         retired = getattr(self, '_retired_workspaces', None)
@@ -5250,16 +5249,7 @@ class NvidiaTGswNTT:
 
         # Keep every resource attached until completion is established. A failed
         # wait leaves a closed backend whose teardown can be retried.
-        for event in pending_events:
-            status = event_status(event)
-            if status == 'pending':
-                try:
-                    event.synchronize()
-                except Exception:
-                    needs_device_sync = True
-            elif status == 'failed':
-                needs_device_sync = True
-        if needs_device_sync:
+        if wait_events_or_flag_barrier(pending_events) or needs_device_sync:
             cupy.cuda.Device().synchronize()
 
         with self._workspace_lock:

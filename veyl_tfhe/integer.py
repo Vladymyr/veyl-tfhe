@@ -27,14 +27,17 @@ the configured noise budget before bootstrapping.
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import lru_cache
 import io
+import logging
+import sys
 import threading
 from typing import Any, Callable, Literal, Protocol, Sequence, Union, overload
 from typing import cast as typing_cast
+import weakref
 
 import math
 import operator
@@ -45,8 +48,8 @@ from numpy.typing import NDArray
 from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, dump_object, load_object
 from ._typing import Bits, Integers, ReadableFile, Thread, WritableFile
 from .api_low_level import (
-    VeylCloudKey, VeylParameters, VeylSecretKey, _check_context_open, _plaintext_bits,
-    _validate_plaintext, empty_ciphertext)
+    VeylCloudKey, VeylParameters, VeylSecretKey, _check_cloud_key_loaded,
+    _check_context_open, _plaintext_bits, _validate_plaintext, empty_ciphertext)
 from .bootstrap import bootstrap_lut
 from .cpu_client import CpuThread
 from .cuda_env import thread_device as _thread_device
@@ -69,7 +72,7 @@ from .lwe import (
     lwe_sub_to,
     stack as lwe_stack,
     )
-from .memory_management import GPUMemoryPool
+from .memory_management import _POOL_CLEANUP, GPUMemoryPool
 from .numeric_functions import Torus32, phase_to_t32
 from .random_numbers import DeterministicRNG, SecureRNG
 
@@ -889,10 +892,15 @@ class _LutCacheEntry:
         self.ready_event = ready_event
 
 
+_LUT_LOGGER = logging.getLogger(__name__)
+
+
 class _EvaluatorLuts(_EvaluatorStats):
     """Immutable device LUTs shared by all submission streams of one evaluator."""
 
     _lut_idx_bytes = 0
+    _lut_has_device_arrays = False
+    _lut_retired = False
 
     def _wave_width(self, lanes):
         """Return the number of bootstraps with ``lanes`` lanes that fit in one submission."""
@@ -908,7 +916,7 @@ class _EvaluatorLuts(_EvaluatorStats):
         lanes = math.prod(shape)
         width = self._wave_width(lanes)
         results = []
-        with _thread_device(self.thr):
+        with _thread_device(self.thr), self._track_lut_use():
             self._ensure_lut_ready(getattr(self, '_lut_table_entry', None))
             for start in range(0, len(items), width):
                 group = items[start:start + width]
@@ -936,13 +944,105 @@ class _EvaluatorLuts(_EvaluatorStats):
             getattr(self.thr, 'device_id', None)
             if getattr(self.thr, 'nvidia_backend', False) else None)
 
+    def _is_device_array(self, array):
+        ndarray_type = getattr(getattr(self, '_cupy', None), 'ndarray', None)
+        return ndarray_type is not None and isinstance(array, ndarray_type)
+
     def _lut_record_ready(self, device_array):
-        ndarray_type = getattr(self._cupy, 'ndarray', None)
-        if ndarray_type is None or not isinstance(device_array, ndarray_type):
+        if not self._is_device_array(device_array):
             return None, None
         from .nvidia.streams import current_stream_and_key, record_stream_event
         stream, writer_key = current_stream_and_key(self._lut_device_id())
         return writer_key, record_stream_event(stream)
+
+    def _record_lut_use(self):
+        from .nvidia.streams import current_stream_and_key, record_use_event
+        try:
+            stream, owner = current_stream_and_key(self._lut_device_id())
+            with self._lut_lock:
+                if record_use_event(self._lut_use_events, owner, stream):
+                    self._lut_use_quarantined = True
+        except Exception:
+            with self._lut_lock:
+                self._lut_use_quarantined = True
+            raise
+
+    @contextmanager
+    def _track_lut_use(self):
+        if not self._lut_has_device_arrays:
+            yield
+            return
+        failed = False
+        try:
+            yield
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            try:
+                self._record_lut_use()
+            except Exception as exc:
+                if failed:
+                    _LUT_LOGGER.warning(
+                        "Failed to record evaluator LUT use after submission error; "
+                        "retaining LUT arrays until device synchronization: %s",
+                        str(exc))
+                else:
+                    raise
+            except BaseException:
+                with self._lut_lock:
+                    self._lut_use_quarantined = True
+                raise
+
+    def _retire_luts(self):
+        # Cyclic GC clears _lut_self_ref and may already have finalized CuPy Event
+        # handles; skip event queries and use a device barrier there.
+        with self._lut_lock:
+            if self._lut_retired:
+                return
+            needs_device_sync = (
+                (self._lut_self_ref is not None and self._lut_self_ref() is None)
+                or self._lut_use_quarantined)
+            if needs_device_sync:
+                pending_events = ()
+            else:
+                pending_events = list(self._lut_use_events.values())
+                for entry in (getattr(self, '_lut_table_entry', None), *self._lut_idx_cache.values()):
+                    if isinstance(entry, _LutCacheEntry) and entry.ready_event is not None:
+                        pending_events.append(entry.ready_event)
+                entry = None
+
+        if pending_events or needs_device_sync:
+            from .nvidia.streams import device_context, wait_events_or_flag_barrier
+            dev_id = self._device_id
+            on_nvidia = getattr(self.thr, 'nvidia_backend', False)
+            dev_cls = getattr(getattr(getattr(self, '_cupy', None), 'cuda', None), 'Device', None)
+            if dev_cls is None and on_nvidia:
+                import cupy
+                dev_cls = cupy.cuda.Device
+            scope = device_context(dev_id) if dev_id is not None and on_nvidia else nullcontext()
+            with scope:
+                if (wait_events_or_flag_barrier(pending_events) or needs_device_sync) and dev_cls is not None:
+                    with (dev_cls() if dev_id is None else dev_cls(dev_id)) as dev:
+                        dev.synchronize()
+
+        with self._lut_lock:
+            self._device_lut_table = self._device_luts = self._lut_table_entry = None
+            self._lut_idx_cache.clear()
+            self._lut_use_events.clear()
+            self._lut_idx_bytes = 0
+            self._lut_use_quarantined = False
+            self._lut_retired = True
+
+    def __del__(self):
+        try:
+            if (getattr(self, '_lut_is_finalizing', None) is not None and self._lut_is_finalizing()
+                    or (sys is not None and sys.is_finalizing())):
+                return
+            if self._lut_has_device_arrays and not self._lut_retired:
+                _POOL_CLEANUP.submit(self._retire_luts)
+        except Exception:
+            pass
 
     def _ensure_lut_ready(self, entry):
         if entry is None:
@@ -964,9 +1064,23 @@ class _EvaluatorLuts(_EvaluatorStats):
     def _upload_luts(self, table):
         self._lut_lock = threading.Lock()
         self._lut_idx_cache = {}
+        self._lut_use_events = {}
+        self._lut_use_quarantined = False
+        self._lut_retired = False
+        self._lut_has_device_arrays = False
+        self._lut_self_ref = weakref.ref(self)
+        self._lut_is_finalizing = sys.is_finalizing
+        self._device_id = self._lut_device_id()
         with _thread_device(self.thr):
             self._device_lut_table = self._cupy.asarray(table, dtype=self._cupy.int32)
-            writer_key, ready_event = self._lut_record_ready(self._device_lut_table)
+            if self._is_device_array(self._device_lut_table):
+                self._lut_has_device_arrays = True
+                _POOL_CLEANUP.start()
+            try:
+                writer_key, ready_event = self._lut_record_ready(self._device_lut_table)
+            except Exception:
+                self._lut_use_quarantined = True
+                raise
             self._lut_table_entry = _LutCacheEntry(
                 self._device_lut_table, writer_key, ready_event)
             self._device_luts = {
@@ -1022,6 +1136,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
             allow_unaudited_params: bool = False):
         if not allow_unaudited_params:
             _check_integer_params(cloud_key.params)
+        _check_cloud_key_loaded(cloud_key)
         import cupy
 
         self.thr = thr
@@ -1052,6 +1167,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
 
     def _check_open(self):
         _check_context_open(self._context, self.thr)
+        _check_cloud_key_loaded(getattr(self, 'cloud_key', None))
 
     def _rotation_widths(self):
         return _planner().rotation_widths(
@@ -1074,6 +1190,7 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
         """Return the bits of integers, the lowest bit first."""
+        self._check_open()
         if getattr(arr, '_is_decrypt_only', False):
             raise TypeError(f"{type(arr).__name__} is decrypt-only and cannot be unpacked")
         if arr.bit_width is None:

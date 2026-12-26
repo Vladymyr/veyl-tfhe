@@ -200,3 +200,39 @@ def event_status(event) -> str:
         return 'done' if bool(event.done) else 'pending'
     except Exception:
         return 'failed'
+
+
+def record_use_event(events, owner, stream, *, record=None, max_entries: int = 8) -> bool:
+    """Record a completion event for ``owner`` on ``stream`` and prune finished peers.
+
+    Returns ``True`` when any pruned peer event failed so the caller can quarantine.
+    """
+    record_fn = record_stream_event if record is None else record
+    events[owner] = record_fn(stream, event=events.get(owner))
+    saw_failed = False
+    if len(events) > max_entries:
+        for key, event in tuple(events.items()):
+            if key == owner:
+                continue
+            status = event_status(event)
+            if status == 'done':
+                del events[key]
+            elif status == 'failed':
+                del events[key]
+                saw_failed = True
+    return saw_failed
+
+
+def wait_events_or_flag_barrier(events) -> bool:
+    """Synchronize pending events; return ``True`` if any failed and a barrier is needed."""
+    needs_barrier = False
+    for event in events:
+        status = event_status(event)
+        if status == 'pending':
+            try:
+                event.synchronize()
+            except Exception:
+                needs_barrier = True
+        elif status == 'failed':
+            needs_barrier = True
+    return needs_barrier

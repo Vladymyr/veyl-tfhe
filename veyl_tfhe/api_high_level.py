@@ -2,6 +2,7 @@ import sys
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any, Iterable, Literal, Sequence, overload
+import weakref
 
 import numpy
 from numpy.typing import NDArray
@@ -15,8 +16,8 @@ from .lwe import (
     DecryptOnlyCiphertext, DecryptOnlyInteger, LweSampleArray,
     _Ciphertext, _DecryptOnly, _Transport)
 from .api_low_level import (
-    VeylParameters, VeylSecretKey, VeylCloudKey, _check_context_open,
-    _require_key, encrypt, decrypt, empty_ciphertext)
+    VeylParameters, VeylSecretKey, VeylCloudKey, _check_cloud_key_loaded,
+    _check_context_open, _require_key, encrypt, decrypt, empty_ciphertext)
 from . import _compact, gates, integer, lwe
 from .nvidia.planner import CudaFullStackPlan
 from .random_numbers import DeterministicRNG, SecureRNG
@@ -295,6 +296,87 @@ class Context:
             raise ValueError(
                 "Circuits can only be evaluated on an NVIDIA GPU; api='CPU' creates keys, "
                 "encrypts and decrypts")
+
+    def _cloud_key_token(self, cloud_key, *, require_nvidia=False):
+        from .tgsw import is_nvidia_transformed_sample_array
+        tgsw = getattr(cloud_key.bootstrap_key, 'tgsw', None)
+        _check_transformed(tgsw)
+        if not is_nvidia_transformed_sample_array(tgsw):
+            if require_nvidia:
+                raise ValueError("Cloud key does not have NVIDIA GPU storage")
+            return None
+        storage = tgsw.storage
+        storage_device = getattr(getattr(storage, 'device', None), 'id', None)
+        thread_device = int(self.thread.device_id)
+        if storage_device is not None and int(storage_device) != thread_device:
+            raise ValueError(
+                f"Cloud key is on CUDA device {int(storage_device)}, "
+                f"not context device {thread_device}")
+        return ((tgsw.params, thread_device), int(storage.data.ptr))
+
+    def unload_cloud_key(self, cloud_key: VeylCloudKey) -> None:
+        """
+        Free the GPU memory of one cloud key while keeping this context open for other keys.
+
+        The key must be held exclusively by this context, and the caller must ensure that no
+        other thread uses the key during this call. Waits for queued GPU work on this
+        context's device, drops cached CUDA graphs and backend ownership for the key, and
+        marks it unloaded. Calling this again on the same context for an already-unloaded key
+        is a no-op. Independent ciphertexts remain usable; shallow key copies or references
+        to raw key components saved earlier retain their storage and are the caller's
+        responsibility.
+
+        Does not trim CuPy's memory pool or ``memory_pool``; CuPy reuses freed blocks in this
+        process, and ``cupy.get_default_memory_pool().free_all_blocks()`` returns free blocks
+        to the device for other processes.
+        """
+        self._check_open()
+        if not isinstance(cloud_key, VeylCloudKey):
+            raise TypeError(f"Expected a VeylCloudKey, got {type(cloud_key).__name__}")
+        if not getattr(self.thread, 'nvidia_backend', False):
+            raise ValueError("unload_cloud_key() requires an NVIDIA GPU context")
+        if cloud_key._unloaded:
+            if cloud_key._unloaded_by is not None and cloud_key._unloaded_by() is self:
+                return
+            raise ValueError("Cloud key is not owned by this context")
+
+        from . import tgsw as tgsw_api
+
+        bk = cloud_key._bootstrap_key
+        token_key = self._cloud_key_token(cloud_key, require_nvidia=True)
+        for attempt in range(2):
+            with self._close_lock, tgsw_api._NVIDIA_BACKEND_LOCK:
+                self._check_open()
+                token = next((t for t in self._nvidia_backend_tokens if t == token_key), None)
+                key_refs = 0 if token is None else tgsw_api._NVIDIA_KEY_REFS.get(token, 0)
+                if key_refs == 0:
+                    raise ValueError("Cloud key is not owned by this context")
+                if key_refs == 1:
+                    break
+                if attempt or not tgsw_api._DEFERRED_BACKEND_RELEASES:
+                    raise RuntimeError("Cloud key is still held by another context")
+            tgsw_api._BACKEND_CLEANUP.drain()
+
+        with _thread_device(self.thread):
+            self.thread.synchronize()
+
+        with self._close_lock:
+            self._nvidia_backend_tokens.discard(token)
+            jobs = _take_backend_cleanup({token})
+        if jobs:
+            keep = [bk]
+            def run_cleanup(job=jobs[0], keep=keep):
+                job()
+                keep.clear()
+            run_cleanup._device_id = int(self.thread.device_id)
+            jobs = [run_cleanup]
+        bk = None
+        try:
+            _run_cleanup_jobs(jobs)
+        finally:
+            cloud_key._unloaded = True
+            cloud_key._unloaded_by = weakref.ref(self)
+            cloud_key._bootstrap_key = cloud_key._keyswitch_key = None
 
     def close(self) -> None:
         """
@@ -606,20 +688,16 @@ class Context:
     def _retain_nvidia_backend(self, cloud_key):
         if not getattr(self.thread, 'nvidia_backend', False):
             return
-        from .tgsw import (
-            is_nvidia_transformed_sample_array,
-            retain_nvidia_tgsw_backend,
-            )
-        tgsw = cloud_key.bootstrap_key.tgsw
-        _check_transformed(tgsw)
-        if not is_nvidia_transformed_sample_array(tgsw):
+        from .tgsw import retain_nvidia_tgsw_backend
+        token = self._cloud_key_token(cloud_key)
+        if token is None:
             return
+        (params, device_id), key_ptr = token
         with self._close_lock:
             self._check_open()
-            token = ((tgsw.params, self.thread.device_id), int(tgsw.storage.data.ptr))
             if token not in self._nvidia_backend_tokens:
                 self._nvidia_backend_tokens.add(retain_nvidia_tgsw_backend(
-                    tgsw.params, self.thread.device_id, int(tgsw.storage.data.ptr)))
+                    params, device_id, key_ptr))
 
     def load_ciphertext(self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> LweSampleArray:
         """
@@ -816,6 +894,7 @@ class VirtualMachine:
             memory_pool: GPUMemoryPool | None = None):
         "__init__()"
 
+        _check_cloud_key_loaded(cloud_key)
         self.thread = thread
         self.params = cloud_key.params
         self.cloud_key = cloud_key
@@ -825,6 +904,7 @@ class VirtualMachine:
 
     def _check_open(self):
         _check_context_open(self._context, self.thread)
+        _check_cloud_key_loaded(self.cloud_key)
 
     def empty_ciphertext(self, shape: tuple[int, ...]) -> LweSampleArray:
         """

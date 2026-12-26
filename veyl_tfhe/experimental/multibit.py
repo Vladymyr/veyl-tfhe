@@ -10,13 +10,15 @@ Research-only module (NOT part of the stable public API). Implements:
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 import math
 from typing import Callable, Sequence
 
 import numpy
 
-from ..api_low_level import VeylParameters, VeylSecretKey, VeylCloudKey, empty_ciphertext
+from ..api_low_level import (
+    VeylParameters, VeylSecretKey, VeylCloudKey, _check_cloud_key_loaded, empty_ciphertext)
 from ..bootstrap import bootstrap_lut
 from ..cuda_env import thread_device as _thread_device
 from ..integer import _EvaluatorLuts, _EvaluatorStats, split_uint_to_bits
@@ -824,6 +826,7 @@ class MultibitEvaluator(_EvaluatorLuts):
             memory_pool=None):
         import cupy
 
+        _check_cloud_key_loaded(cloud_key)
         self.thr = thr
         self.cloud_key = cloud_key
         self.params = cloud_key.params
@@ -876,6 +879,7 @@ class MultibitEvaluator(_EvaluatorLuts):
             dest: LweSampleArray | None = None,
             no_keyswitch: bool = False) -> LweSampleArray:
         """Run a single batched programmable bootstrap with a named or custom LUT polynomial."""
+        _check_cloud_key_loaded(getattr(self, 'cloud_key', None))
         label = lut if isinstance(lut, str) else 'custom'
         l1 = self._check_l1_budget(ciphertext, label)
         with _thread_device(self.thr):
@@ -884,14 +888,16 @@ class MultibitEvaluator(_EvaluatorLuts):
                     self.params.tgsw_params.tlwe_params.extracted_lweparams
                     if no_keyswitch else self.params.in_out_params)
                 dest = LweSampleArray.empty(self.thr, out_params, ciphertext.shape, memory_pool=self.memory_pool)
-            if isinstance(lut, str):
-                self._ensure_lut_ready(getattr(self, '_lut_table_entry', None))
-                tv = self._device_luts[lut]
-            else:
-                tv = self._cupy.asarray(lut, dtype=self._cupy.int32)
-            bootstrap_lut(
-                self.thr, dest, self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key,
-                tv, ciphertext, no_keyswitch=no_keyswitch, memory_pool=self.memory_pool)
+            named = isinstance(lut, str)
+            with self._track_lut_use() if named else nullcontext():
+                if named:
+                    self._ensure_lut_ready(getattr(self, '_lut_table_entry', None))
+                    tv = self._device_luts[lut]
+                else:
+                    tv = self._cupy.asarray(lut, dtype=self._cupy.int32)
+                bootstrap_lut(
+                    self.thr, dest, self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key,
+                    tv, ciphertext, no_keyswitch=no_keyswitch, memory_pool=self.memory_pool)
         self._set_written_l1(dest)
         self._record_wave(1, [(l1,)])
         return dest

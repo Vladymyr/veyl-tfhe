@@ -220,7 +220,13 @@ def _describe(params):
     return f"lwe_dimension={params.in_out_params.size}, polynomial_degree={degree}"
 
 
+def _check_cloud_key_loaded(cloud_key):
+    if isinstance(cloud_key, VeylCloudKey):
+        cloud_key._check_loaded()
+
+
 def _require_key(key, attribute, expected):
+    _check_cloud_key_loaded(key)
     if not hasattr(key, attribute):
         raise TypeError(f"Expected a {expected}, got {type(key).__name__}")
 
@@ -316,16 +322,33 @@ class VeylCloudKey:
             A :py:class:`~veyl_tfhe.VeylParameters` object.
     """
 
+    _unloaded = False
+    _unloaded_by = None
+
     def __init__(
             self, params: VeylParameters,
             bootstrap_key: BootstrapKey, keyswitch_key: LweKeyswitchKey):
         """__init__()""" # hide the signature from Sphinx
         self.params = params
-        self.bootstrap_key = bootstrap_key
-        self.keyswitch_key = keyswitch_key
+        self._bootstrap_key = bootstrap_key
+        self._keyswitch_key = keyswitch_key
+
+    def _check_loaded(self) -> None:
+        if self._unloaded:
+            raise RuntimeError("Cloud key has been unloaded")
+
+    @property
+    def bootstrap_key(self) -> BootstrapKey:
+        self._check_loaded()
+        return self._bootstrap_key
+
+    @bootstrap_key.setter
+    def bootstrap_key(self, value: BootstrapKey) -> None:
+        self._bootstrap_key = value
 
     @property
     def keyswitch_key(self) -> LweKeyswitchKey:
+        self._check_loaded()
         from ._compact import DeferredSwitch
         key = self._keyswitch_key
         if isinstance(key, DeferredSwitch):
@@ -338,6 +361,16 @@ class VeylCloudKey:
     @keyswitch_key.setter
     def keyswitch_key(self, value: LweKeyswitchKey) -> None:
         self._keyswitch_key = value
+
+    def __getstate__(self):
+        self._check_loaded()
+        return self.__dict__
+
+    def __setstate__(self, state):
+        if 'bootstrap_key' in state and '_bootstrap_key' not in state:
+            state = dict(state)
+            state['_bootstrap_key'] = state.pop('bootstrap_key')
+        self.__dict__.update(state)
 
     def __repr__(self):
         return f"VeylCloudKey({_describe(self.params)})"
@@ -369,6 +402,7 @@ class VeylCloudKey:
         """
         Serialize into the given ``file_obj``, a writeable file-like object.
         """
+        self._check_loaded()
         dump_object(self.params, file_obj)
         self.bootstrap_key.dump(file_obj)
         self.keyswitch_key.dump(file_obj)

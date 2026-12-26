@@ -369,3 +369,68 @@ def test_materialized_lut_indexes_single_vector(monkeypatch):
         bootstrap_lut(ctx.thread, dest, cloud.bootstrap_key, cloud.keyswitch_key,
                       vector, x, lut_indices=numpy.zeros(bits.shape, numpy.int32))
         numpy.testing.assert_array_equal(ctx.decrypt(secret, dest), bits)
+
+
+def test_cuda_unload_cloud_key_streams_and_graphs(monkeypatch):
+    from veyl_tfhe import integer
+
+    monkeypatch.setenv('VEYL_NVIDIA_COOP_2048', '0')
+    veyl_tfhe.clear_nvidia_caches(free_cupy_pool=True)
+    pool = cupy.get_default_memory_pool()
+    with veyl_tfhe.Context(api='NVIDIA', enable_memory_pool=True) as ctx:
+        sk_res, ck_res = ctx.make_key_pair(security_profile='integer-128')
+        vm_res = ctx.make_virtual_machine(ck_res)
+        xr = ctx.encrypt(sk_res, numpy.array([True, False]))
+        yr = ctx.encrypt(sk_res, numpy.array([True, True]))
+        s1 = cupy.cuda.Stream(non_blocking=True)
+        s2 = cupy.cuda.Stream(non_blocking=True)
+        with s2:
+            out_res_warm = vm_res.gate_nand(xr, yr)
+        ctx.thread.synchronize()
+        numpy.testing.assert_array_equal(ctx.decrypt(sk_res, out_res_warm), [False, True])
+        graphs_res = veyl_tfhe.nvidia_cache_diagnostics()['graph_count']
+
+        sk1, ck1 = ctx.make_key_pair(security_profile='integer-128')
+        vm1 = ctx.make_virtual_machine(ck1)
+        ev1 = ctx.make_integer_evaluator(ck1)
+        x1 = ctx.encrypt(sk1, numpy.array([True, False]))
+        y1 = ctx.encrypt(sk1, numpy.array([True, True]))
+        a1 = ctx.encrypt_integer(sk1, [200, 3], 8)
+        b1 = ctx.encrypt_integer(sk1, [77, 9], 8)
+        ctx.thread.synchronize()
+
+        with s1:
+            out1 = vm1.gate_nand(x1, y1)
+            sum1 = integer.add(ev1, a1, b1)
+        with s2:
+            out_res = vm_res.gate_nand(xr, yr)
+
+        diag_before = veyl_tfhe.nvidia_cache_diagnostics()
+        if diag_before['graph_capture_failures'] == 0:
+            assert diag_before['graph_count'] > graphs_res
+        live_before = pool.used_bytes()
+        total_before = pool.total_bytes()
+
+        # Keep ck1, vm1, and ev1 alive across unload to verify memory and graph release.
+        ctx.unload_cloud_key(ck1)
+        ctx.unload_cloud_key(ck1)
+        gc.collect()
+        diag_after = veyl_tfhe.nvidia_cache_diagnostics()
+        assert diag_after['graph_count'] == graphs_res
+        assert live_before - pool.used_bytes() > 200 * 1024 * 1024
+        assert pool.total_bytes() >= total_before
+        numpy.testing.assert_array_equal(ctx.decrypt(sk1, out1), [False, True])
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk1, sum1), [21, 12])
+        numpy.testing.assert_array_equal(ctx.decrypt(sk_res, out_res), [False, True])
+        with pytest.raises(RuntimeError, match='Cloud key has been unloaded'):
+            vm1.gate_nand(x1, y1)
+
+        # Load a second distinct key and verify surviving + new keys work, then close backend on last unload.
+        sk2, ck2 = ctx.make_key_pair(security_profile='integer-128')
+        vm2 = ctx.make_virtual_machine(ck2)
+        x2 = ctx.encrypt(sk2, numpy.array([False, True]))
+        numpy.testing.assert_array_equal(ctx.decrypt(sk2, vm2.gate_nand(x2, x2)), [True, False])
+        numpy.testing.assert_array_equal(ctx.decrypt(sk_res, vm_res.gate_nand(xr, yr)), [False, True])
+        ctx.unload_cloud_key(ck2)
+        ctx.unload_cloud_key(ck_res)
+        assert veyl_tfhe.nvidia_cache_diagnostics()['backend_count'] == 0

@@ -585,3 +585,84 @@ def test_closed_context_rejects_evaluator(integer_context_and_keys):
                  lambda: add_uint(batch, a, a), lambda: batch.run(total)):
         with pytest.raises(RuntimeError, match='closed'):
             call()
+
+
+def test_gpu_evaluator_dropped_while_other_stream_reads_luts(integer_context_and_keys):
+    import gc
+    import threading
+    import weakref
+    import cupy
+    from veyl_tfhe import memory_management
+
+    ctx, sk, ck = integer_context_and_keys
+    a_vals = numpy.array([13, 200], dtype=numpy.uint64)
+    b_vals = numpy.array([29, 77], dtype=numpy.uint64)
+    a = encrypt_signed_uint(ctx.thread, ctx.rng, sk, a_vals, 8)
+    b = encrypt_signed_uint(ctx.thread, ctx.rng, sk, b_vals, 8)
+    inputs_ready = cupy.cuda.get_current_stream().record()
+
+    stream_a = cupy.cuda.Stream(non_blocking=True)
+    stream_b = cupy.cuda.Stream(non_blocking=True)
+    stream_a.wait_event(inputs_ready)
+    stream_b.wait_event(inputs_ready)
+
+    with stream_a:
+        ev = ctx.make_integer_evaluator(ck)
+        warm = add_uint(ev, a, b)
+        ready_a = stream_a.record()
+    # Warm up stream B workspaces and graphs before blocking it with launch_host_func.
+    with stream_b:
+        stream_b.wait_event(ready_a)
+        warm_b = add_uint(ev, a, b)
+    ctx.thread.synchronize()
+    numpy.testing.assert_array_equal(
+        decrypt_signed_uint(ctx.thread, sk, warm), (a_vals + b_vals) & 0xFF)
+    numpy.testing.assert_array_equal(
+        decrypt_signed_uint(ctx.thread, sk, warm_b), (a_vals + b_vals) & 0xFF)
+    assert ev._lut_idx_cache
+
+    b_paused = threading.Event()
+    release_b = threading.Event()
+    cb_done = threading.Event()
+    cb_timed_out = []
+    out_box, err_box = [], []
+
+    def hold_stream(_arg):
+        try:
+            b_paused.set()
+            if not release_b.wait(10.0):
+                cb_timed_out.append(True)
+        finally:
+            cb_done.set()
+
+    def worker_b():
+        try:
+            with stream_b:
+                out_box.append(add_uint(ev, a, b))
+        except Exception as exc:
+            err_box.append(exc)
+
+    stream_b.launch_host_func(hold_stream, None)
+    try:
+        assert b_paused.wait(timeout=5.0)
+        thread_b = threading.Thread(target=worker_b)
+        thread_b.start()
+        thread_b.join(timeout=5.0)
+        assert not thread_b.is_alive() and not err_box and len(out_box) == 1
+
+        table_ref = weakref.ref(ev._device_lut_table)
+        idx_ref = weakref.ref(next(iter(ev._lut_idx_cache.values())).array)
+        del ev
+        gc.collect()
+        still_alive = table_ref() is not None and idx_ref() is not None
+        assert still_alive and not cb_done.is_set()
+    finally:
+        release_b.set()
+
+    stream_b.synchronize()
+    assert not cb_timed_out
+    memory_management._POOL_CLEANUP.drain()
+    gc.collect()
+    assert table_ref() is None and idx_ref() is None
+    numpy.testing.assert_array_equal(
+        decrypt_signed_uint(ctx.thread, sk, out_box[0]), (a_vals + b_vals) & 0xFF)
