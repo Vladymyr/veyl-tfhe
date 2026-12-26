@@ -267,7 +267,7 @@ def _check_lwe_params(params, *samples):
             raise TypeError(
                 f"{type(sample).__name__} is decrypt-only and cannot be used in gates or LWE operations")
         found = getattr(sample, 'params', None)
-        if not isinstance(sample, LweSampleArray) or found is None:
+        if found is None:
             raise TypeError(f"Expected a ciphertext (LweSampleArray), got {type(sample).__name__}")
         if found is not params and found != params:
             raise ValueError(

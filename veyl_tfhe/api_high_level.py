@@ -787,13 +787,14 @@ class Context:
 
 def _check_gate_inputs(args):
     for arg in args:
-        if not isinstance(arg, LweSampleArray):
-            if isinstance(arg, _DecryptOnly):
-                raise TypeError(
-                    f"{type(arg).__name__} is decrypt-only and cannot be used in gates")
-            if isinstance(arg, _Transport):
-                raise TypeError(
-                    f"{type(arg).__name__} is only for transport; call expand(context) first")
+        if isinstance(arg, _DecryptOnly):
+            raise TypeError(
+                f"{type(arg).__name__} is decrypt-only and cannot be used in gates")
+        if isinstance(arg, _Transport):
+            raise TypeError(
+                f"{type(arg).__name__} is only for transport; call expand(context) first")
+        if (hasattr(arg, 'to_lwe') or isinstance(arg, numpy.ndarray)
+                or not hasattr(arg, 'shape')):
             hint = "encrypt it first or use gate_constant for public values"
             if hasattr(arg, 'to_lwe'):
                 hint = "use veyl_tfhe.integer.bitwise_gate for encrypted integers"

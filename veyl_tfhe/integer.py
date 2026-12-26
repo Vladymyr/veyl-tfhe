@@ -347,9 +347,6 @@ class BitArray(_Ciphertext):
         ``gate_mux`` outputs (two bootstraps before one key switch).
         Understating it can skip a required refresh in a carry chain.
         """
-        if not isinstance(ciphertext, LweSampleArray):
-            raise TypeError(
-                f"Expected an LweSampleArray ciphertext, got {type(ciphertext).__name__}")
         return cls(ciphertext, Encoding.BOOLEAN, l1_norm=l1_norm, bit_width=bit_width, signed=signed)
 
     def to_lwe(self) -> LweSampleArray:
@@ -778,8 +775,8 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
         """Return the bits of integers, the lowest bit first."""
-        if not isinstance(arr, BitArray):
-            raise TypeError(f"Expected a BitArray, got {type(arr).__name__}")
+        if getattr(arr, '_is_decrypt_only', False):
+            raise TypeError(f"{type(arr).__name__} is decrypt-only and cannot be unpacked")
         if arr.bit_width is None:
             raise ValueError("Cannot unpack a scalar BitArray without bit_width")
         return [
@@ -1077,8 +1074,8 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
         """Return the bits of integers, the lowest bit first."""
-        if not isinstance(arr, BitArray):
-            raise TypeError(f"Expected a BitArray, got {type(arr).__name__}")
+        if getattr(arr, '_is_decrypt_only', False):
+            raise TypeError(f"{type(arr).__name__} is decrypt-only and cannot be unpacked")
         if arr.bit_width is None:
             raise ValueError("Cannot unpack a scalar BitArray without bit_width")
         ct = arr.to_lwe()
