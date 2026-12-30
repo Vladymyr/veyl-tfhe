@@ -24,7 +24,8 @@ python -m pip install veyl-tfhe
 ```
 
 For a source checkout, run `python -m pip install '.[nvidia]'` from the
-repository root.
+repository root. The `gate_many` example below requires the source checkout
+until the next release.
 
 ## Evaluate encrypted Boolean gates
 
@@ -41,7 +42,8 @@ arrays with NumPy broadcasting rules:
 
 `VirtualMachine` also supports `gate_not`, `gate_nor`, `gate_xnor`,
 `gate_andny`, `gate_andyn`, `gate_orny`, `gate_oryn`, `gate_copy`, and
-`gate_constant`.
+`gate_constant`. Use `gate_many` for independent two-input gates. Results
+come back in input order. Gates with different result shapes can share a batch.
 
 Each index in `lhs` and `rhs` holds one pair of input bits, and `vm.gate_mux`
 selects from `and_bits` where `selector` is `True` and from `or_bits` where
@@ -57,10 +59,9 @@ with veyl_tfhe.Context() as ctx:
     selector = ctx.encrypt(secret_key, [True, True, False, False])
 
     vm = ctx.make_virtual_machine(cloud_key)
-    and_bits = vm.gate_and(lhs, rhs)
-    or_bits = vm.gate_or(lhs, rhs)
-    xor_bits = vm.gate_xor(lhs, rhs)
-    nand_bits = vm.gate_nand(lhs, rhs)
+    and_bits, or_bits, xor_bits, nand_bits = vm.gate_many([
+        ("and", lhs, rhs), ("or", lhs, rhs), ("xor", lhs, rhs), ("nand", lhs, rhs)
+    ])
     mux_bits = vm.gate_mux(selector, and_bits, or_bits)
 
     results = {

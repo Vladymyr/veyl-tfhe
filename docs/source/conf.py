@@ -51,6 +51,7 @@ def typehints_formatter(annotation, config):
 
 # External standard-library and NumPy references emitted by sphinx_autodoc_typehints.
 nitpick_ignore = [
+    ("py:data", "types.EllipsisType"),
     ("py:data", "Ellipsis"),
     ("py:data", "False"),
     ("py:data", "True"),

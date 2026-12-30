@@ -236,7 +236,8 @@ print(ev.decrypt_integer(r))  # [0 9]
 ## Read an encrypted table and download the result
 
 Here one process has both roles. The last batch axis holds the table. An
-out-of-range index returns zero. `min_of` reduces axis zero by default. Only
+out-of-range index returns zero. `min_with_index` finds the minimum and its first
+index in one pass over axis zero. Use `max_with_index` for the maximum. Only
 convert a finished result. Both ends need 0.9.0 for the new download format.
 Authenticate the full record before loading it across a trust boundary:
 
@@ -246,16 +247,19 @@ from veyl_tfhe import integer
 
 with veyl_tfhe.Context() as ctx:
     secret_key, cloud_key = ctx.make_key_pair(security_profile="integer-128")
-    evaluator = ctx.make_integer_evaluator(cloud_key)
     rates = ctx.encrypt_integer(secret_key, [7, 3, 5], 3)
     index = ctx.encrypt_integer(secret_key, [2, 1, 3], 2)
-    fees = integer.lookup(evaluator, rates, index)
-    best = integer.min_of(evaluator, rates)
+    with ctx.make_integer_evaluator(cloud_key) as evaluator:
+        fees = integer.lookup(evaluator, rates, index)
+        best, position = integer.min_with_index(evaluator, rates)
     print(ctx.decrypt_integer(secret_key, fees))  # [5 3 0]
     print(ctx.decrypt_integer(secret_key, best))  # 3
+    print(ctx.decrypt_integer(secret_key, position))  # 1
 
     data = fees.to_decrypt_only().dumps()
     ctx.unload_cloud_key(cloud_key)
-    result = ctx.load_decrypt_only_integer(data)
+    result = ctx.load_decrypt_only_integer(
+        data, max_bytes=1024**2, expected_batch_shape=(3,),
+        expected_bit_width=3, expected_signed=False)
     print(ctx.decrypt_integer(secret_key, result))  # [5 3 0]
 ```

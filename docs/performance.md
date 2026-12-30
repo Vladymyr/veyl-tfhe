@@ -26,6 +26,33 @@ Throughput is `1000 * batch / median_ms` in outputs/s.
 For a different GPU or a larger ring, start with the
 [workload memory planner](development.md#plan-before-large-ring-key-generation).
 
+## Broadcast and batch latency
+
+For a MUX with a scalar selector, keep the input column and row at their
+original shapes. For example, a 64 by 64 output needs only 64 rotations
+per branch if both branches fit the rotation limit. The key switch still
+processes all 4,096 outputs.
+
+| Work on `balanced-128` | Previous path (ms) | New path (ms) | Trials per path |
+| --- | ---: | ---: | ---: |
+| Broadcast MUX, 32 by 32 | 226.4 | 111.8 | 6 |
+| Broadcast MUX, 64 by 64 | 1107.7 | 318.6 | 6 |
+| `gate_many`, 8 scalar AND and XOR gates | 13.0 | 11.8 | 12 |
+| `gate_many`, 32 scalar AND and XOR gates | 36.6 | 32.9 | 12 |
+| `gate_many`, 128 scalar AND and XOR gates | 150.1 | 131.0 | 12 |
+| NAND, shape (2, 2, 337) with a singleton input | 1335.0 | 1298.9 | 4 |
+| NAND, shape (8, 17) with a forced limit of 16 lanes | 224.1 | 158.9 | 4 |
+
+These are median wall times on a GTX 1650 Ti with driver 595.99.02.
+The default rotation limit was 672 lanes. The last row tests frequent
+tile boundaries. It does not predict performance on a larger GPU.
+
+The comparison used local changes on `37fa136` before and after branch
+reuse, fused gate packing and contiguous tiling. Both paths used the
+same keys and inputs in one process. Each path ran once before timing.
+The trial order alternated. Timings include synchronization and exclude
+decryption. Each output passed the decryption check.
+
 ## First run
 
 The first run compiles the GPU kernels for the ring degree of the key. CUDA and

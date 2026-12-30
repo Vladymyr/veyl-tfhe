@@ -93,6 +93,8 @@ Parameters and keys
 Random number generators
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
+.. autoexception:: InsecureRNGWarning
+
 .. autoclass:: DeterministicRNG
     :members:
 
@@ -181,6 +183,8 @@ Signed-bit integers
 .. autoclass:: veyl_tfhe.integer.PlaintextSignedEvaluator
     :members:
 
+.. automethod:: veyl_tfhe.integer.PlaintextSignedEvaluator.close
+
 .. autoclass:: veyl_tfhe.integer_batch.Batch
     :members: run
 
@@ -258,6 +262,10 @@ more integers reductions can need fewer waves than repeated binary calls.
 .. autofunction:: veyl_tfhe.integer.min_of
 
 .. autofunction:: veyl_tfhe.integer.max_of
+
+.. autofunction:: veyl_tfhe.integer.min_with_index
+
+.. autofunction:: veyl_tfhe.integer.max_with_index
 
 .. autofunction:: veyl_tfhe.integer.argmin
 

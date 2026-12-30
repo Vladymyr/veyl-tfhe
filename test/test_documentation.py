@@ -234,3 +234,34 @@ def test_cpu_plaintext_recipe_runs_standalone():
         exec(cpu_block, {})
     assert output.getvalue().splitlines() == ['[2 3]']
     run_programs('docs/recipes.md', 'Shift and divide by encrypted values')
+
+
+def test_authenticated_score_rejects_misrouted_modified_and_replayed_results(monkeypatch):
+    pytest.importorskip('cryptography', minversion='42')
+    from cryptography.exceptions import InvalidTag
+    from examples import authenticated_results as results
+
+    key = results.AESGCMSIV.generate_key(bit_length=256)
+    monkeypatch.setattr(results.secrets, 'token_hex', lambda size: 'fixed-request')
+    pending = results.PendingScore('one', 5, key)
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        secret = ctx.make_secret_key(security_profile='integer-128')
+        data = ctx.encrypt_integer(secret, [42], 8).to_decrypt_only().dumps()
+        reply = results.protect_result(key, pending.job, data)
+        with monkeypatch.context() as patch:
+            patch.setattr(ctx, 'load_decrypt_only_integer', lambda *a, **k: pytest.fail('parsed reply'))
+            for job in (results.binding('two', 5, 'fixed-request'),
+                        results.binding('one', 4, 'fixed-request'),
+                        results.binding('one', 5, 'other')):
+                with pytest.raises(InvalidTag):
+                    pending.receive(ctx, results.protect_result(key, job, data))
+            with pytest.raises(InvalidTag):
+                pending.receive(ctx, reply[:-1] + bytes([reply[-1] ^ 1]))
+            with pytest.raises(ValueError, match='length'):
+                pending.receive(ctx, bytes(results.MAX_RESULT + 29))
+        other = ctx.encrypt_integer(secret, [42], 8, signed=True).to_decrypt_only().dumps()
+        with pytest.raises(ValueError):
+            pending.receive(ctx, results.protect_result(key, pending.job, other))
+        assert ctx.decrypt_integer(secret, pending.receive(ctx, reply)).tolist() == [42]
+        with pytest.raises(ValueError, match='completed'):
+            pending.receive(ctx, reply)

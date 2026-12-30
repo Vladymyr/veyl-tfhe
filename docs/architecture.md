@@ -49,12 +49,29 @@ destinations without changing their broadcasting or strides. Integer and
 multibit PBS waves group work into bounded sub-batches. Key switching and linear
 LWE operations use their own memory and launch limits.
 
+For contiguous arrays, tiles can cross row boundaries. Only the last tile
+can be short. Strided arrays, partial broadcasts and per-lane lookup tables
+keep their original axes. Views keep their pooled buffers alive.
+
+`vm.gate_many` packs consecutive gates into one bootstrap batch. Each gate
+uses one lane per output bit. The gates can have different broadcast shapes.
+The VM returns independent ciphertexts in the original order and shapes.
+For a broadcast MUX, the VM can compute the two branches separately if this
+reduces the estimated number of rotation steps by at least one third.
+If both branches fit the rotation limit together, all output tiles can
+reuse them. Each tile still has its own key switch.
+
+The automatic ceiling for linear operations, key switching and bootstrapping
+is `max(4096, 64 * SM count)` lanes. An SM is a streaming multiprocessor.
 The planner divides half the workspace cache budget by the workspace bytes
 per rotation lane. It rounds down to a multiple of twice the SM count for the
 monolithic path or the SM count for the generic path when a full multiple fits.
-The automatic cap tops out at 4,096 lanes, stays at least one lane per SM, and
-is even where the bounds allow. Signed 32-bit index and grid bounds take
-precedence.
+The rotation limit allows at least one lane per SM and stays even where
+possible. Signed 32-bit index and grid bounds take precedence.
+
+For example, the planner allows 5,280 lanes for a monolithic `balanced-128`
+bootstrap on a GPU with 132 SMs and 80 GiB of memory. This calculation uses
+the default workspace budget. It does not predict execution time.
 
 The cache budget is total device memory divided by 64, clamped to 64-512 MiB.
 `VEYL_WORKSPACE_CACHE_MB` overrides the budget. `VEYL_MAX_GATE_LANES` overrides
