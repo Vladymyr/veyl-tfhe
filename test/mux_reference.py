@@ -1,7 +1,5 @@
 """Sequential MUX used by the bit-exact regression and timing comparison."""
 
-import numpy
-
 from veyl_tfhe.gates import _bootstrap_linear_gate, check_shape
 from veyl_tfhe.lwe import LweSampleArray, lwe_add_to, lwe_keyswitch, lwe_noiseless_trivial_constant
 from veyl_tfhe.numeric_functions import phase_to_t32
@@ -22,14 +20,3 @@ def sequential_mux(thr, cloud_key, result, a, b, c, memory_pool=None):
     lwe_add_to(thr, combined, u1)
     lwe_add_to(thr, combined, u2)
     lwe_keyswitch(thr, result, cloud_key.keyswitch_key, combined)
-
-
-def assert_bit_exact(actual, expected, *, variance_rtol=1e-6):
-    for field in ('a', 'b'):
-        left, right = (getattr(sample, field).get() for sample in (actual, expected))
-        assert left.dtype == right.dtype
-        numpy.testing.assert_array_equal(left, right, err_msg=field)
-    # current_variances is float32 metadata accumulated with split-K atomics;
-    # comparisons across different key-switch tilings pass a wider variance_rtol.
-    numpy.testing.assert_allclose(
-        actual.current_variances.get(), expected.current_variances.get(), rtol=variance_rtol)

@@ -1,8 +1,10 @@
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy
 import pytest
+from utils import assert_bit_exact
 
 from veyl_tfhe import bootstrap, gates, integer, lwe, tgsw
 from veyl_tfhe.experimental import multibit
@@ -60,8 +62,6 @@ def test_large_batch_limits(monkeypatch):
 
 @pytest.fixture
 def mock_devices(monkeypatch):
-    import cupy
-
     devices = {1: (16, 4), 2: (132, 80), 3: (170, 32)}
     queries = []
     attrs = dict(MaxThreadsPerBlock=1024, MaxSharedMemoryPerBlock=48 * 1024,
@@ -75,7 +75,8 @@ def mock_devices(monkeypatch):
         return SimpleNamespace(multiprocessors=sm, total_global_mem=gib * 1024**3)
 
     monkeypatch.setattr(_workspace.NvidiaRuntime, 'get_device_info', info)
-    monkeypatch.setattr(cupy.cuda, 'Device', lambda device_id: SimpleNamespace(attributes=attrs))
+    cuda = SimpleNamespace(Device=lambda device_id: SimpleNamespace(attributes=attrs))
+    monkeypatch.setitem(sys.modules, 'cupy', SimpleNamespace(cuda=cuda))
     monkeypatch.delenv('VEYL_WORKSPACE_CACHE_MB', raising=False)
     monkeypatch.delenv('VEYL_MAX_GATE_LANES', raising=False)
     caches = (_workspace.device_info, _workspace._cache_budget, planner._rotation_limit,
@@ -88,7 +89,7 @@ def mock_devices(monkeypatch):
 
 
 @pytest.mark.parametrize('device_id,sm,mib,balanced,large', [
-    (1, 16, 64, 672, 16), (3, 170, 512, 4080, 170), (None, 1, 64, 74, 14),
+    (1, 16, 64, 672, 16), (2, 132, 512, 5280, 132), (3, 170, 512, 5440, 170), (None, 1, 64, 74, 14),
 ])
 def test_device_lane_limits(mock_devices, device_id, sm, mib, balanced, large):
     budget = planner.workspace_cache_budget_bytes(device_id)
@@ -103,17 +104,18 @@ def test_device_lane_limits(mock_devices, device_id, sm, mib, balanced, large):
             assert planner.bootstrap_lane_limit(key, ks, device_id) == expected
         assert expected % 2 == expected % wave == 0
         assert expected * per_lane <= budget // 2 or expected == sm
-        ks_raw = min(4096, budget // 2 // (4 * (degree + steps + 2)))
+        ks_raw = min(max(4096, 64 * sm), budget // 2 // (4 * (degree + steps + 2)))
         assert planner.keyswitch_lane_limit(ks, device_id) == ks_raw // 32 * 32
         assert expected <= planner.keyswitch_lane_limit(ks, device_id)
-    assert planner.linear_lane_limit(992, device_id) == 4096
+    assert planner.linear_lane_limit(992, device_id) == max(4096, 64 * sm)
     assert mock_devices == [device_id or 0]
 
 
 def test_live_backend_dispatch_key_inference_and_overrides(mock_devices, monkeypatch):
     bk = _bootstrap_key(2048, 2, 992)
-    bk.tgsw = SimpleNamespace(params=bk.bk_params, storage=SimpleNamespace(device=SimpleNamespace(id=1)))
+    bk.tgsw = SimpleNamespace(params=bk.bk_params, ntt_field='crt28', storage=SimpleNamespace(device=SimpleNamespace(id=1)))
     backend = SimpleNamespace(_use_monolithic_blind_rotate=False, _workspace_byte_budget=64 * 1024**2,
+                              _monolithic_blind_rotate_variant='2048', _grouped_2048_crt28_available=True,
                               _sm_count=16, _coop_2048_crt28_tile_batch=8)
     monkeypatch.setattr(tgsw, '_nvidia_tgsw_backend', lambda params, device_id: backend)
     assert planner.bootstrap_lane_limit(bk) == 64
@@ -130,7 +132,7 @@ def test_live_backend_dispatch_key_inference_and_overrides(mock_devices, monkeyp
         storage = SimpleNamespace(device=SimpleNamespace(id=2))
         ks_dev = SimpleNamespace(input_size=2048, output_size=992)
         setattr(ks_dev, storage_field, SimpleNamespace(b=storage) if storage_field == 'lwe' else storage)
-        assert planner.keyswitch_lane_limit(ks_dev) == planner.keyswitch_lane_limit(ks_dev, 2) == 4096
+        assert planner.keyswitch_lane_limit(ks_dev) == planner.keyswitch_lane_limit(ks_dev, 2) == 8448
 
     # Env/budget overrides and keyswitch-tighter bound.
     bk2 = _bootstrap_key(2048, 2, 992)
@@ -161,8 +163,6 @@ def test_live_backend_dispatch_key_inference_and_overrides(mock_devices, monkeyp
     (True, 12, True, True),
 ])
 def test_keyswitch_flat_lane_order(monkeypatch, seeded, limit, overlap, source_matrix):
-    from veyl_tfhe.nvidia import seeded_keyswitch
-
     thr = SimpleNamespace(array=numpy.empty)
     params = SimpleNamespace(size=3, min_noise=0.01)
     storage = LweSampleArray.empty(thr, params, (24,))
@@ -187,8 +187,10 @@ def test_keyswitch_flat_lane_order(monkeypatch, seeded, limit, overlap, source_m
 
     if seeded:
         ks = SeededLweKeyswitchKey(params, numpy.zeros(8, numpy.uint32), numpy.zeros((3, 2), numpy.int32))
-        monkeypatch.setattr(seeded_keyswitch, 'keyswitch', lambda out, key, src:
-                            launch(out.a, out.b, out.current_variances, src.a, src.b))
+        def keyswitch(out, key, src):
+            launch(out.a, out.b, out.current_variances, src.a, src.b)
+
+        monkeypatch.setitem(sys.modules, 'veyl_tfhe.nvidia.seeded_keyswitch', SimpleNamespace(keyswitch=keyswitch))
     else:
         ks = lwe.LweKeyswitchKey(LweSampleArray.empty(thr, params, (3, 2)))
         monkeypatch.setattr(lwe, '_LWE_KEYSWITCH_CUDA', lambda a, b, cv, ka, kb, kcv, sa, sb, **kw:
@@ -211,7 +213,7 @@ def test_lwe_chunk_views_broadcast_and_overlap():
     for _, dest, (src, broadcast) in _lwe_batch_chunks(result, (result[:, ::-1], result[0:1, 0:1]), 3):
         observed.append(dest.b.size)
         dest.b[...] = src.b + broadcast.b
-    assert observed == [3, 3, 3, 3, 1, 1]
+    assert observed == [3, 3, 3, 3, 2]
     numpy.testing.assert_array_equal(result.b, original[:, ::-1] + original[:1, :1])
 
     assert all(numpy.shares_memory(d.b, s.b) for _, d, (s,) in _lwe_batch_chunks(result, (result,), 3, allow_inplace=True))
@@ -220,6 +222,28 @@ def test_lwe_chunk_views_broadcast_and_overlap():
     scalar = LweSampleArray.empty(thr, params, ())
     scalar_chunks = list(_lwe_batch_chunks(scalar, (scalar,), 1))
     assert len(scalar_chunks) == 1 and scalar_chunks[0][1].shape == () and scalar_chunks[0][2][0].shape == ()
+
+
+def test_dense_tiles_cross_rows_only_for_compatible_layouts():
+    params = SimpleNamespace(size=2)
+    thr = SimpleNamespace(array=numpy.empty)
+    source = LweSampleArray.empty(thr, params, (4, 5))
+    result = LweSampleArray.empty(thr, params, (4, 5))
+    source.b[...] = numpy.arange(20).reshape(4, 5)
+    source._multibit_l1 = 3
+    sizes = []
+    for _, dest, (src,) in _lwe_batch_chunks(result, (source,), 4):
+        sizes.append(dest.b.size)
+        assert lwe._noise_count(src) == 3
+        dest.b[...] = src.b
+    assert sizes == [4] * 5
+    numpy.testing.assert_array_equal(result.b, source.b)
+
+    for src in (source[:, :1], source[:, ::-1]):
+        assert [d.shape for _, d, _ in _lwe_batch_chunks(result, (src,), 4)] == [(1, 4)] * 4 + [(1, 1)] * 4
+    result.current_variances = result.current_variances[:, ::-1]
+    for _, dest, _ in _lwe_batch_chunks(result, (source,), 4):
+        assert numpy.shares_memory(dest.current_variances, result.current_variances)
 
 
 def test_cpu_chunked_dispatch_boundaries(monkeypatch):
@@ -357,13 +381,7 @@ def test_pbs_subwaves_keep_order_and_luts(monkeypatch, experimental):
 
 
 def assert_ciphertext(actual, expected):
-    for name in ('a', 'b'):
-        lhs, rhs = (getattr(ct, name).get() for ct in (actual, expected))
-        assert lhs.dtype == rhs.dtype
-        numpy.testing.assert_array_equal(lhs, rhs, err_msg=name)
-    lhs, rhs = actual.current_variances.get(), expected.current_variances.get()
-    assert lhs.dtype == rhs.dtype
-    numpy.testing.assert_allclose(lhs, rhs, rtol=1e-5, atol=1e-12, err_msg='current_variances')
+    assert_bit_exact(actual, expected, variance_rtol=1e-5, variance_atol=1e-12)
 
 
 @pytest.fixture(scope='module')

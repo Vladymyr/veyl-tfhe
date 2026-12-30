@@ -1045,6 +1045,44 @@ class VirtualMachine:
         """Return the encrypted result of ``a or (not b)``."""
         return self._gate('gate_oryn', a, b, dest=dest)
 
+    def gate_many(
+            self, operations: Iterable[tuple[str, LweSampleArray, LweSampleArray]]
+    ) -> list[LweSampleArray]:
+        """
+        Evaluate independent two-input gates and return new ciphertexts in the same order::
+
+            total, carry = vm.gate_many([('xor', a, b), ('and', a, b)])
+
+        The names are those of the two-input ``gate_*`` methods without the prefix. Gates with
+        different broadcast shapes can share a bootstrap batch up to the device lane limit.
+        All operations are checked before the first one runs.
+        """
+        self._check_open()
+        checked = []
+        for i, operation in enumerate(operations):
+            if not isinstance(operation, (tuple, list)) or len(operation) != 3:
+                raise TypeError(f"Operation {i} must be a (name, a, b) tuple")
+            name, a, b = operation
+            if not isinstance(name, str) or name not in gates._TWO_INPUT_GATES:
+                raise ValueError(
+                    f"Operation {i} has an unknown gate {name!r}; "
+                    f"expected one of {', '.join(gates._TWO_INPUT_GATES)}")
+            _check_gate_inputs((a, b))
+            for operand in (a, b):
+                if not isinstance(operand, LweSampleArray):
+                    raise TypeError(f"Operation {i} requires LweSampleArray inputs")
+                if getattr(self.thread, 'nvidia_backend', False):
+                    for array in (operand.a, operand.b, operand.current_variances):
+                        if isinstance(array, numpy.ndarray):
+                            raise ValueError(f"Operation {i} has a CPU input. Use vm.load_ciphertext first")
+                        if array.device.id != self.thread.device_id:
+                            raise ValueError(f"Operation {i} has an input on a different GPU")
+            lwe._check_lwe_params(self.params.in_out_params, a, b)
+            checked.append(((name, a, b), result_shape(a.shape, b.shape)))
+        with _thread_device(self.thread):
+            return gates._gate_many(
+                self.thread, self.cloud_key, checked, memory_pool=self.memory_pool)
+
     def gate_not(self, a: LweSampleArray, *, dest: LweSampleArray | None = None) -> LweSampleArray:
         """Return the encrypted result of ``not a``. Needs no bootstrap."""
         return self._gate('gate_not', a, dest=dest)

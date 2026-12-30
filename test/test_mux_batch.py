@@ -2,13 +2,14 @@ from types import SimpleNamespace
 
 import numpy
 import pytest
+from mux_reference import sequential_mux
+from utils import assert_bit_exact
 
 from veyl_tfhe import bootstrap, cuda_env, gates, lwe
 from veyl_tfhe.lwe import LweSampleArray, SeededLweKeyswitchKey
 from veyl_tfhe.memory_management import GPUMemoryPool
 from veyl_tfhe.numeric_functions import phase_to_t32
 from veyl_tfhe.nvidia import planner, primitives, profiling, seeded_keyswitch
-from mux_reference import assert_bit_exact, sequential_mux
 
 
 @pytest.mark.parametrize("shapes", [
@@ -322,6 +323,12 @@ def test_fused_mux_tracks_pooled_else_on_error(monkeypatch, mux_keys):
     assert recorded and {id(buf) for buf in c._pooled_buffers}.issubset({id(buf) for buf in recorded[-1]})
 
 
+def _mux_inputs(ctx, secret_key, shapes, *, seed):
+    rng = numpy.random.default_rng(seed)
+    plaintexts = [rng.integers(2, size=s, dtype=numpy.int32).astype(bool) for s in shapes]
+    return plaintexts, tuple(ctx.encrypt(secret_key, p) for p in plaintexts)
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("case,fusion,direct", [
     ("scalar", "1", "1"),
@@ -352,9 +359,7 @@ def test_mux_matches_sequential_ciphertext(context_and_key_pair, monkeypatch, ca
     }
     shapes = shape_map[case]
     out_shape = numpy.broadcast_shapes(*shapes)
-    rng = numpy.random.default_rng(817)
-    plaintexts = [rng.integers(2, size=s, dtype=numpy.int32).astype(bool) for s in shapes]
-    a, b, c = (ctx.encrypt(secret_key, p) for p in plaintexts)
+    plaintexts, (a, b, c) = _mux_inputs(ctx, secret_key, shapes, seed=817)
     if case == "strided_input":
         c = c[:, ::-1]
         plaintexts[2] = plaintexts[2][:, ::-1]
@@ -382,10 +387,8 @@ def test_mux_matches_sequential_ciphertext(context_and_key_pair, monkeypatch, ca
 def test_mux_chunked_matches_sequential_ciphertext(context_and_key_pair, monkeypatch, max_lanes, dest_mode):
     ctx, secret_key, cloud_key = context_and_key_pair
     vm = ctx.make_virtual_machine(cloud_key)
-    rng = numpy.random.default_rng(919 + max_lanes)
     shapes, out_shape = ((2, 3), (3,), (2, 3)), (2, 3)
-    plaintexts = [rng.integers(2, size=s, dtype=numpy.int32).astype(bool) for s in shapes]
-    a, b, c = (ctx.encrypt(secret_key, p) for p in plaintexts)
+    plaintexts, (a, b, c) = _mux_inputs(ctx, secret_key, shapes, seed=919 + max_lanes)
 
     expected = vm.empty_ciphertext(out_shape)
     sequential_mux(ctx.thread, cloud_key, expected, a, b, c, vm.memory_pool)
@@ -404,9 +407,7 @@ def test_mux_chunked_matches_sequential_ciphertext(context_and_key_pair, monkeyp
 def test_mux_flat_keyswitch_and_launch_count(context_and_key_pair, monkeypatch):
     ctx, secret_key, cloud_key = context_and_key_pair
     vm = ctx.make_virtual_machine(cloud_key)
-    rng = numpy.random.default_rng(1021)
-    plaintexts = [rng.integers(2, size=(4,), dtype=numpy.int32).astype(bool) for _ in range(3)]
-    a, b, c = (ctx.encrypt(secret_key, p) for p in plaintexts)
+    plaintexts, (a, b, c) = _mux_inputs(ctx, secret_key, ((4,),) * 3, seed=1021)
 
     expected = vm.empty_ciphertext((4,))
     sequential_mux(ctx.thread, cloud_key, expected, a, b, c, vm.memory_pool)

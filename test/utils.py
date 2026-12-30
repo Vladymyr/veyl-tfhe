@@ -10,6 +10,18 @@ import pytest
 import veyl_tfhe.transform.ntt_cpu as ntt_cpu
 
 
+def assert_bit_exact(actual, expected, *, variance_rtol=1e-6, variance_atol=0):
+    for field in ('a', 'b', 'current_variances'):
+        left, right = (getattr(sample, field).get() for sample in (actual, expected))
+        assert left.shape == right.shape, field
+        assert left.dtype == right.dtype, field
+        if field == 'current_variances':
+            # Split-K atomics can accumulate float32 variance in a different order.
+            numpy.testing.assert_allclose(left, right, rtol=variance_rtol, atol=variance_atol, err_msg=field)
+        else:
+            numpy.testing.assert_array_equal(left, right, err_msg=field)
+
+
 class HostThread:
     """Stands for an NVIDIA thread, with arrays in main memory."""
 

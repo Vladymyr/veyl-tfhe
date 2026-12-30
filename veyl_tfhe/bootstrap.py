@@ -339,7 +339,8 @@ def bootstrap_lut(
                     vectors = vectors.reshape(result.shape + (degree,))
                 elif vectors.shape != result.shape + (degree,):
                     raise ValueError("Expected one test vector per lane")
-            for index, dest, (src,) in _lwe_batch_chunks(result, (x,), limit):
+            for index, dest, (src,) in _lwe_batch_chunks(
+                    result, (x,), limit, preserve_shape=per_lane or indices is not None):
                 bootstrap_lut(thr, dest, bk, ks, vectors[index] if per_lane else vectors, src,
                               lut_indices=None if indices is None else indices[index],
                               no_keyswitch=no_keyswitch, memory_pool=memory_pool)

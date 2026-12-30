@@ -134,8 +134,45 @@ def test_unknown_gate(context_and_key_pair):
 
 def test_virtual_machine_has_every_gate():
     names = {name for name in dir(veyl_tfhe) if name.startswith('gate_')}
-    assert names == {name for name in dir(veyl_tfhe.api_high_level.VirtualMachine) if name.startswith('gate_')}
+    vm_names = {name for name in dir(veyl_tfhe.api_high_level.VirtualMachine) if name.startswith('gate_')}
+    assert vm_names - {'gate_many'} == names
     assert all(getattr(veyl_tfhe, name).__name__ == name for name in names)
+
+
+@pytest.mark.parametrize('lanes', [None, '8'])
+def test_gate_many(context_and_key_pair, monkeypatch, lanes):
+    ctx, key, cloud = context_and_key_pair
+    vm = ctx.make_virtual_machine(cloud)
+    if lanes:
+        monkeypatch.setenv('VEYL_MAX_GATE_LANES', lanes)
+    bits_a, bits_b = numpy.array([True, False, True, False]), numpy.array([True, True, False, False])
+    a, b = ctx.encrypt(key, bits_a), ctx.encrypt(key, bits_b)
+    references = {
+        'nand': ~(bits_a & bits_b), 'or': bits_a | bits_b, 'and': bits_a & bits_b,
+        'xor': bits_a ^ bits_b, 'xnor': ~(bits_a ^ bits_b), 'nor': ~(bits_a | bits_b),
+        'andny': ~bits_a & bits_b, 'andyn': bits_a & ~bits_b,
+        'orny': ~bits_a | bits_b, 'oryn': bits_a | ~bits_b}
+    results = vm.gate_many([(name, a, b) for name in references])
+    for (name, reference), result in zip(references.items(), results, strict=True):
+        numpy.testing.assert_array_equal(ctx.decrypt(key, result), reference, err_msg=name)
+        single = getattr(vm, f'gate_{name}')(a, b)
+        assert (result.a == single.a).all() and (result.b == single.b).all(), name
+
+    with veyl_tfhe.Context(api='CPU') as client:
+        host = client.load_ciphertext(a.dumps())
+        with pytest.raises(ValueError, match='Operation 1 has a CPU input'):
+            vm.gate_many([('and', a, b), ('xor', host, b)])
+
+    # Each mixed-shape result keeps its original broadcast axes.
+    wide, scalar, reverse = vm.gate_many([
+        ('and', a[:, None], b), ('xor', a[0], b[0]), ('xnor', a[::-1], b)])
+    assert (wide.shape, scalar.shape, reverse.shape) == ((4, 4), (), (4,))
+    for result in (wide, scalar, reverse):
+        assert result._memory_pool is vm.memory_pool
+        assert not hasattr(result, '_owner')
+    numpy.testing.assert_array_equal(ctx.decrypt(key, wide), bits_a[:, None] & bits_b)
+    numpy.testing.assert_array_equal(ctx.decrypt(key, reverse), ~(bits_a[::-1] ^ bits_b))
+    numpy.testing.assert_array_equal(ctx.decrypt(key, scalar), bits_a[0] ^ bits_b[0])
 
 
 def test_evaluation_errors_name_the_mistake(context_and_key_pair):
@@ -200,6 +237,19 @@ def test_broadcast_to_dest(context_and_key_pair, monkeypatch, shape, lanes):
             ctx.decrypt(secret_key, dest), numpy.full(shape, expected), err_msg=name)
     with pytest.raises(ValueError, match='destination shape'):
         vm.gate_not(vm.empty_ciphertext((2,)), dest=vm.empty_ciphertext((1,)))
+
+
+@pytest.mark.parametrize('name', ['gate_nand', 'gate_mux'])
+def test_broadcast_gate_reads_aliased_row_once(context_and_key_pair, name):
+    ctx, secret, cloud = context_and_key_pair
+    vm = ctx.make_virtual_machine(cloud)
+    bits = numpy.array([[True, True, False], [True, False, True]])
+    dest = ctx.encrypt(secret, bits)[:, ::-1]
+    row = dest[0]
+    args = (row, row) if name == 'gate_nand' else (row, dest[1], row)
+    expected = ~bits[0] if name == 'gate_nand' else bits[0] & bits[1]
+    assert getattr(vm, name)(*args, dest=dest) is dest
+    numpy.testing.assert_array_equal(ctx.decrypt(secret, dest), numpy.broadcast_to(expected[::-1], bits.shape))
 
 
 @pytest.mark.parametrize('profile', ['balanced-128', 'conservative-128', 'integer-128'])

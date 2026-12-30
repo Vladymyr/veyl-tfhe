@@ -100,10 +100,46 @@ def _needs_snapshot(result, src, allow_inplace):
     return False
 
 
-def _lwe_batch_chunks(result, sources, limit, *, allow_inplace: bool = True):
+def _contiguous_lanes(sample):
+    return (sample.a.flags.c_contiguous and sample.b.flags.c_contiguous
+            and sample.current_variances.flags.c_contiguous)
+
+
+def _flat_lanes(sample):
+    """View contiguous batch axes in lane order and retain the pooled owner."""
+    lanes = sample.b.size
+    view = LweSampleArray(sample.params, sample.a.reshape(lanes, sample.params.size),
+                          sample.b.reshape(lanes), sample.current_variances.reshape(lanes))
+    view._owner = sample
+    return view
+
+
+def _batch_views(batch, shapes):
+    """View disjoint contiguous lanes of a new batch with their original shapes."""
+    start = 0
+    for shape in shapes:
+        stop = start + math.prod(shape)
+        view = LweSampleArray(
+            batch.params, batch.a[start:stop].reshape(shape + (batch.params.size,)),
+            batch.b[start:stop].reshape(shape), batch.current_variances[start:stop].reshape(shape))
+        view._owner = batch
+        yield view
+        start = stop
+
+
+def _lwe_batch_chunks(result, sources, limit, *, allow_inplace: bool = True, preserve_shape=False):
     """Slice batch axes only. Keep broadcast operands small and destinations writable."""
     sources = tuple(src.copy() if _needs_snapshot(result, src, allow_inplace) else src
                     for src in sources)
+    # Cross row boundaries without gathering inputs or scattering outputs.
+    # Callers that slice other arrays with the yielded index need the original axes.
+    if (not preserve_shape and len(result.shape) > 1 and result.b.size > limit
+            and _contiguous_lanes(result)
+            and all((src.shape == result.shape or (src.b.size == 1 and len(src.shape) <= len(result.shape)))
+                    and _contiguous_lanes(src)
+                    for src in sources)):
+        result = _flat_lanes(result)
+        sources = tuple(_flat_lanes(src) for src in sources)
     for index in _planner().batch_slices(result.shape, limit):
         inputs = []
         for src in sources:
@@ -112,6 +148,13 @@ def _lwe_batch_chunks(result, sources, limit, *, allow_inplace: bool = True):
                                  for n, part in zip(src.shape, aligned))
             inputs.append(src[source_index] if source_index else src)
         yield index, (result[index] if index else result), inputs
+
+
+def _lwe_linear_pair(result, left, right, phase, coefficients):
+    """Initialize a fresh device result with two terms of weight +/-1 or +/-2."""
+    from .nvidia.primitives import pack_linear_gate
+    with track_pooled_use(result, left, right):
+        pack_linear_gate(result, left, right, phase, coefficients)
 
 
 def _lwe_linear_direct(thr, result: 'LweSampleArray', source: 'LweSampleArray', p: int, add_result: bool):
@@ -973,6 +1016,9 @@ def lwe_keyswitch(thr, result: LweSampleArray, ks: LweKeyswitchKey, sample: LweS
         _lwe_keyswitch_tile(thr, result, ks, sample)
         return
 
+    if (isinstance(sample, LweSampleArray) and (len(result.shape) > 1 or len(sample.shape) > 1)
+            and _contiguous_lanes(result) and _contiguous_lanes(sample)):
+        result, sample = _flat_lanes(result), _flat_lanes(sample)
     for index in _planner().batch_slices(result.shape, limit):
         dest = result[index]
         if sample.shape == result.shape:
