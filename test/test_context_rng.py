@@ -1,11 +1,18 @@
-import pytest
+import io
+import json
+import os
+import pickle
+import stat
+import warnings
 from types import SimpleNamespace
 
 import numpy
+import pytest
 
 import veyl_tfhe
-from veyl_tfhe import random_numbers
-from veyl_tfhe.lwe import lwe_decrypt
+from veyl_tfhe import api_low_level, integer, random_numbers
+from veyl_tfhe.lwe import LweKey, lwe_decrypt
+from veyl_tfhe.parameter_tuning import SECURITY_PROFILES
 
 
 def test_context_defaults_to_secure_rng():
@@ -213,3 +220,267 @@ def test_compact_independent_draws_retry_and_process_change(monkeypatch):
         assert calls[6:] == [32, 32, 8, 8, 32, 8, 8]
         assert bytes([11]) * 32 in retry.dumps()
         assert not any(bytes([i]) * 32 in retry.dumps() for i in (7, 8))
+
+
+def test_save_private_creates_exclusive_0600_file_and_round_trips(tmp_path, monkeypatch):
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        secret_key = ctx.make_secret_key(
+            security_profile=None, lwe_dimension=20, tlwe_polynomial_degree=64,
+            keyswitch_decomp_length=6)
+        calls = []
+        real_open = os.open
+
+        def spy_open(path, flags, mode=0o777, *args, **kwargs):
+            calls.append((path, flags, mode))
+            return real_open(path, flags, mode, *args, **kwargs)
+
+        monkeypatch.setattr(os, 'open', spy_open)
+        path_obj = tmp_path / 'secret-path.bin'
+        path_str = str(tmp_path / 'secret-str.bin')
+        old_umask = os.umask(0) if os.name == 'posix' else None
+        try:
+            secret_key.save_private(path_obj)
+            secret_key.save_private(path_str)
+        finally:
+            if old_umask is not None:
+                os.umask(old_umask)
+
+        assert len(calls) == 2
+        expected_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, 'O_NOFOLLOW'):
+            expected_flags |= os.O_NOFOLLOW
+        for _, flags, mode in calls:
+            assert flags & expected_flags == expected_flags
+            assert mode == 0o600
+        for saved in (path_obj, tmp_path / 'secret-str.bin'):
+            if os.name == 'posix':
+                assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+            with saved.open('rb') as stream:
+                assert ctx.load_secret_key(stream) == secret_key
+
+
+def test_save_private_refuses_overwrite_and_symlinks(tmp_path):
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        secret_key = ctx.make_secret_key(
+            security_profile=None, lwe_dimension=20, tlwe_polynomial_degree=64,
+            keyswitch_decomp_length=6)
+    existing = tmp_path / 'existing.bin'
+    existing.write_bytes(b'keep')
+    with pytest.raises(FileExistsError):
+        secret_key.save_private(existing)
+    assert existing.read_bytes() == b'keep'
+
+    target_link = tmp_path / 'to-existing.bin'
+    dangling_link = tmp_path / 'dangling.bin'
+    missing_target = tmp_path / 'never-created.bin'
+    try:
+        os.symlink(existing, target_link)
+        os.symlink(missing_target, dangling_link)
+    except (AttributeError, NotImplementedError, OSError):
+        pytest.skip('symlinks unavailable')
+
+    with pytest.raises(OSError):
+        secret_key.save_private(target_link)
+    assert existing.read_bytes() == b'keep'
+    with pytest.raises(OSError):
+        secret_key.save_private(dangling_link)
+    assert not missing_target.exists()
+
+
+def test_save_private_cleans_up_partial_file_on_failure(tmp_path, monkeypatch):
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        secret_key = ctx.make_secret_key(
+            security_profile=None, lwe_dimension=20, tlwe_polynomial_degree=64,
+            keyswitch_decomp_length=6)
+
+    def broken_dump(stream):
+        stream.write(b'partial')
+        stream.flush()
+        raise OSError('disk full')
+
+    monkeypatch.setattr(secret_key, 'dump', broken_dump)
+    failed = tmp_path / 'partial.bin'
+    with pytest.raises(OSError, match='disk full'):
+        secret_key.save_private(failed)
+    assert not failed.exists()
+
+    closed = []
+    real_close = os.close
+
+    def spy_close(fd):
+        closed.append(fd)
+        return real_close(fd)
+
+    monkeypatch.setattr(os, 'close', spy_close)
+    monkeypatch.setattr(os, 'fdopen', lambda fd, mode: (_ for _ in ()).throw(OSError('fdopen failed')))
+    failed_fdopen = tmp_path / 'fdopen.bin'
+    with pytest.raises(OSError, match='fdopen failed'):
+        secret_key.save_private(failed_fdopen)
+    assert len(closed) == 1
+    assert not failed_fdopen.exists()
+
+
+def test_eligibility_example_saves_private_secret_and_inputs(tmp_path):
+    from examples import encrypted_eligibility
+
+    client_dir = tmp_path / 'client'
+    evaluator_dir = tmp_path / 'evaluator'
+    encrypted_eligibility.prepare(client_dir, evaluator_dir, degree=64, security_profile='research')
+
+    secret_path = client_dir / 'secret.bin'
+    inputs_path = client_dir / 'inputs.json'
+    assert secret_path.is_file() and inputs_path.is_file()
+    if os.name == 'posix':
+        assert stat.S_IMODE(secret_path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(inputs_path.stat().st_mode) == 0o600
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        with secret_path.open('rb') as stream:
+            loaded_key = ctx.load_secret_key(stream)
+        assert loaded_key.params.tgsw_params.tlwe_params.polynomial_degree == 64
+    assert len(json.loads(inputs_path.read_text(encoding='utf-8'))) == 8
+
+    with pytest.raises(FileExistsError):
+        encrypted_eligibility.prepare(client_dir, evaluator_dir, degree=64, security_profile='research')
+    with pytest.raises(FileExistsError):
+        encrypted_eligibility._write_private_text(inputs_path, 'overwrite')
+    assert len(json.loads(inputs_path.read_text(encoding='utf-8'))) == 8
+
+
+@pytest.mark.parametrize('bad_value', [-2**31, -1, 2, 2**31 - 1])
+def test_lwe_key_load_rejects_nonbinary_values_before_device_transfer(bad_value):
+    params = veyl_tfhe.VeylParameters(
+        security_profile=None, lwe_dimension=8, tlwe_polynomial_degree=64,
+        keyswitch_decomp_length=6)
+    bad_key = numpy.array([0, 1, 0, bad_value, 1, 0, 1, 0], dtype=numpy.int32)
+    lwe_data = pickle.dumps(params.in_out_params) + pickle.dumps(bad_key)
+    secret_data = pickle.dumps(params) + lwe_data
+
+    class RejectTransferThread:
+        def to_device(self, array):
+            pytest.fail('unexpected device transfer for nonbinary key')
+
+    with pytest.raises(ValueError, match='binary') as lwe_exc:
+        LweKey.load(io.BytesIO(lwe_data), RejectTransferThread())
+    assert str(bad_value) not in str(lwe_exc.value)
+
+    with pytest.raises(ValueError, match='binary') as sk_exc:
+        veyl_tfhe.VeylSecretKey.loads(secret_data, RejectTransferThread())
+    assert str(bad_value) not in str(sk_exc.value)
+
+
+@pytest.mark.parametrize('values', [
+    [0] * 8,
+    [1] * 8,
+    [0, 1, 1, 0, 1, 0, 0, 1],
+])
+def test_lwe_key_load_accepts_binary_values(values):
+    params = veyl_tfhe.VeylParameters(
+        security_profile=None, lwe_dimension=8, tlwe_polynomial_degree=64,
+        keyswitch_decomp_length=6)
+    raw = numpy.array(values, dtype=numpy.int32)
+    data = pickle.dumps(params) + pickle.dumps(params.in_out_params) + pickle.dumps(raw)
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        loaded = ctx.load_secret_key(data)
+    numpy.testing.assert_array_equal(loaded.lwe_key.key, raw)
+
+
+@pytest.mark.parametrize('profile', list(SECURITY_PROFILES))
+def test_insecure_rng_warning_for_named_profiles_and_matching_params(profile):
+    assert issubclass(veyl_tfhe.InsecureRNGWarning, UserWarning)
+    det = veyl_tfhe.DeterministicRNG(7)
+    with veyl_tfhe.Context(api='CPU', rng=det) as ctx:
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match=profile):
+            key = ctx.make_secret_key(security_profile=profile)
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match=profile):
+            ctx.encrypt(key, [True, False])
+
+        # Equivalent parameters constructed with security_profile=None or reloaded from bytes still warn.
+        explicit = veyl_tfhe.VeylParameters(security_profile=None, **SECURITY_PROFILES[profile])
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match=profile):
+            veyl_tfhe.VeylSecretKey.from_rng(ctx.thread, explicit, det)
+        reloaded = ctx.load_secret_key(key.dumps())
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match=profile):
+            veyl_tfhe.encrypt(ctx.thread, det, reloaded, [True])
+
+
+def test_insecure_rng_warning_covers_keygen_cloud_and_integer_encryption(monkeypatch):
+    class SubDeterministicRNG(veyl_tfhe.DeterministicRNG):
+        pass
+
+    with veyl_tfhe.Context(api='CPU', rng=SubDeterministicRNG(11)) as ctx:
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match='integer-128'):
+            key = ctx.make_secret_key(security_profile='integer-128')
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match='integer-128'):
+            ctx.encrypt_integer(key, [3, 5], bit_width=4)
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match='integer-128'):
+            integer.encrypt_signed_bits(ctx.thread, ctx.rng, key, [True, False])
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match='integer-128'):
+            integer.encrypt_integer(ctx.thread, ctx.rng, key, [-2, 1], 4, signed=True)
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match='integer-128'):
+            integer.encrypt_signed_uint(ctx.thread, ctx.rng, key, [0, 7], 4)
+
+        # Turning the warning into an error stops key generation before heavy work.
+        def unexpected(*args, **kwargs):
+            pytest.fail('unexpected key generation after InsecureRNGWarning error')
+
+        monkeypatch.setattr(api_low_level.TGswKey, 'from_rng', unexpected)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', veyl_tfhe.InsecureRNGWarning)
+            with pytest.raises(veyl_tfhe.InsecureRNGWarning):
+                ctx.make_cloud_key(key)
+            with pytest.raises(veyl_tfhe.InsecureRNGWarning):
+                veyl_tfhe.VeylCloudKey.from_rng(ctx.thread, key.params, ctx.rng, key)
+            with pytest.raises(veyl_tfhe.InsecureRNGWarning):
+                veyl_tfhe.make_key_pair(ctx.thread, ctx.rng, security_profile='balanced-128')
+            with pytest.raises(veyl_tfhe.InsecureRNGWarning):
+                ctx.make_key_pair(security_profile='balanced-128')
+
+        # Stubbing cloud-key internals verifies warning emission when not raised as error.
+        monkeypatch.setattr(
+            api_low_level.TGswKey, 'from_rng',
+            lambda thr, params, rng: SimpleNamespace(
+                tlwe_key=SimpleNamespace(key=SimpleNamespace(coeffs=numpy.zeros(1, numpy.int32)))))
+        monkeypatch.setattr(api_low_level.BootstrapKey, 'from_rng', lambda *a, **kw: object())
+        monkeypatch.setattr(api_low_level.LweKeyswitchKey, 'from_tgsw_key', lambda *a, **kw: object())
+        with pytest.warns(veyl_tfhe.InsecureRNGWarning, match='integer-128'):
+            veyl_tfhe.VeylCloudKey.from_rng(ctx.thread, key.params, ctx.rng, key)
+
+
+def test_insecure_rng_warning_filterable_silent_for_secure_or_research_and_reproducible(monkeypatch):
+    # Filterable with standard warnings filters and keeps DeterministicRNG reproducible.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('ignore', veyl_tfhe.InsecureRNGWarning)
+        with veyl_tfhe.Context(api='CPU', rng=veyl_tfhe.DeterministicRNG(31)) as c1, \
+                veyl_tfhe.Context(api='CPU', rng=veyl_tfhe.DeterministicRNG(31)) as c2:
+            k1 = c1.make_secret_key(security_profile='integer-128')
+            k2 = c2.make_secret_key(security_profile='integer-128')
+            b1 = c1.encrypt(k1, [True, False, True])
+            b2 = c2.encrypt(k2, [True, False, True])
+            i1 = c1.encrypt_integer(k1, [4, 9], 4)
+            i2 = c2.encrypt_integer(k2, [4, 9], 4)
+    assert caught == []
+    assert k1 == k2
+    assert b1 == b2
+    assert i1.data == i2.data
+
+    # Silent for SecureRNG on named profiles and for DeterministicRNG on non-profile parameters.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        with veyl_tfhe.Context(api='CPU') as secure_ctx:
+            secure_key = secure_ctx.make_secret_key(security_profile='integer-128')
+            secure_ctx.encrypt(secure_key, [True])
+            secure_ctx.encrypt_integer(secure_key, [2], 4)
+            integer.encrypt_signed_bits(secure_ctx.thread, secure_ctx.rng, secure_key, [True])
+            integer.encrypt_signed_uint(secure_ctx.thread, secure_ctx.rng, secure_key, [2], 4)
+        with veyl_tfhe.Context(api='CPU', rng=veyl_tfhe.DeterministicRNG(5)) as det_ctx:
+            small = dict(
+                security_profile=None, lwe_dimension=20, tlwe_polynomial_degree=64,
+                keyswitch_decomp_length=6)
+            small_key, _ = det_ctx.make_key_pair(**small)
+            det_ctx.encrypt(small_key, [True, False])
+            det_ctx.encrypt_integer(small_key, [3], 4, allow_unaudited_params=True)
+            integer.encrypt_signed_bits(det_ctx.thread, det_ctx.rng, small_key, [True])
+            integer.encrypt_signed_uint(det_ctx.thread, det_ctx.rng, small_key, [3], 4)
+            research_key = det_ctx.make_secret_key(security_profile=None)
+            det_ctx.encrypt(research_key, [False])
+    assert not [w for w in caught if issubclass(w.category, veyl_tfhe.InsecureRNGWarning)]

@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import io
 import math
-import operator
 from os import getpid
 import sys
 from typing import Any
@@ -22,7 +21,9 @@ from .random_numbers import SecureRNG, _rand_gaussian_torus32
 from .tgsw import TGswKey, TGswSampleArray, _borrow_nvidia_tgsw_backend
 from .utils import host_array
 from ._keygen import BOOTSTRAP_LOAD_CHUNK_BYTES, keygen_chunk_size
-from ._serialization import HEADER_BYTES, _Reader, Writer, dump_object, load_object, open_source
+from ._serialization import (
+    HEADER_BYTES, _Reader, Writer, check_expected, check_max_bytes, dump_object, limit_reads,
+    load_object, open_source)
 from ._typing import ReadableFile, Shape, Source
 
 
@@ -78,9 +79,7 @@ def cloud_sizes(params, gpu):
 
 
 def check_budget(sizes, max_bytes, *, available=None):
-    max_bytes = operator.index(max_bytes)
-    if not 0 < max_bytes <= sys.maxsize:
-        raise ValueError("max_bytes must be a positive byte count")
+    max_bytes = check_max_bytes(max_bytes)
     for name, size in zip(('input', 'host', 'device'), sizes):
         if size > max_bytes:
             raise ValueError(
@@ -108,6 +107,7 @@ _DECRYPT_BITS = 'veyl-tfhe-decrypt-only-lwe'
 _DECRYPT_INTEGER = 'veyl-tfhe-decrypt-only-integer'
 _DECRYPT_MASK_BITS = 13
 _DECRYPT_CHUNK_BYTES = 8 * 1024**2
+_PACK_CHUNK_BYTES = 1024**2  # Fits the CPU cache.
 
 
 def require_secure(rng):
@@ -332,7 +332,7 @@ def input_bytes(rng, secret, encoded, *, signed=None):
     return stream.getvalue()
 
 
-def load_input(header, file_obj, thr, max_bytes, *, bit_width=None):
+def load_input(header, file_obj, thr, max_bytes, *, bit_width=None, expected_shape=None):
     tag = _BITS if bit_width is None else _INTEGER
     if (type(header) is not tuple or len(header) != 4 or type(header[0]) is not str
             or header[0] != tag or type(header[1]) is not int or header[1] != 1):
@@ -343,6 +343,8 @@ def load_input(header, file_obj, thr, max_bytes, *, bit_width=None):
     sizes = input_sizes(shape, params.size, thr.nvidia_backend)
     if bit_width is not None and (not shape or shape[-1] != bit_width):
         raise ValueError("Compact integer shape does not match bit_width")
+    if expected_shape is not None:
+        check_expected("shape", expected_shape, shape)
     check_budget(sizes, max_bytes)
     _check_remaining(file_obj, 32 + 4 * math.prod(shape))
     seed = _words(_read(file_obj, 32), 'u4', (8,))
@@ -419,7 +421,7 @@ def _round_pack_13_cpu(
     b1 = numpy.ascontiguousarray(b, dtype=numpy.int32).reshape(rows)
     out_b = numpy.empty(rows, numpy.int32)
     out_packed = numpy.empty((rows, row_bytes), numpy.uint8)
-    step = max(1, _DECRYPT_CHUNK_BYTES // max(1, 4 * width))
+    step = max(1, _PACK_CHUNK_BYTES // max(1, 4 * width))
     with numpy.errstate(over='ignore'):
         for start in range(0, rows, step):
             stop = min(rows, start + step)
@@ -461,15 +463,17 @@ def decrypt_only_bytes(
                 out_b = dev_b.get()
                 out_packed = dev_packed.get()
         writer = Writer(stream)
-        writer.write(out_b.astype('<i4', copy=False).tobytes())
-        writer.write(out_packed.tobytes())
+        writer.write(out_b.astype('<i4', copy=False))
+        writer.write(out_packed)
     return stream.getvalue(), payload_offset
 
 
 def load_decrypt_only(
         file_obj: ReadableFile, max_bytes: int, *,
-        expect_integer: bool) -> tuple[bytes, int, LweParams, Shape, int | None, bool]:
-    header = load_object(file_obj, limit=HEADER_BYTES)
+        expect_integer: bool, data: bytes | None = None,
+) -> tuple[bytes, int, LweParams, Shape, int | None, bool]:
+    # ``data`` holds the complete immutable contents of ``file_obj``, if they are in memory.
+    header = load_object(limit_reads(file_obj, max_bytes), limit=HEADER_BYTES)
     tag = _DECRYPT_INTEGER if expect_integer else _DECRYPT_BITS
     other = _DECRYPT_BITS if expect_integer else _DECRYPT_INTEGER
     if type(header) is tuple and header[:1] == (other,):
@@ -499,7 +503,14 @@ def load_decrypt_only(
     row_bytes = _row_bytes_13(params.size)
     payload_len = rows * (4 + row_bytes)
     _check_remaining(file_obj, payload_len)
-    payload = _read(file_obj, payload_len) if payload_len else b''
+    start = 0
+    payload: bytes | bytearray | memoryview
+    if data is None or not isinstance(file_obj, io.BytesIO):
+        payload = _read(file_obj, payload_len) if payload_len else b''
+    else:
+        start = file_obj.tell()
+        payload = memoryview(data)[start:start + payload_len]
+        file_obj.seek(start + payload_len)
     used_bits = (params.size * _DECRYPT_MASK_BITS) % 8
     if rows and used_bits:
         packed_view = numpy.frombuffer(
@@ -511,6 +522,9 @@ def load_decrypt_only(
     meta = (bit_width, signed) if expect_integer else None
     dump_object(_decrypt_only_header(params, shape, meta), stream)
     payload_offset = stream.tell()
+    if (data is not None and start == payload_offset and len(data) == start + payload_len
+            and data.startswith(stream.getvalue())):
+        return data, payload_offset, params, shape, bit_width, signed
     if payload:
         stream.write(payload)
     return stream.getvalue(), payload_offset, params, shape, bit_width, signed
@@ -520,16 +534,16 @@ def load_decrypt_only_source(
         source: Source, max_bytes: int, *,
         expect_integer: bool) -> tuple[bytes, int, LweParams, Shape, int | None, bool]:
     if isinstance(source, (bytes, bytearray, memoryview)):
-        limit = operator.index(max_bytes)
-        if not 0 < limit <= sys.maxsize:
-            raise ValueError("max_bytes must be a positive byte count")
+        limit = check_max_bytes(max_bytes)
         size = memoryview(source).nbytes
         if size > limit:
             raise ValueError(
                 f"Compact input budget exceeded: need {size} bytes, max_bytes={limit}. "
                 "Pass a larger max_bytes for a trusted file")
         stream = io.BytesIO(source)
-        result = load_decrypt_only(stream, limit, expect_integer=expect_integer)
+        result = load_decrypt_only(
+            stream, limit, expect_integer=expect_integer,
+            data=source if type(source) is bytes else None)
         if stream.tell() != size:
             raise ValueError("Trailing data after decrypt-only record")
         return result
@@ -555,6 +569,11 @@ def decrypt_only_phases(
     key_u32 = host_array(key.key).astype(numpy.int32, copy=False).view(numpy.uint32)
     k_pad = numpy.pad(key_u32, (0, num_groups * 8 - width)) if num_groups * 8 != width else key_u32
     k8 = numpy.ascontiguousarray(k_pad.reshape(num_groups, 8).T)
+
+    def dot(values, part):
+        # Keep raw key arrays out of the function arguments shown in tracebacks.
+        return numpy.einsum('ij,j->i', values, k8[part], dtype=numpy.uint32)
+
     phases = numpy.empty(rows, numpy.int32)
     step = max(1, min(256, _DECRYPT_CHUNK_BYTES // max(1, 4 * width)))
     with numpy.errstate(over='ignore'):
@@ -564,16 +583,16 @@ def decrypt_only_phases(
             if padded_bytes != row_bytes:
                 chunk = numpy.pad(chunk, ((0, 0), (0, padded_bytes - row_bytes)))
             b = numpy.ascontiguousarray(
-                chunk.reshape(stop - start, num_groups, 13).transpose(2, 0, 1), dtype=numpy.uint32)
+                chunk.reshape(stop - start, num_groups, 13).transpose(2, 0, 1), dtype=numpy.uint16)
             b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12 = b
-            acc = (b0 | ((b1 & 0x1F) << 8)) @ k8[0]
-            acc += ((b1 >> 5) | (b2 << 3) | ((b3 & 0x03) << 11)) @ k8[1]
-            acc += ((b3 >> 2) | ((b4 & 0x7F) << 6)) @ k8[2]
-            acc += ((b4 >> 7) | (b5 << 1) | ((b6 & 0x0F) << 9)) @ k8[3]
-            acc += ((b6 >> 4) | (b7 << 4) | ((b8 & 0x01) << 12)) @ k8[4]
-            acc += ((b8 >> 1) | ((b9 & 0x3F) << 7)) @ k8[5]
-            acc += ((b9 >> 6) | (b10 << 2) | ((b11 & 0x07) << 10)) @ k8[6]
-            acc += ((b11 >> 3) | (b12 << 5)) @ k8[7]
+            acc = dot(b0 | ((b1 & 0x1F) << 8), 0)
+            acc += dot((b1 >> 5) | (b2 << 3) | ((b3 & 0x03) << 11), 1)
+            acc += dot((b3 >> 2) | ((b4 & 0x7F) << 6), 2)
+            acc += dot((b4 >> 7) | (b5 << 1) | ((b6 & 0x0F) << 9), 3)
+            acc += dot((b6 >> 4) | (b7 << 4) | ((b8 & 0x01) << 12), 4)
+            acc += dot((b8 >> 1) | ((b9 & 0x3F) << 7), 5)
+            acc += dot((b9 >> 6) | (b10 << 2) | ((b11 & 0x07) << 10), 6)
+            acc += dot((b11 >> 3) | (b12 << 5), 7)
             phases[start:stop] = (bodies[start:stop].view(numpy.uint32) - (acc << 19)).view(numpy.int32)
     return phases.reshape(shape)
 

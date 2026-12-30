@@ -25,7 +25,7 @@ Repository = "https://github.com/Vladymyr/veyl-tfhe"
 Changelog = "https://github.com/Vladymyr/veyl-tfhe/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "sphinx", "sphinx_autodoc_typehints"]
+dev = ["cryptography>=42", "pytest", "pytest-cov", "sphinx", "sphinx_autodoc_typehints"]
 nvidia = [
     "cuda-python>=13.2",
     "cupy-cuda12x[ctk]>=14.0",

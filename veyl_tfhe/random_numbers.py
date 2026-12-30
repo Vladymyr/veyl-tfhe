@@ -43,6 +43,10 @@ def _random_bytes(size):
     return result
 
 
+class InsecureRNGWarning(UserWarning):
+    """Warning emitted when :py:class:`DeterministicRNG` is used with a named security profile."""
+
+
 class DeterministicRNG:
     """
     A fast, but not cryptographically secure RNG.

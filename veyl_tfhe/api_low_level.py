@@ -1,5 +1,8 @@
 import contextlib
 import io
+import os
+import sys
+import warnings
 from numbers import Number
 from threading import Lock
 from typing import Any, Literal
@@ -7,7 +10,8 @@ from typing import Any, Literal
 import numpy
 from numpy.typing import NDArray
 
-from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, dump_object, load_object
+from ._serialization import (
+    DEFAULT_MAX_BYTES, HEADER_BYTES, BudgetError, dump_object, limit_reads, load_object, open_bytes)
 from ._typing import Bits, ReadableFile, Thread, WritableFile
 from .cpu_client import CpuThread
 from .numeric_functions import phase_to_t32
@@ -16,8 +20,8 @@ from .lwe import (
     DecryptOnlyCiphertext, DecryptOnlyInteger, LweParams, LweKey, LweSampleArray,
     _Ciphertext, _Transport, _transport_error, lwe_encrypt, lwe_decrypt, LweKeyswitchKey)
 from .memory_management import GPUMemoryPool
-from .random_numbers import DeterministicRNG, SecureRNG
-from .tgsw import TGswParams, TGswKey
+from .random_numbers import DeterministicRNG, InsecureRNGWarning, SecureRNG
+from .tgsw import TGswParams, TGswKey, TGswSampleArray
 from .tlwe import TLweParams
 from .bootstrap import BootstrapKey
 from .utils import check_same_memory
@@ -178,6 +182,43 @@ class VeylParameters:
             and self._effective_values() == other._effective_values())
 
 
+_NAMED_SECURITY_PROFILES = {
+    VeylParameters(security_profile=name): name
+    for name in SECURITY_PROFILES
+}
+_PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
+
+
+def _external_stacklevel(default: int = 3) -> int:
+    frame = sys._getframe(1) if hasattr(sys, '_getframe') else None
+    if frame is None:
+        return default
+    try:
+        level = 1
+        while frame is not None:
+            filename = frame.f_code.co_filename
+            if filename.startswith('<') or not os.path.abspath(filename).startswith(_PACKAGE_DIR):
+                return level
+            frame = frame.f_back
+            level += 1
+        return default
+    finally:
+        del frame
+
+
+def _warn_insecure_rng(rng: object, params: object, operation: str) -> None:
+    if not isinstance(rng, DeterministicRNG) or not isinstance(params, VeylParameters):
+        return
+    profile = _NAMED_SECURITY_PROFILES.get(params)
+    if profile is not None:
+        warnings.warn(
+            f"DeterministicRNG is not cryptographically secure for {operation} "
+            f"with security_profile={profile!r}; use SecureRNG outside tests and benchmarks",
+            InsecureRNGWarning,
+            stacklevel=_external_stacklevel(),
+        )
+
+
 def _load_parameters(file_obj):
     return _canonical_parameters(load_object(file_obj))
 
@@ -260,6 +301,7 @@ class VeylSecretKey:
         :param rng: an RNG object, one of :ref:`random-number-generators`.
         """
         _check_keygen_backend(thr, params)
+        _warn_insecure_rng(rng, params, 'secret key generation')
         lwe_key = LweKey.from_rng(thr, params.in_out_params, rng)
         return cls(params, lwe_key)
 
@@ -270,6 +312,42 @@ class VeylSecretKey:
         dump_object(self.params, file_obj)
         self.lwe_key.dump(file_obj)
 
+    def save_private(self, path: str | os.PathLike[str]) -> None:
+        """
+        Serialize into a new file at ``path`` created exclusively with mode ``0600``.
+
+        Opens and creates ``path`` in a single call and refuses to overwrite an
+        existing file. If writing fails, the created file is removed before
+        re-raising.
+
+        The file is not encrypted; store it only in a trusted, owner-private
+        directory and protect it at rest with OS or key-store controls. On
+        non-POSIX platforms (such as Windows), ``0600`` does not set owner-only
+        ACLs, and on POSIX it relies on the filesystem enforcing mode bits and
+        the parent directory being trusted.
+        """
+        target = os.fspath(path)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, 'O_NOFOLLOW'):
+            flags |= os.O_NOFOLLOW
+        if hasattr(os, 'O_BINARY'):
+            flags |= os.O_BINARY
+        fd = os.open(target, flags, 0o600)
+        try:
+            try:
+                stream = os.fdopen(fd, 'wb')
+            except BaseException:
+                os.close(fd)
+                raise
+            with stream:
+                self.dump(stream)
+        except BaseException:
+            try:
+                os.unlink(target)
+            except OSError:
+                pass
+            raise
+
     def dumps(self) -> bytes:
         """
         Serialize into a bytestring.
@@ -279,14 +357,19 @@ class VeylSecretKey:
         return file_obj.getvalue()
 
     @classmethod
-    def load(cls, file_obj: ReadableFile, thr: Thread) -> 'VeylSecretKey':
+    def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int | None = None) -> 'VeylSecretKey':
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the thread ``thr`` to store arrays.
+
+        :param max_bytes: limit for the bytes read from the file. By default there is no limit.
         """
+        file_obj = limit_reads(file_obj, max_bytes)
         params = _load_parameters(file_obj)
         try:
             lwe_key = LweKey.load(file_obj, thr)
+        except BudgetError:
+            raise
         except ValueError as error:
             raise ValueError(f"The file does not contain a valid secret key: {error}") from None
         if lwe_key.params != params.in_out_params:
@@ -294,13 +377,14 @@ class VeylSecretKey:
         return cls(params, lwe_key)
 
     @classmethod
-    def loads(cls, s: bytes, thr: Thread) -> 'VeylSecretKey':
+    def loads(cls, s: bytes, thr: Thread, *, max_bytes: int | None = None) -> 'VeylSecretKey':
         """
         Deserialize from the given bytestring
         using the thread ``thr`` to store arrays.
+
+        :param max_bytes: limit for the size of ``s``. By default there is no limit.
         """
-        file_obj = io.BytesIO(s)
-        return cls.load(file_obj, thr)
+        return cls.load(open_bytes(s, max_bytes), thr, max_bytes=max_bytes)
 
     def __eq__(self, other: object) -> bool:
         return (
@@ -390,6 +474,7 @@ class VeylCloudKey:
 
         _check_keygen_backend(thr, params)
         _require_key(secret_key, 'lwe_key', 'VeylSecretKey')
+        _warn_insecure_rng(rng, params, 'cloud key generation')
         tgsw_key = TGswKey.from_rng(thr, params.tgsw_params, rng)
         check_same_memory(secret_key.lwe_key.key, tgsw_key.tlwe_key.key.coeffs)
         bk = BootstrapKey.from_rng(thr, rng, secret_key.lwe_key, tgsw_key)
@@ -416,12 +501,18 @@ class VeylCloudKey:
         return file_obj.getvalue()
 
     @classmethod
-    def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'VeylCloudKey':
+    def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int | None = None) -> 'VeylCloudKey':
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the thread ``thr`` to store arrays.
+
+        :param max_bytes: with a value, the limit for the bytes read from the file, and for a
+            compact file also for the expanded arrays. For a full CPU key loaded on a GPU,
+            the device arrays must fit the limit too. By default compact files have a limit
+            of 2 GiB, and full files have no limit.
         """
-        header = load_object(file_obj, limit=HEADER_BYTES)
+        reader = limit_reads(file_obj, max_bytes)
+        header = load_object(reader, limit=HEADER_BYTES)
         device_id = getattr(thr, 'device_id', None)
         if device_id is None:
             device = contextlib.nullcontext()
@@ -431,22 +522,36 @@ class VeylCloudKey:
         with device:  # allocate both halves on the thread's device, not the current one
             if type(header) is tuple:
                 from ._compact import load_cloud
-                return load_cloud(header, file_obj, thr, max_bytes)
+                return load_cloud(
+                    header, file_obj, thr, DEFAULT_MAX_BYTES if max_bytes is None else max_bytes)
             params = _canonical_parameters(header)
-            bootstrap_key = BootstrapKey.load(file_obj, thr)
-            keyswitch_key = LweKeyswitchKey.load(file_obj, thr)
+            bootstrap_key = BootstrapKey.load(reader, thr)
+            keyswitch_key = LweKeyswitchKey.load(reader, thr)
             _check_cloud_key(params, bootstrap_key, keyswitch_key)
+            if (max_bytes is not None and getattr(thr, 'nvidia_backend', False)
+                    and isinstance(bootstrap_key.tgsw, TGswSampleArray)):
+                # A full CPU key expands its int32 coefficients to uint64 on the GPU.
+                if isinstance(keyswitch_key, LweKeyswitchKey):
+                    lwe = keyswitch_key.lwe
+                    switch_bytes = lwe.a.nbytes + lwe.b.nbytes + lwe.current_variances.nbytes
+                else:
+                    switch_bytes = keyswitch_key.seed.nbytes + keyswitch_key.bodies.nbytes
+                device_bytes = bootstrap_key.tgsw.storage.size * 8 + switch_bytes
+                if device_bytes > reader.limit:
+                    raise BudgetError(
+                        f"Cloud key device budget exceeded: need {device_bytes} bytes, "
+                        f"max_bytes={reader.limit}")
             bootstrap_key = bootstrap_key.to_thread(thr)
         return cls(params, bootstrap_key, keyswitch_key)
 
     @classmethod
-    def loads(cls, s: bytes, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'VeylCloudKey':
+    def loads(cls, s: bytes, thr: Thread, *, max_bytes: int | None = None) -> 'VeylCloudKey':
         """
         Deserialize from the given bytestring
-        using the thread ``thr`` to store arrays.
+        using the thread ``thr`` to store arrays. ``max_bytes`` has the same meaning
+        as in :py:meth:`load` and also limits the size of ``s``.
         """
-        file_obj = io.BytesIO(s)
-        return cls.load(file_obj, thr, max_bytes=max_bytes)
+        return cls.load(open_bytes(s, max_bytes), thr, max_bytes=max_bytes)
 
     def __eq__(self, other: object) -> bool:
         return (
@@ -531,6 +636,7 @@ def encrypt(
     """
     _require_key(key, 'lwe_key', 'VeylSecretKey')
     message = _plaintext_bits(message)
+    _warn_insecure_rng(rng, key.params, 'encryption')
     result = empty_ciphertext(thr, key.params, message.shape, memory_pool=memory_pool)
     mus = thr.to_device(bool_to_t32(message))
     noise = key.params.in_out_params.min_noise

@@ -1,6 +1,7 @@
 import sys
 from dataclasses import dataclass
 from threading import Lock
+from types import EllipsisType
 from typing import Any, Iterable, Literal, Sequence, overload
 import weakref
 
@@ -9,9 +10,9 @@ from numpy.typing import NDArray
 
 from .cuda_env import thread_device as _thread_device
 from .cpu_client import CpuThread
-from ._serialization import DEFAULT_MAX_BYTES, open_source
+from ._serialization import DEFAULT_MAX_BYTES, check_expected, expected_axes, open_source
 from ._typing import Bits, Integers, Shape, Source, Thread
-from .integer import BitArray, SignedIntegerEvaluator
+from .integer import BitArray, SignedIntegerEvaluator, _check_expected_type, _expected_integer
 from .lwe import (
     DecryptOnlyCiphertext, DecryptOnlyInteger, LweSampleArray,
     _Ciphertext, _DecryptOnly, _Transport, _check_transport, _transport_error)
@@ -697,7 +698,9 @@ class Context:
                 self._nvidia_backend_tokens.add(retain_nvidia_tgsw_backend(
                     params, device_id, key_ptr))
 
-    def load_ciphertext(self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> LweSampleArray:
+    def load_ciphertext(
+            self, file_or_bytestring: Source, *, max_bytes: int | None = None,
+            expected_shape: Shape | None = None) -> LweSampleArray:
         """
         Load a ciphertext (a :py:class:`LweSampleArray` object) serialized with
         :py:meth:`LweSampleArray.dump` or :py:meth:`LweSampleArray.dumps`
@@ -705,47 +708,88 @@ class Context:
 
         The low-level analogues: :py:meth:`LweSampleArray.load` and :py:meth:`LweSampleArray.loads`.
 
-        :param max_bytes: limit for a file made with ``compact=True``, for its data and for the
-            expanded arrays. It has no effect on full files.
+        :param max_bytes: with a value, the limit for the bytes read from the file or the size of
+            the given bytes. For a file made with ``compact=True`` it also limits the expanded
+            arrays. By default compact files have a limit of 2 GiB, and full files have no limit.
+        :param expected_shape: with a value, reject a ciphertext of another shape before its
+            arrays are expanded or copied to the GPU.
         :returns: an :py:class:`LweSampleArray` object
         """
         self._check_open()
         with _thread_device(self.thread):
-            return LweSampleArray.load(open_source(file_or_bytestring), self.thread, max_bytes=max_bytes)
+            return LweSampleArray.load(
+                open_source(file_or_bytestring, max_bytes), self.thread, max_bytes=max_bytes,
+                expected_shape=expected_shape)
 
-    def load_integer(self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> BitArray:
+    def load_integer(
+            self, file_or_bytestring: Source, *, max_bytes: int | None = None,
+            expected_batch_shape: Shape | None = None,
+            expected_bit_width: int | None | EllipsisType = ...,
+            expected_signed: bool | None = None) -> BitArray:
         """
         Load encrypted integers or bits (a :py:class:`~veyl_tfhe.integer.BitArray` object)
         serialized with :py:meth:`BitArray.dump <veyl_tfhe.integer.BitArray.dump>` or
         :py:meth:`BitArray.dumps <veyl_tfhe.integer.BitArray.dumps>`
         into the context memory space.
 
-        :param max_bytes: limit for a file made with ``compact=True``, for its data and for the
-            expanded arrays. It has no effect on full files.
+        :param max_bytes: with a value, the limit for the bytes read from the file or the size of
+            the given bytes. For a file made with ``compact=True`` it also limits the expanded
+            arrays. By default compact files have a limit of 2 GiB, and full files have no limit.
+        :param expected_batch_shape: with a value, reject another shape of the integer array.
+            The shape does not include the bit axis.
+        :param expected_bit_width: with a value, reject another bit width. ``None`` accepts
+            only comparison flags. The default ``...`` accepts every width.
+        :param expected_signed: with a value, reject the other signedness. Flags are unsigned.
         :returns: a :py:class:`~veyl_tfhe.integer.BitArray` object
         """
         self._check_open()
-        return BitArray.load(open_source(file_or_bytestring), self.thread, max_bytes=max_bytes)
+        return BitArray.load(
+            open_source(file_or_bytestring, max_bytes), self.thread, max_bytes=max_bytes,
+            expected_batch_shape=expected_batch_shape, expected_bit_width=expected_bit_width,
+            expected_signed=expected_signed)
 
     def load_decrypt_only_ciphertext(
-            self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> DecryptOnlyCiphertext:
+            self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES,
+            expected_shape: Shape | None = None) -> DecryptOnlyCiphertext:
         """Load a :py:class:`DecryptOnlyCiphertext` (works with ``api='CPU'`` without CuPy).
 
         Bytes-like inputs must hold one complete record; file objects read one record.
+
+        :param max_bytes: limit for the data and for the memory that loading needs.
+        :param expected_shape: with a value, reject a ciphertext of another shape.
         """
         self._check_open()
-        return DecryptOnlyCiphertext._from_source(file_or_bytestring, max_bytes)
+        expected_shape = expected_axes(expected_shape)
+        result = DecryptOnlyCiphertext._from_source(file_or_bytestring, max_bytes)
+        if expected_shape is not None:
+            check_expected("shape", expected_shape, result.shape)
+        return result
 
     def load_decrypt_only_integer(
-            self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> DecryptOnlyInteger:
+            self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES,
+            expected_batch_shape: Shape | None = None,
+            expected_bit_width: int | None | EllipsisType = ...,
+            expected_signed: bool | None = None) -> DecryptOnlyInteger:
         """Load a :py:class:`DecryptOnlyInteger` (works with ``api='CPU'`` without CuPy).
 
         Bytes-like inputs must hold one complete record; file objects read one record.
+
+        :param max_bytes: limit for the data and for the memory that loading needs.
+        :param expected_batch_shape: with a value, reject another shape of the integer array.
+            The shape does not include the bit axis.
+        :param expected_bit_width: with a value, reject another bit width. ``None`` accepts
+            only comparison flags. The default ``...`` accepts every width.
+        :param expected_signed: with a value, reject the other signedness. Flags are unsigned.
         """
         self._check_open()
-        return DecryptOnlyInteger._from_source(file_or_bytestring, max_bytes)
+        expected = _expected_integer(expected_batch_shape, expected_bit_width, expected_signed)
+        result = DecryptOnlyInteger._from_source(file_or_bytestring, max_bytes)
+        _check_expected_type(expected, result.bit_width, result.signed)
+        if expected[0] is not None:
+            check_expected("batch shape", expected[0], result.batch_shape)
+        return result
 
-    def load_secret_key(self, file_or_bytestring: Source) -> VeylSecretKey:
+    def load_secret_key(self, file_or_bytestring: Source, *, max_bytes: int | None = None) -> VeylSecretKey:
         """
         Load a secret key (a :py:class:`VeylSecretKey` object) serialized with
         :py:meth:`VeylSecretKey.dump` or :py:meth:`VeylSecretKey.dumps`
@@ -753,13 +797,16 @@ class Context:
 
         The low-level analogues: :py:meth:`VeylSecretKey.load` and :py:meth:`VeylSecretKey.loads`.
 
+        :param max_bytes: with a value, the limit for the bytes read from the file or the size of
+            the given bytes. By default there is no limit.
         :returns: a :py:class:`VeylSecretKey` object
         """
         self._check_open()
         with _thread_device(self.thread):
-            return VeylSecretKey.load(open_source(file_or_bytestring), self.thread)
+            return VeylSecretKey.load(
+                open_source(file_or_bytestring, max_bytes), self.thread, max_bytes=max_bytes)
 
-    def load_cloud_key(self, file_or_bytestring: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> VeylCloudKey:
+    def load_cloud_key(self, file_or_bytestring: Source, *, max_bytes: int | None = None) -> VeylCloudKey:
         """
         Load a cloud key (a :py:class:`VeylCloudKey` object) serialized with
         :py:meth:`VeylCloudKey.dump` or :py:meth:`VeylCloudKey.dumps`
@@ -768,13 +815,16 @@ class Context:
 
         The low-level analogues: :py:meth:`VeylCloudKey.load` and :py:meth:`VeylCloudKey.loads`.
 
-        :param max_bytes: limit for a file made with ``compact=True``, for its data and for the
-            expanded arrays. It has no effect on full files.
+        :param max_bytes: with a value, the limit for the bytes read from the file or the size of
+            the given bytes. For a file made with ``compact=True`` it also limits the expanded
+            arrays. For a full CPU key loaded on a GPU it also limits the device arrays.
+            By default compact files have a limit of 2 GiB, and full files have no limit.
         :returns: a :py:class:`VeylCloudKey` object
         """
         self._check_open()
         with _thread_device(self.thread):
-            cloud_key = VeylCloudKey.load(open_source(file_or_bytestring), self.thread, max_bytes=max_bytes)
+            cloud_key = VeylCloudKey.load(
+                open_source(file_or_bytestring, max_bytes), self.thread, max_bytes=max_bytes)
         self._retain_nvidia_backend(cloud_key)
         return cloud_key
 
@@ -910,7 +960,9 @@ class VirtualMachine:
         with _thread_device(self.thread):
             return empty_ciphertext(self.thread, self.params, shape, memory_pool=self.memory_pool)
 
-    def load_ciphertext(self, file: Source, *, max_bytes: int = DEFAULT_MAX_BYTES) -> LweSampleArray:
+    def load_ciphertext(
+            self, file: Source, *, max_bytes: int | None = None,
+            expected_shape: Shape | None = None) -> LweSampleArray:
         """
         Load a ciphertext (a :py:class:`~veyl_tfhe.LweSampleArray` object) serialized with
         :py:meth:`LweSampleArray.dump <veyl_tfhe.LweSampleArray.dump>` into the context memory space.
@@ -918,13 +970,18 @@ class VirtualMachine:
 
         The low-level analogue: :py:meth:`LweSampleArray.load <veyl_tfhe.LweSampleArray.load>`.
 
-        :param max_bytes: limit for a file made with ``compact=True``, for its data and for the
-            expanded arrays. It has no effect on full files.
+        :param max_bytes: with a value, the limit for the bytes read from the file or the size of
+            the given bytes. For a file made with ``compact=True`` it also limits the expanded
+            arrays. By default compact files have a limit of 2 GiB, and full files have no limit.
+        :param expected_shape: with a value, reject a ciphertext of another shape before its
+            arrays are expanded or copied to the GPU.
         :returns: an :py:class:`~veyl_tfhe.LweSampleArray` object
         """
         self._check_open()
         with _thread_device(self.thread):
-            return LweSampleArray.load(open_source(file), self.thread, max_bytes=max_bytes)
+            return LweSampleArray.load(
+                open_source(file, max_bytes), self.thread, max_bytes=max_bytes,
+                expected_shape=expected_shape)
 
     def _gate(self, name, *args, dest: LweSampleArray | None = None) -> LweSampleArray:
         self._check_open()

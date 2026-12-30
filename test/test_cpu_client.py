@@ -12,7 +12,7 @@ import numpy
 import pytest
 
 import veyl_tfhe
-from veyl_tfhe import integer
+from veyl_tfhe import integer, lwe, random_numbers
 from veyl_tfhe.api_high_level import _check_gate_inputs
 from veyl_tfhe.api_low_level import _require_key
 from veyl_tfhe.bootstrap import _BOOTSTRAP_KEY_FORMAT_MARKER, BootstrapKey
@@ -125,6 +125,71 @@ def test_encrypt_save_load_decrypt(context, shape):
     result = context.decrypt(secret_key, ciphertext)
     assert result.shape == shape
     numpy.testing.assert_array_equal(result, message)
+
+
+@pytest.mark.parametrize('shape', [(), (0,), (1,), (3,), (300,), (2, 0), (5, 60), (2, 3, 50)])
+def test_mask_key_product_is_exact(shape):
+    width = 33
+    rng = numpy.random.RandomState(4)
+    masks = rng.randint(-2**31, 2**31, shape + (width,), dtype=numpy.int32)
+    masks[..., :3] = -2**31, 2**31 - 1, -1
+    params = lwe.LweParams(width, 1e-5, 0.1)
+    strided = numpy.repeat(masks, 2, axis=-1)[..., ::2]
+    for bits in (numpy.zeros(width), numpy.ones(width), rng.randint(0, 2, width)):
+        key = LweKey(params, bits.astype(numpy.int32))
+        expected = (masks.astype(numpy.int64) @ key.key.astype(numpy.int64)).astype(numpy.uint32)
+        for values in (masks, strided, numpy.asfortranarray(masks)):
+            product = lwe._mask_key_product(values, key)
+            assert isinstance(product, numpy.ndarray)
+            assert product.shape == shape and product.dtype == numpy.int32
+            numpy.testing.assert_array_equal(product.view(numpy.uint32), expected)
+
+
+def test_large_secure_encryption_bounds_the_masks(monkeypatch):
+    drawn = []
+
+    def source(size):
+        drawn.append(size)
+        return numpy.random.RandomState(size).bytes(size)
+
+    with veyl_tfhe.Context(api='CPU') as ctx:
+        key = ctx.make_secret_key(**{**_SMALL, 'lwe_dimension': 500})
+        bits = numpy.random.RandomState(6).randint(0, 2, (3, 1500)).astype(bool)
+        monkeypatch.setattr(random_numbers, 'urandom', source)
+        ciphertext = ctx.encrypt(key, bits)
+        numpy.testing.assert_array_equal(ctx.decrypt(key, ciphertext), bits)
+    # Two 64-bit words for each pair of noise samples, then the masks.
+    noise, masks = 8 * bits.size, 4 * bits.size * 500
+    assert sum(drawn) == noise + masks
+    assert max(drawn) <= lwe._CPU_CRYPT_CHUNK_BYTES // 2
+
+
+@pytest.mark.parametrize('custom', [False, True])
+def test_large_encryption_keeps_the_draws_of_other_generators(custom):
+    class Custom(veyl_tfhe.SecureRNG):
+        def __init__(self):
+            self.source, self.calls = veyl_tfhe.DeterministicRNG(8), []
+
+        def uniform_bool(self, shape):
+            return self.source.uniform_bool(shape)
+
+        def uniform_torus32(self, shape):
+            self.calls.append(shape)
+            return self.source.uniform_torus32(shape)
+
+        def gauss(self, shape, std_dev):
+            return self.source.gauss(shape, std_dev)
+
+    params = veyl_tfhe.VeylParameters(**{**_SMALL, 'lwe_dimension': 500}).in_out_params
+    thread, reference = veyl_tfhe.CpuThread(), veyl_tfhe.DeterministicRNG(8)
+    key = LweKey(params, numpy.random.RandomState(1).randint(0, 2, 500, dtype=numpy.int32))
+    rng = Custom() if custom else veyl_tfhe.DeterministicRNG(8)
+    result = veyl_tfhe.LweSampleArray.empty(thread, params, (4500,))
+    lwe.lwe_encrypt(thread, rng, result, numpy.zeros(4500, numpy.int32), params.min_noise, key)
+    reference.gauss((4500,), params.min_noise)
+    numpy.testing.assert_array_equal(result.a, reference.uniform_torus32((4500, 500)))
+    if custom:
+        assert rng.calls == [(4500, 500)]
 
 
 def test_ciphertext_views_and_assignment(context):
@@ -684,6 +749,67 @@ def test_decrypt_only_rounding_ties_wrap_and_compensation():
             snap._data, snap._payload_offset, params, snap.shape, key)[0]) % 2**32
         diff = (new_phase - orig_phase + 2**31) % 2**32 - 2**31
         assert diff == expected_comp - sum(ri * int(si) for ri, si in zip(expected_r, key_bits))
+
+
+@pytest.mark.parametrize('rows,width', [(1, 1), (3, 16), (257, 17), (600, 1001)])
+def test_decrypt_only_packing_and_phases_are_exact(rows, width):
+    from veyl_tfhe import _compact
+
+    rng = numpy.random.RandomState(width)
+    masks = rng.randint(-2**31, 2**31, (rows, width), dtype=numpy.int32)
+    masks[0] = -2**19  # The largest 13-bit value in each position.
+    bodies = rng.randint(-2**31, 2**31, rows, dtype=numpy.int32)
+    params = lwe.LweParams(width, 1e-5, 0.1)
+    snap = veyl_tfhe.LweSampleArray(
+        params, masks, bodies, numpy.zeros(rows, numpy.float32)).to_decrypt_only()
+
+    values = masks.view(numpy.uint32).astype(numpy.int64)
+    rounded = numpy.rint(values / 2**19).astype(numpy.int64)  # exact ties go to even
+    residual = (rounded * 2**19 - values).sum(axis=-1)
+    new_bodies = bodies + numpy.rint(residual / 2).astype(numpy.int64)
+    shifts = numpy.arange(13)
+    packed = numpy.packbits(
+        ((rounded[..., None] >> shifts) & 1).astype(numpy.uint8).reshape(rows, -1),
+        axis=-1, bitorder='little')
+    payload = new_bodies.astype(numpy.uint32).astype('<u4').tobytes() + packed.tobytes()
+    assert snap.dumps()[snap._payload_offset:] == payload
+
+    for bits in (numpy.zeros(width), numpy.ones(width), rng.randint(0, 2, width)):
+        key = LweKey(params, bits.astype(numpy.int32))
+        expected = new_bodies - (rounded % 2**13 * 2**19) @ key.key.astype(numpy.int64)
+        phases = _compact.decrypt_only_phases(
+            snap._data, snap._payload_offset, params, snap.shape, key)
+        assert phases.dtype == numpy.int32
+        numpy.testing.assert_array_equal(phases.view(numpy.uint32), expected.astype(numpy.uint32))
+
+
+def test_decrypt_only_load_reuses_only_canonical_bytes(context):
+    class Bytes(bytes):
+        pass
+
+    key = context.make_secret_key(**_SMALL)
+    bits = context.encrypt(key, [True, False, True]).to_decrypt_only()
+    nums = context.encrypt_integer(key, [5, 6], 4, allow_unaudited_params=True).to_decrypt_only()
+    empty = context.encrypt(key, numpy.zeros((2, 0), bool)).to_decrypt_only()
+    for item in (bits, nums, empty):
+        raw, loads = item.dumps(), type(item).loads
+        assert loads(raw)._data is raw
+        # A different pickle protocol gives the same header in other bytes.
+        header = pickle.dumps(pickle.loads(raw), 2)
+        other = header + raw[item._payload_offset:]
+        assert header != raw[:item._payload_offset]
+        mutable = bytearray(raw)
+        for source in (mutable, memoryview(raw), Bytes(raw), other):
+            loaded = loads(source)
+            assert loaded == item and type(loaded._data) is bytes and loaded._data is not source
+        loaded = loads(mutable)
+        mutable[-1] ^= 1
+        assert loaded == item
+        assert type(item).load(io.BytesIO(raw)) == item
+        with pytest.raises(ValueError, match='Trailing'):
+            loads(other + b'x')
+    with pytest.raises(ValueError, match='payload'):
+        type(bits).loads(bits.dumps()[:-1])
 
 
 @pytest.mark.parametrize('shape,dim', [

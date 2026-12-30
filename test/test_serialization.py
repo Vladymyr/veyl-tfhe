@@ -10,10 +10,14 @@ from types import SimpleNamespace
 import numpy
 import pytest
 
-from veyl_tfhe import Context, VeylCloudKey, VeylParameters, VeylSecretKey
-from veyl_tfhe._serialization import Writer, dump_object, load_array, load_object
+from veyl_tfhe import Context, VeylCloudKey, VeylParameters, VeylSecretKey, _compact, api_low_level, integer, lwe
+from veyl_tfhe._serialization import (
+    HEADER_BYTES, BoundedReader, Writer, dump_object, load_array, load_object)
+from veyl_tfhe.api_high_level import VirtualMachine
 from veyl_tfhe.api_low_level import _check_cloud_key
+from veyl_tfhe.integer import BitArray
 from veyl_tfhe.lwe import LweParams, LweSampleArray
+from veyl_tfhe.tgsw import TGswSampleArray
 from utils import HostThread
 
 
@@ -607,3 +611,182 @@ def test_decrypt_only_padding_truncation_trailing_and_streams(monkeypatch):
         stream = _Stream(first.dumps() + second.dumps(), limit=7)
         assert ctx.load_decrypt_only_ciphertext(stream) == first
         assert ctx.load_decrypt_only_integer(stream) == second
+
+
+@pytest.fixture(scope='module')
+def small_files():
+    """Full and compact files of small CPU keys and ciphertexts, by loader name."""
+    options = dict(security_profile=None, lwe_dimension=17, tlwe_polynomial_degree=64)
+    with Context(api='CPU') as ctx:
+        key = ctx.make_secret_key(**options)
+        integers = [ctx.encrypt_integer(key, [[-1, 2, 3]], 4, signed=True, allow_unaudited_params=True,
+                                        compact=compact) for compact in (False, True)]
+        flags = BitArray.from_boolean_ciphertext(ctx.encrypt(key, [True, False]), l1_norm=1)
+        return SimpleNamespace(
+            secret=key.dumps(),
+            cloud=[ctx.make_cloud_key(key, compact=compact).dumps() for compact in (False, True)],
+            bits=[ctx.encrypt(key, [[True, False, True]], compact=compact).dumps() for compact in (False, True)],
+            integers=[item.dumps() for item in integers],
+            flags=flags.dumps(),
+            small_bits=ctx.encrypt(key, [True, False]).to_decrypt_only().dumps(),
+            small_integers=integers[0].to_decrypt_only().dumps(),
+            small_flags=flags.to_decrypt_only().dumps())
+
+
+def _full_loaders(files):
+    return [('load_secret_key', VeylSecretKey, files.secret), ('load_cloud_key', VeylCloudKey, files.cloud[0]),
+            ('load_ciphertext', LweSampleArray, files.bits[0]), ('load_integer', BitArray, files.integers[0])]
+
+
+def test_max_bytes_covers_all_parts_of_full_files(small_files):
+    with Context(api='CPU') as ctx:
+        for name, cls, data in _full_loaders(small_files):
+            size, load = len(data), getattr(ctx, name)
+            expected = load(data)
+            # The limit is exact, and the next record in the stream does not count.
+            stream = _Stream(data + b'rest', limit=1000)
+            assert load(stream, max_bytes=size) == expected
+            assert stream.read(100) == b'rest'
+            assert load(data, max_bytes=size) == cls.loads(data, ctx.thread, max_bytes=size) == expected
+            assert load(data, max_bytes=None) == expected
+            for limit in (1, size // 2, size - 1):
+                for call in (lambda: load(data, max_bytes=limit), lambda: load(io.BytesIO(data), max_bytes=limit),
+                             lambda: cls.loads(data, ctx.thread, max_bytes=limit),
+                             lambda: cls.load(io.BytesIO(data), ctx.thread, max_bytes=limit)):
+                    with pytest.raises(ValueError, match='^Input budget exceeded'):
+                        call()
+            for limit in (0, -1, 2**70):
+                with pytest.raises(ValueError, match='positive byte count'):
+                    load(io.BytesIO(data), max_bytes=limit)
+            with pytest.raises(TypeError):
+                load(data, max_bytes='1000')
+
+
+def test_default_limit_is_only_for_compact_files(small_files, monkeypatch):
+    for module in (api_low_level, integer, lwe):
+        monkeypatch.setattr(module, 'DEFAULT_MAX_BYTES', 1)
+    with Context(api='CPU') as ctx:
+        for name, _, data in _full_loaders(small_files):
+            getattr(ctx, name)(data)
+        for name, data in [('load_cloud_key', small_files.cloud[1]), ('load_ciphertext', small_files.bits[1]),
+                           ('load_integer', small_files.integers[1])]:
+            with pytest.raises(ValueError, match='Compact input budget'):
+                getattr(ctx, name)(data)
+            getattr(ctx, name)(data, max_bytes=2**30)
+            with pytest.raises(ValueError, match='Compact .* budget'):
+                getattr(ctx, name)(data, max_bytes=len(data))
+
+
+def test_size_is_checked_before_bytes_are_copied(monkeypatch):
+    monkeypatch.setattr(io, 'BytesIO', lambda *args: pytest.fail('copied bytes before the size check'))
+    big = memoryview(bytearray(2048)).cast('I')  # 512 items
+    with Context(api='CPU') as ctx:
+        for name, cls in [('load_secret_key', VeylSecretKey), ('load_cloud_key', VeylCloudKey),
+                          ('load_ciphertext', LweSampleArray), ('load_integer', BitArray)]:
+            for call in (lambda: getattr(ctx, name)(big, max_bytes=1024),
+                         lambda: cls.loads(big, ctx.thread, max_bytes=1024)):
+                with pytest.raises(ValueError, match='got 2048 bytes'):
+                    call()
+
+
+@pytest.mark.parametrize('limit', [None, HEADER_BYTES])
+def test_false_size_is_rejected_before_reading_data(limit):
+    data = pickle.PROTO + b'\5' + pickle.BINBYTES8 + struct.pack('<Q', 2**20) + bytes(2**20)
+    stream = io.BytesIO(data)
+    with pytest.raises(ValueError, match='limit' if limit else 'budget'):
+        load_object(BoundedReader(stream, 2**19), limit=limit)
+    assert stream.tell() < 100
+
+
+def test_line_without_end_stays_in_the_budget():
+    stream = io.BytesIO(pickle.INT + b'1' * 10_000)
+    with pytest.raises(ValueError, match='budget'):
+        load_object(BoundedReader(stream, 100))
+    assert stream.tell() == 100
+
+
+def test_empty_bootstrap_array_is_rejected():
+    # The loader makes an array from the first axes, which hold no data here.
+    params = VeylParameters(security_profile=None).tgsw_params
+    array = numpy.empty((2**20, 2**10, 2**10, 1, 0), numpy.int32)
+    with pytest.raises(ValueError, match='array with data'):
+        TGswSampleArray.load(_stream(params, array))
+
+
+def test_expected_ciphertext_shape(small_files):
+    with Context(api='CPU') as ctx:
+        vm = VirtualMachine(ctx.thread, ctx.load_cloud_key(small_files.cloud[0]))
+        loaders = [(load, data) for data in small_files.bits for load in (
+            ctx.load_ciphertext, vm.load_ciphertext,
+            lambda data, **options: LweSampleArray.loads(data, ctx.thread, **options),
+            lambda data, **options: LweSampleArray.load(io.BytesIO(data), ctx.thread, **options))]
+        for load, data in loaders:
+            for shape in ((1, 3), [1, numpy.int64(3)], None):
+                assert load(data, expected_shape=shape).shape == (1, 3)
+            for shape in ((), (3,), (3, 1), (1, 3, 17), (1, -1)):
+                with pytest.raises(ValueError, match='^Expected shape'):
+                    load(data, expected_shape=shape)
+        assert ctx.load_decrypt_only_ciphertext(small_files.small_bits, expected_shape=[2]).shape == (2,)
+        with pytest.raises(ValueError, match='^Expected shape'):
+            ctx.load_decrypt_only_ciphertext(small_files.small_bits, expected_shape=(3,))
+
+
+def test_expected_integer_type(small_files):
+    right = dict(expected_batch_shape=(1, 3), expected_bit_width=4, expected_signed=True)
+    flag = dict(expected_batch_shape=(2,), expected_bit_width=None, expected_signed=False)
+    with Context(api='CPU') as ctx:
+        loaders = [(ctx.load_integer, *small_files.integers, small_files.flags),
+                   (lambda data, **options: BitArray.loads(data, ctx.thread, **options),
+                    *small_files.integers, small_files.flags),
+                   (ctx.load_decrypt_only_integer, small_files.small_integers, small_files.small_flags)]
+        for load, *integers, flags in loaders:
+            for data in integers:
+                assert load(data, **right).batch_shape == (1, 3)
+                for wrong in (dict(expected_batch_shape=(1, 3, 4)), dict(expected_batch_shape=(3,)),
+                              dict(expected_bit_width=8), dict(expected_bit_width=None),
+                              dict(expected_signed=False)):
+                    with pytest.raises(ValueError, match='^Expected '):
+                        load(data, **{**right, **wrong})
+                    with pytest.raises(ValueError, match='^Expected '):
+                        load(data, **wrong)
+            loaded = load(flags, **flag)
+            assert loaded.bit_width is None and loaded.batch_shape == (2,)
+            for wrong in (dict(expected_batch_shape=()), dict(expected_bit_width=2), dict(expected_signed=True)):
+                with pytest.raises(ValueError, match='^Expected '):
+                    load(flags, **wrong)
+            for bad in (dict(expected_signed='no'), dict(expected_bit_width='4'), dict(expected_batch_shape='13')):
+                with pytest.raises(TypeError):
+                    load(integers[0], **bad)
+
+
+def test_expected_values_are_checked_before_expansion_or_upload(small_files, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail('expanded or uploaded before the check')
+
+    monkeypatch.setattr(_compact, '_read', unexpected)
+    monkeypatch.setattr(_compact, '_expand_lwe', unexpected)
+    thr = SimpleNamespace(nvidia_backend=False, to_device=unexpected)
+    for data in small_files.bits:
+        with pytest.raises(ValueError, match='^Expected shape'):
+            LweSampleArray.loads(data, thr, expected_shape=(2,))
+    for data in small_files.integers:
+        for wrong in (dict(expected_batch_shape=(2,)), dict(expected_bit_width=5), dict(expected_signed=False)):
+            with pytest.raises(ValueError, match='^Expected '):
+                BitArray.loads(data, thr, **wrong)
+
+
+def test_decrypt_only_stream_budget_includes_header(small_files):
+    with Context(api='CPU') as ctx:
+        stream = io.BytesIO(small_files.small_bits)
+        with pytest.raises(ValueError, match='budget'):
+            ctx.load_decrypt_only_ciphertext(stream, max_bytes=1)
+        assert stream.tell() <= 1
+
+
+def test_full_cloud_key_budget_covers_device_expansion(small_files, monkeypatch):
+    thread = HostThread()
+    thread.nvidia_backend = True
+    data = small_files.cloud[0]
+    monkeypatch.setattr(api_low_level.BootstrapKey, 'to_thread', lambda *args: pytest.fail('transformed key'))
+    with pytest.raises(ValueError, match='device budget'):
+        VeylCloudKey.loads(data, thread, max_bytes=len(data))

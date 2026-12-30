@@ -35,7 +35,8 @@ import io
 import logging
 import sys
 import threading
-from typing import Any, Callable, Literal, Protocol, Sequence, Union, overload
+from types import EllipsisType
+from typing import Any, Callable, Literal, Protocol, Sequence, TypeVar, Union, overload
 from typing import cast as typing_cast
 import weakref
 
@@ -45,11 +46,15 @@ import operator
 import numpy
 from numpy.typing import NDArray
 
-from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, dump_object, load_object
-from ._typing import Bits, Integers, ReadableFile, Thread, WritableFile
+from ._env import env_flag_enabled
+from ._serialization import (
+    DEFAULT_MAX_BYTES, HEADER_BYTES, check_expected, dump_object, expected_axes, limit_reads,
+    load_object, open_bytes)
+from ._typing import Bits, Integers, ReadableFile, Shape, Thread, WritableFile
 from .api_low_level import (
     VeylCloudKey, VeylParameters, VeylSecretKey, _check_cloud_key_loaded,
-    _check_context_open, _plaintext_bits, _validate_plaintext, empty_ciphertext)
+    _check_context_open, _plaintext_bits, _validate_plaintext, _warn_insecure_rng,
+    empty_ciphertext)
 from .bootstrap import bootstrap_lut
 from .cpu_client import CpuThread
 from .cuda_env import thread_device as _thread_device
@@ -443,22 +448,44 @@ class BitArray(_Ciphertext):
             data, ciphertext.params, offset, ciphertext.shape, self.bit_width, self.signed)
 
     @classmethod
-    def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'BitArray':
-        """Deserialize from a binary file object into the memory of the thread ``thr``."""
-        header = load_object(file_obj, limit=HEADER_BYTES)
+    def load(
+            cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int | None = None,
+            expected_batch_shape: Shape | None = None,
+            expected_bit_width: int | None | EllipsisType = ...,
+            expected_signed: bool | None = None) -> 'BitArray':
+        """Deserialize from a binary file object into the memory of the thread ``thr``.
+
+        :param max_bytes: with a value, the limit for the bytes read from the file, and for a
+            compact file also for the expanded arrays. By default compact files have a limit
+            of 2 GiB, and full files have no limit.
+        :param expected_batch_shape: with a value, reject another shape of the integer array.
+            The shape does not include the bit axis.
+        :param expected_bit_width: with a value, reject another bit width. ``None`` accepts
+            only comparison flags. The default ``...`` accepts every width.
+        :param expected_signed: with a value, reject the other signedness. Flags are unsigned.
+        """
+        expected = _expected_integer(expected_batch_shape, expected_bit_width, expected_signed)
+        reader = limit_reads(file_obj, max_bytes)
+        header = load_object(reader, limit=HEADER_BYTES)
         encoding, l1_norm, bit_width, signed, storage = _parse_header(header)
+        _check_expected_type(expected, bit_width, signed)
+        expected_shape = expected[0]
+        if expected_shape is not None and bit_width is not None:
+            expected_shape += (bit_width,)
         with _thread_device(thr):
             if storage == 'seeded':
                 from ._compact import load_input
                 try:
-                    record = load_object(file_obj, limit=HEADER_BYTES)
+                    record = load_object(reader, limit=HEADER_BYTES)
                 except EOFError:
                     raise ValueError("Missing ciphertext in seeded storage") from None
-                data = load_input(record, file_obj, thr, max_bytes, bit_width=bit_width)
+                data = load_input(
+                    record, file_obj, thr, DEFAULT_MAX_BYTES if max_bytes is None else max_bytes,
+                    bit_width=bit_width, expected_shape=expected_shape)
                 return cls(data, encoding, l1_norm=l1_norm, bit_width=bit_width, signed=signed)
             # Check the shape in main memory before a transfer to the GPU.
-            params = load_object(file_obj, limit=HEADER_BYTES)
-            result = cls(LweSampleArray._load_arrays(file_obj, CpuThread(), params), encoding,
+            params = load_object(reader, limit=HEADER_BYTES)
+            result = cls(LweSampleArray._load_arrays(reader, CpuThread(), params, expected_shape), encoding,
                          l1_norm=l1_norm, bit_width=bit_width, signed=signed)
             host = result.data
             result.data = LweSampleArray(
@@ -466,9 +493,37 @@ class BitArray(_Ciphertext):
         return result
 
     @classmethod
-    def loads(cls, data: bytes, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'BitArray':
-        """Deserialize from a bytestring into the memory of the thread ``thr``."""
-        return cls.load(io.BytesIO(data), thr, max_bytes=max_bytes)
+    def loads(
+            cls, data: bytes, thr: Thread, *, max_bytes: int | None = None,
+            expected_batch_shape: Shape | None = None,
+            expected_bit_width: int | None | EllipsisType = ...,
+            expected_signed: bool | None = None) -> 'BitArray':
+        """Deserialize from a bytestring into the memory of the thread ``thr``.
+
+        The other arguments have the same meaning as in :py:meth:`load`. ``max_bytes`` also
+        limits the size of ``data``.
+        """
+        return cls.load(
+            open_bytes(data, max_bytes), thr, max_bytes=max_bytes,
+            expected_batch_shape=expected_batch_shape, expected_bit_width=expected_bit_width,
+            expected_signed=expected_signed)
+
+
+def _expected_integer(batch_shape, bit_width, signed):
+    """Check the ``expected_*`` arguments before a file is read."""
+    if bit_width is not None and bit_width is not ...:
+        bit_width = operator.index(bit_width)
+    if signed is not None and not isinstance(signed, (bool, numpy.bool_)):
+        raise TypeError(f"expected_signed must be a bool or None, got {type(signed).__name__}")
+    return expected_axes(batch_shape), bit_width, signed
+
+
+def _check_expected_type(expected, bit_width, signed):
+    _, expected_bit_width, expected_signed = expected
+    if expected_bit_width is not ...:
+        check_expected("bit_width", expected_bit_width, bit_width)
+    if expected_signed is not None:
+        check_expected("signed", bool(expected_signed), signed)
 
 
 def _parse_header(header) -> tuple[str, int, int | None, bool, str]:
@@ -543,6 +598,7 @@ def encrypt_signed_bits(
     """Encrypt a boolean/0-1 array under ``encoding`` (default ``Encoding.SIGNED``)."""
     enc = _as_encoding(encoding)
     encoded = encode_bits_t32(bits, enc)
+    _warn_insecure_rng(rng, secret_key.params, 'integer encryption')
     with _thread_device(thr):
         ct = empty_ciphertext(thr, secret_key.params, encoded.shape, memory_pool=memory_pool)
         lwe_encrypt(

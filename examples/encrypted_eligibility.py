@@ -4,6 +4,7 @@
 import argparse
 import itertools
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +13,28 @@ import time
 
 import numpy as np
 import veyl_tfhe
+
+
+def _write_private_text(path, text):
+    target = os.fspath(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, 'O_NOFOLLOW'):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(target, flags, 0o600)
+    try:
+        try:
+            stream = os.fdopen(fd, 'w', encoding='utf-8')
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            stream.write(text)
+    except BaseException:
+        try:
+            os.unlink(target)
+        except OSError:
+            pass
+        raise
 
 
 def prepare(client_dir, evaluator_dir, degree, security_profile='balanced-128'):
@@ -25,28 +48,25 @@ def prepare(client_dir, evaluator_dir, degree, security_profile='balanced-128'):
         secret_key, cloud_key = ctx.make_key_pair(
             tlwe_polynomial_degree=degree, security_profile=security_profile)
         keygen_ms = (time.perf_counter() - start) * 1000
-        secret_path = client_dir / 'secret.bin'
-        secret_path.touch(mode=0o600, exist_ok=False)
-        with secret_path.open('wb') as stream:
-            secret_key.dump(stream)
+        secret_key.save_private(client_dir / 'secret.bin')
         with (evaluator_dir / 'cloud.bin').open('wb') as stream:
             cloud_key.dump(stream)
         for column, name in enumerate(('member', 'paid', 'exempt')):
             with (evaluator_dir / f'{name}.bin').open('wb') as stream:
                 ctx.encrypt(secret_key, inputs[:, column]).dump(stream)
-    (client_dir / 'inputs.json').write_text(json.dumps(inputs.tolist()))
+    _write_private_text(client_dir / 'inputs.json', json.dumps(inputs.tolist()))
     print(f'Client: encrypted 8 cases; key generation {keygen_ms:.2f} ms', flush=True)
 
 
 def evaluate(evaluator_dir):
     with veyl_tfhe.Context(api='NVIDIA', enable_memory_pool=False) as ctx:
         with (evaluator_dir / 'cloud.bin').open('rb') as stream:
-            cloud_key = ctx.load_cloud_key(stream)
+            cloud_key = ctx.load_cloud_key(stream, max_bytes=2**31)
         vm = ctx.make_virtual_machine(cloud_key)
         ciphertexts = []
         for name in ('member', 'paid', 'exempt'):
             with (evaluator_dir / f'{name}.bin').open('rb') as stream:
-                ciphertexts.append(vm.load_ciphertext(stream))
+                ciphertexts.append(vm.load_ciphertext(stream, max_bytes=2**20, expected_shape=(8,)))
         ctx.thread.synchronize()
         start = time.perf_counter()
         result = vm.gate_or(vm.gate_and(*ciphertexts[:2]), ciphertexts[2])
@@ -62,9 +82,9 @@ def verify(client_dir, evaluator_dir):
     expected = (inputs[:, 0] & inputs[:, 1]) | inputs[:, 2]
     with veyl_tfhe.Context(api='CPU') as ctx:
         with (client_dir / 'secret.bin').open('rb') as stream:
-            secret_key = ctx.load_secret_key(stream)
+            secret_key = ctx.load_secret_key(stream, max_bytes=2**20)
         with (evaluator_dir / 'result.bin').open('rb') as stream:
-            result = ctx.load_ciphertext(stream)
+            result = ctx.load_ciphertext(stream, max_bytes=2**20, expected_shape=(8,))
         actual = ctx.decrypt(secret_key, result)
     np.testing.assert_array_equal(actual, expected)
     print('Client: decrypted and verified all 8 cases', flush=True)

@@ -4,6 +4,7 @@ LWE (Learning With Errors) functions.
 
 import io
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NoReturn, Sequence
 
@@ -15,17 +16,20 @@ from ._keygen import (
     KEYSWITCH_CHUNK_BYTES, keygen_chunk_size, keygen_scratch, keyswitch_chunk_row_bytes,
     seeded_keyswitch_enabled,
 )
-from ._serialization import DEFAULT_MAX_BYTES, HEADER_BYTES, Writer, dump_object, load_array, load_object
+from ._serialization import (
+    DEFAULT_MAX_BYTES, HEADER_BYTES, Writer, check_expected, dump_object, expected_axes, limit_reads,
+    load_array, load_object, open_bytes)
 from .cuda_env import thread_device
 from ._typing import ReadableFile, Shape, Source, Thread, WritableFile
 from .lwe_cpu import _validate_keyswitch_decomp
 from .memory_management import GPUMemoryPool, record_pooled_sample_use, track_pooled_use
-from .utils import array_module, arrays_equal, check_same_memory, host_array
+from .utils import array_module, arrays_equal, check_same_memory, host_array, run_in_threads
 from .numeric_functions import (
     Torus32,
     ErrorFloat,
     )
 from .random_numbers import (
+    SecureRNG,
     owned_sample,
     rand_uniform_bool,
     rand_uniform_torus32,
@@ -211,6 +215,8 @@ class LweKey:
         key = load_array(file_obj, numpy.int32)
         if key.shape != (params.size,):
             raise ValueError(f"Invalid LWE key array: expected {params.size} values, got shape {key.shape}")
+        if numpy.any((key != 0) & (key != 1)):
+            raise ValueError("Invalid LWE key array: expected binary values")
         return cls(params, thr.to_device(key))
 
     def __eq__(self, other: 'LweKey'):
@@ -688,33 +694,51 @@ class LweSampleArray(_Ciphertext):
         return DecryptOnlyCiphertext(data, self.params, offset, self.shape)
 
     @classmethod
-    def load(cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'LweSampleArray':
+    def load(
+            cls, file_obj: ReadableFile, thr: Thread, *, max_bytes: int | None = None,
+            expected_shape: Shape | None = None) -> 'LweSampleArray':
         """
         Deserialize from the given ``file_obj``, a readable file-like object,
         using the thread ``thr`` to store arrays.
+
+        :param max_bytes: with a value, the limit for the bytes read from the file, and for a
+            compact file also for the expanded arrays. By default compact files have a limit
+            of 2 GiB, and full files have no limit.
+        :param expected_shape: with a value, reject a ciphertext of another shape before
+            its arrays are expanded or copied to the GPU.
         """
-        header = load_object(file_obj, limit=HEADER_BYTES)
+        expected_shape = expected_axes(expected_shape)
+        reader = limit_reads(file_obj, max_bytes)
+        header = load_object(reader, limit=HEADER_BYTES)
         if type(header) is tuple and header and type(header[0]) is str:
             from ._compact import _BITS, load_input
             if header[0] == _BITS:
                 with thread_device(thr):
-                    return load_input(header, file_obj, thr, max_bytes)
-        return cls._load_arrays(file_obj, thr, header)
+                    return load_input(
+                        header, file_obj, thr, DEFAULT_MAX_BYTES if max_bytes is None else max_bytes,
+                        expected_shape=expected_shape)
+        return cls._load_arrays(reader, thr, header, expected_shape)
 
     @classmethod
-    def _load_arrays(cls, file_obj, thr, params):
+    def _load_arrays(cls, file_obj, thr, params, expected_shape=None):
         _check_loaded_params(params, "a ciphertext")
-        arrays = [load_array(file_obj, dtype) for dtype in (Torus32, Torus32, ErrorFloat)]
+        masks = load_array(file_obj, Torus32)
+        if expected_shape is not None:
+            check_expected("shape", expected_shape, masks.shape[:-1])
+        arrays = [masks, load_array(file_obj, Torus32), load_array(file_obj, ErrorFloat)]
         return cls(params, *map(thr.to_device, arrays))
 
     @classmethod
-    def loads(cls, s: bytes, thr: Thread, *, max_bytes: int = DEFAULT_MAX_BYTES) -> 'LweSampleArray':
+    def loads(
+            cls, s: bytes, thr: Thread, *, max_bytes: int | None = None,
+            expected_shape: Shape | None = None) -> 'LweSampleArray':
         """
         Deserialize from the given bytestring
-        using the thread ``thr`` to store arrays.
+        using the thread ``thr`` to store arrays. The other arguments have the same
+        meaning as in :py:meth:`load`. ``max_bytes`` also limits the size of ``s``.
         """
-        file_obj = io.BytesIO(s)
-        return cls.load(file_obj, thr, max_bytes=max_bytes)
+        return cls.load(
+            open_bytes(s, max_bytes), thr, max_bytes=max_bytes, expected_shape=expected_shape)
 
     def __reduce__(self):
         if isinstance(self.a, numpy.ndarray):
@@ -786,7 +810,7 @@ class LweKeyswitchKey:
             # The random words become the mask. A second array would double the memory.
             a = numpy.require(
                 owned_sample(rng, rng.uniform_torus32((input_size, ks_decomp_length, output_size))),
-                Torus32, 'CW')
+                Torus32, ['C', 'W'])
             b += _mask_key_product(a, out_key)
             b += _wrap_torus32(
                 in_key.key[:, None] * 2**(31 - numpy.arange(ks_decomp_length, dtype=numpy.int64)))
@@ -994,10 +1018,14 @@ def _lwe_keyswitch_tile(thr, result, ks, sample):
 
 # Bounds the uploaded mask and its product with the key, not the ciphertext itself.
 _CRYPT_CHUNK_BYTES = 64 * 1024**2
+# For each worker of a large CPU encryption with SecureRNG. The mask takes half of it.
+_CPU_CRYPT_CHUNK_BYTES = 2 * 1024**2
+_EINSUM_MIN_SIZE = 4096  # The setup of einsum is slower than matmul for a few short masks.
 
 
-def _crypt_tiles(shape, mask_size):
-    tiles = _planner().batch_slices(shape, max(1, _CRYPT_CHUNK_BYTES // (8 * mask_size)))
+def _crypt_tiles(shape, mask_size, chunk_bytes=None):
+    tiles = _planner().batch_slices(
+        shape, max(1, (chunk_bytes or _CRYPT_CHUNK_BYTES) // (8 * mask_size)))
     # Logical order keeps the ciphertexts of a seeded generator independent of the chunk size.
     return sorted(tiles, key=lambda index: [part.start or 0 for part in index])
 
@@ -1006,7 +1034,10 @@ def _mask_key_product(mask, key: LweKey):
     # Keep raw key arrays out of the function arguments shown in tracebacks.
     # Unsigned arithmetic wraps modulo 2**32.
     if isinstance(mask, numpy.ndarray):
-        return numpy.asarray(mask.view(numpy.uint32) @ key.key.view(numpy.uint32)).view(numpy.int32)
+        left, right = mask.view(numpy.uint32), key.key.view(numpy.uint32)
+        if left.size < _EINSUM_MIN_SIZE:
+            return numpy.asarray(left @ right).view(numpy.int32)
+        return numpy.asarray(numpy.einsum('...i,i->...', left, right)).view(numpy.int32)
     product = mask.view(cupy.uint32) * key.key.view(cupy.uint32)
     return product.sum(axis=-1, dtype=cupy.uint32).view(cupy.int32)
 
@@ -1020,11 +1051,21 @@ def lwe_encrypt(thr, rng, result: LweSampleArray, messages, noise: float, key: L
     with track_pooled_use(result):
         bodies = rand_gaussian_torus32(thr, rng, 0, noise, messages.shape)
         bodies += xp.asarray(messages, dtype=xp.int32)
-        for index in _crypt_tiles(messages.shape, key.params.size):
+
+        def fill(index):
             tile = bodies[(..., *index)]
             mask = rand_uniform_torus32(thr, rng, tile.shape + (key.params.size,))
             tile += _mask_key_product(mask, key)
             result.a[(..., *index, slice(None))] = mask
+
+        # SecureRNG has no state, so threads can draw its masks in any order.
+        if (type(rng) is SecureRNG and xp is numpy
+                and 8 * bodies.size * key.params.size > 4 * _CPU_CRYPT_CHUNK_BYTES):
+            run_in_threads(
+                fill, _crypt_tiles(messages.shape, key.params.size, _CPU_CRYPT_CHUNK_BYTES))
+        else:
+            for index in _crypt_tiles(messages.shape, key.params.size):
+                fill(index)
         result.b[...] = bodies
         result.current_variances.fill(noise**2)
 

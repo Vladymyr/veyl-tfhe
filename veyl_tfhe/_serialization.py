@@ -12,6 +12,7 @@ import os
 import pickle
 import re
 import struct
+import sys
 
 import numpy
 
@@ -196,28 +197,35 @@ for _core in ('numpy.core', 'numpy._core'):  # NumPy 1 and NumPy 2
     _RECORDS[_core + '.numeric', '_frombuffer'] = _BufferArray
 
 
+def _bounded_readline(read):
+    line = bytearray()
+    while True:
+        char = read(1)
+        line += char
+        if char in (b'', b'\n'):
+            return bytes(line)
+
+
 class _Reader:
     """Reads in pieces, so that a false size in the file cannot reserve memory."""
 
     def __init__(self, file_obj, limit=None):
+        self._bounded = file_obj if isinstance(file_obj, BoundedReader) else None
         self._read = file_obj.read
         self._remaining = limit
         if limit is None:
             self.readline = file_obj.readline
 
     def readline(self):
-        line = bytearray()
-        while True:
-            char = self.read(1)
-            line += char
-            if char in (b'', b'\n'):
-                return bytes(line)
+        return _bounded_readline(self.read)
 
     def read(self, size):
         if self._remaining is not None:
             if size < 0 or size > self._remaining:
                 raise ValueError("File header exceeds the byte limit")
             self._remaining -= size
+        if self._bounded is not None:
+            self._bounded.check(size)  # Reject a false size before the first piece.
         data = self._read(min(size, _PIECE_BYTES))
         if len(data) == size or not data:
             return data
@@ -229,6 +237,33 @@ class _Reader:
                 break
             data += piece
         return data
+
+
+class BudgetError(ValueError):
+    """The input needs more bytes than ``max_bytes``."""
+
+
+class BoundedReader:
+    """Reads at most ``limit`` bytes from a file, counted over all objects of one key or ciphertext."""
+
+    def __init__(self, file_obj, limit):
+        self._file_obj = file_obj
+        self.limit = self._remaining = limit
+
+    def check(self, size):
+        if not 0 <= size <= self._remaining:
+            raise BudgetError(
+                f"Input budget exceeded: the file needs more than max_bytes={self.limit}. "
+                "Pass a larger max_bytes for a trusted file")
+
+    def read(self, size):
+        self.check(size)
+        data = self._file_obj.read(size)
+        self._remaining -= len(data)
+        return data
+
+    def readline(self):
+        return _bounded_readline(self.read)
 
 
 class Writer:
@@ -310,15 +345,49 @@ def _build(loaded):
     return plain(loaded)
 
 
-def open_source(source):
+def check_max_bytes(max_bytes):
+    max_bytes = operator.index(max_bytes)
+    if not 0 < max_bytes <= sys.maxsize:
+        raise ValueError("max_bytes must be a positive byte count")
+    return max_bytes
+
+
+def limit_reads(file_obj, max_bytes):
+    """Apply an explicit ``max_bytes`` to everything that is read from ``file_obj``."""
+    return file_obj if max_bytes is None else BoundedReader(file_obj, check_max_bytes(max_bytes))
+
+
+def open_bytes(data, max_bytes=None):
+    """Return a readable file for bytes. The size is checked before a possible copy."""
+    if max_bytes is not None:
+        max_bytes = check_max_bytes(max_bytes)
+        size = memoryview(data).nbytes
+        if size > max_bytes:
+            raise BudgetError(
+                f"Input budget exceeded: got {size} bytes, max_bytes={max_bytes}. "
+                "Pass a larger max_bytes for a trusted file")
+    return io.BytesIO(data)
+
+
+def open_source(source, max_bytes=None):
     """Return a readable file for a binary file object or for bytes."""
     if isinstance(source, (bytes, bytearray, memoryview)):
-        return io.BytesIO(source)
+        return open_bytes(source, max_bytes)
     if isinstance(source, (str, os.PathLike)):
         raise TypeError(
             f"Expected bytes or an open binary file, got {type(source).__name__}; "
             "open the path first with open(path, 'rb')")
     return source
+
+
+def expected_axes(shape):
+    """Return a caller's expected shape as a tuple of integers. ``None`` accepts every shape."""
+    return None if shape is None else tuple(operator.index(n) for n in shape)
+
+
+def check_expected(name, expected, found):
+    if expected != found:
+        raise ValueError(f"Expected {name} {expected}, but the file has {found}")
 
 
 def dump_object(value, file_obj):
@@ -351,4 +420,7 @@ def load_array(file_obj, dtype, ndim=None):
         found = (f"{array.dtype} array with {array.ndim} axes"
                  if isinstance(array, numpy.ndarray) else type(array).__name__)
         raise ValueError(f"Expected a {numpy.dtype(dtype)} array in the file, got {found}")
+    if ndim is not None and not array.size:
+        # The caller allocates from some of the axes. An empty array can declare any size for them.
+        raise ValueError("Expected an array with data in the file")
     return array

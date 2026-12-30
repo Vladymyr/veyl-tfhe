@@ -48,3 +48,15 @@ python examples/encrypted_eligibility.py verify --client-dir client --evaluator-
 | Save and reload a key and ciphertext | [serialization.py](serialization.py) keeps the secret key in a private temporary file and exchanges the other files in a temporary directory. |
 | Try NAND, AND, OR, XOR, and in-memory serialization | [demo_all_features.py](demo_all_features.py) |
 | Split a batch across two NVIDIA GPUs | [multi_gpu.py](multi_gpu.py) skips when fewer than two devices are available. |
+
+## Verify a returned result on the CPU
+
+[authenticated_results.py](authenticated_results.py) simulates an encrypted
+score returned to one client. It requires the development extra or
+`python -m pip install 'cryptography>=42'`. Run it with
+`python examples/authenticated_results.py`. It prints `[42]`.
+
+Provision a distinct result key for each account and TFHE key version.
+The example uses a temporary key and keeps pending jobs in memory. Read
+[the service assumptions](../docs/security.md#bind-results-to-requests) before
+using this pattern across processes.

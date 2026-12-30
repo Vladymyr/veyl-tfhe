@@ -185,10 +185,44 @@ loads in versions 0.4.0 through 0.6.0. Do not load files from other parties
 with those versions. Never substitute `pickle.load` for the library loaders.
 It can run code from the file.
 
-Authenticate the source before loading files. Loading does not prove who made
-a file or that a ciphertext is valid. Full files have no expansion budget.
-If you accept files from clients, limit file sizes and isolate loading in a
-process with memory and time limits.
+Authenticate the complete file before loading it. Set `max_bytes` on every
+loader that accepts external data. For full keys and ciphertexts this limits
+input bytes, including headers. For a full CPU cloud key loaded on a GPU
+it also limits the size of the transformed key and key-switch arrays together.
+It does not cap total process memory or temporary allocations. Full files have
+no default limit. A stream
+reads one record. For bytes-like input the limit covers the entire buffer.
+The compact and decrypt-only loaders also check memory budgets and default
+to 2 GiB. Limit the incoming transfer before buffering it. Isolate loading in
+a process with memory and time limits.
+
+Pass `expected_shape` for Boolean ciphertexts. For integers pass
+`expected_batch_shape` (without the bit axis), `expected_bit_width` and
+`expected_signed`. Set `expected_bit_width=None` to require comparison flags.
+A full file stores the shape after the mask data, so the loader can allocate
+host memory before it detects a mismatch.
+
+### Bind results to requests
+
+Two clients can use identical parameters and different secret keys. The
+metadata checks cannot identify the key. Use authenticated transport and
+bind the complete result to the authenticated client, key version, operation
+and a fresh request ID. Keep the expected values on the client. Accept an
+authenticated response only once. The [local example](../examples/authenticated_results.py)
+uses a separate result key per client and key version. It assumes correct
+job routing by a trusted evaluator. It cannot verify the computation.
+
+For a service, authenticate requests too. Select the registered cloud key and
+result key from the authenticated account. Keep request state across workers
+and restarts or invalidate outstanding jobs. Never send local decryption
+errors, plaintext or decisions based on the plaintext back to the evaluator.
+
+### Secret keys
+
+`secret_key.save_private(path)` creates a new file exclusively with mode
+`0600` on POSIX. Use a private, trusted directory and protect the plaintext
+file at rest. On systems without POSIX mode bits configure an owner-only ACL.
+The loader checks that secret key coefficients are binary.
 
 ## What the evaluator and others can learn
 
@@ -201,7 +235,9 @@ process with memory and time limits.
   contain the noise.
 - The library does not guarantee circuit privacy. Encrypt confidential
   thresholds and prices. Public operands can appear in the clear.
-- Use `DeterministicRNG` only for tests and reproducible benchmarks.
+- Use `DeterministicRNG` only for tests and reproducible benchmarks. With
+  parameters matching a named profile it emits `InsecureRNGWarning` during
+  key generation and encryption. Keep the default `SecureRNG` in applications.
 - Python does not erase keys from memory after use. Error reports that record
   local variables can contain a secret key.
 
