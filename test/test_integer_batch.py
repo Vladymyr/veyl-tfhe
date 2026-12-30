@@ -443,3 +443,12 @@ def test_public_index_lookup_defers_reads_during_recording(monkeypatch):
     assert ev.decrypt_integer(r_all).tolist() == [6, 2]
     assert ev.decrypt_integer(r_mixed).tolist() == [4, 0]
     assert int(ev.decrypt_integer(r_scalar)) == 4
+
+
+def test_rotation_scheduler_counts_repeated_wires_once():
+    # Two equal-deadline tasks compete for the last slot of the first wave.
+    a = (('input',), ('a',))
+    b = (('input',), ('b',))
+    c = (('input',), ('c',))
+    d = (('a', 'a', 'b'), ('d',))
+    assert integer._fill_rotation_steps([[a, b, c], [d]], 1, 2, 0) == [[a, b], [c, d]]

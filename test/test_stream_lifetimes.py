@@ -2580,6 +2580,129 @@ def test_evaluator_lut_retires_behind_consumer_stream_events(monkeypatch, partia
     assert synced_streams == ['b'] and not device_syncs
 
 
+@pytest.fixture
+def closable_evaluator(monkeypatch):
+    """An evaluator with mock arrays, on a stream that finishes only when it is drained."""
+    stream, device_syncs = Stream(), []
+    dev_cls = make_fake_device(sync_log=device_syncs)
+    monkeypatch.setattr(cupy.cuda, 'Device', dev_cls)
+    monkeypatch.setattr(streams, 'current_stream_and_key',
+                        lambda _dev=None: (stream, streams.StreamKey(0, 'stream', 901)))
+
+    def record_event(target, event=None):
+        event = target.record(event)
+        event.synchronize = lambda: (assert_wait(stream.release), target.drain())
+        return event
+
+    stream.release = Event()
+    monkeypatch.setattr(streams, 'record_stream_event', record_event)
+    monkeypatch.setattr(integer, 'bootstrap_lut', lambda *a, **kw: None)
+    monkeypatch.setattr(integer, 'empty_ciphertext', lambda *a, **kw: numpy.ones((1, 3)))
+    ev = object.__new__(integer.SignedIntegerEvaluator)
+    ev._cupy = make_fake_cupy(device_cls=dev_cls)
+    ev.thr = SimpleNamespace(nvidia_backend=True, device_id=0)
+    ev.cloud_key = SimpleNamespace(bootstrap_key=object(), keyswitch_key=object())
+    ev.params = ev.memory_pool = None
+    ev.signed_radius, ev.max_gain = 0.125, 9
+    ev._lut_names, ev._lut_index = ('sign_s',), {'sign_s': 0}
+    ev._wave_width = lambda lanes: 2
+    ev.reset_stats()
+    ev._upload_luts(numpy.arange(8, dtype=numpy.int32).reshape(1, 8))
+    yield ev, stream, device_syncs
+    stream.release.set()
+    memory_management._POOL_CLEANUP.drain()
+
+
+def test_evaluator_close_retires_luts_once_after_submitted_work(closable_evaluator, monkeypatch):
+    ev, stream, device_syncs = closable_evaluator
+    jobs, submit = [], memory_management._POOL_CLEANUP.submit
+    monkeypatch.setattr(memory_management._POOL_CLEANUP, 'submit', lambda job: (jobs.append(job), submit(job)))
+    key, arrays = ev.cloud_key, dict(vars(ev.cloud_key))
+    with ev as entered:
+        assert entered is ev
+        ev._bootstrap_wave([(numpy.ones(3), 'sign_s')], [(1, 1)])
+        table = weakref.ref(ev._device_lut_table)
+    ev.close()
+    assert len(jobs) == 1 and table() is not None
+
+    stream.release.set()
+    memory_management._POOL_CLEANUP.drain()
+    ev.close()
+    gc.collect()
+    assert len(jobs) == 1 and table() is None and not device_syncs
+    assert ev.cloud_key is key and vars(key) == arrays and ev.stats_snapshot()['pbs_calls'] == 1
+
+
+def test_evaluator_close_waits_for_a_wave_of_another_thread(closable_evaluator, monkeypatch):
+    ev, stream, _ = closable_evaluator
+    stream.release.set()
+    in_wave, finish_wave, tables = Event(), Event(), []
+
+    def slow_bootstrap(thr, out, bk, ks, tv, src, **kwargs):
+        in_wave.set()
+        assert_wait(finish_wave)
+        tables.append(ev._device_lut_table is not None and ev._device_luts['sign_s'] is tv)
+
+    monkeypatch.setattr(integer, 'bootstrap_lut', slow_bootstrap)
+    wave = [(numpy.ones(3), 'sign_s')], [(1, 1)]
+    with ThreadPoolExecutor(1) as pool:
+        submitted = pool.submit(ev._bootstrap_wave, *wave)
+        try:
+            assert_wait(in_wave)
+            ev.close()
+            memory_management._POOL_CLEANUP.drain()
+            assert not ev._lut_retired
+            with pytest.raises(RuntimeError, match='Evaluator is closed'):
+                ev._bootstrap_wave(*wave)
+        finally:
+            finish_wave.set()
+        assert len(submitted.result(timeout=2.0)) == 1
+    memory_management._POOL_CLEANUP.drain()
+    assert tables == [True] and ev._lut_retired and ev._device_lut_table is None
+
+
+def _evaluator_calls(ev, x, expr):
+    return (
+        lambda: ev.unpack_bits(x), lambda: ev.pack_bits([x]),
+        lambda: ev.copy_bit(x), lambda: ev.negate_bit(x), lambda: ev.trivial_constant(True, (2,)),
+        lambda: ev.linear_comb([(1, x)]), lambda: ev.pbs_wave([(expr, 'sign_s')]), lambda: ev.pbs_wave([]))
+
+
+def test_closed_gpu_evaluator_rejects_operations_and_recorded_calls(closable_evaluator, monkeypatch):
+    ev, _, _ = closable_evaluator
+    monkeypatch.setattr(integer, '_check_context_open', lambda *a: None)
+    monkeypatch.setattr(integer, '_check_cloud_key_loaded', lambda *a: None)
+    batch = ev.batch()
+    recorded = batch.trivial_constant(True, (2,), bit_width=2)
+    expr = batch.linear_comb([(1, recorded)])
+    ev.close()
+    for call in (*_evaluator_calls(ev, recorded, expr), *_evaluator_calls(batch, recorded, expr),
+                 ev.batch, ev.__enter__, batch.run, lambda: batch.run(recorded)):
+        with pytest.raises(RuntimeError, match='Evaluator is closed'):
+            call()
+
+
+def test_closed_plaintext_evaluator_rejects_operations_and_recorded_calls():
+    with integer.PlaintextSignedEvaluator() as ev:
+        x = ev.encrypt_uint([1, 2], 2)
+        batch = ev.batch()
+        recorded = integer.add(batch, x, x)
+        result, = batch.run(recorded)
+        assert ev.decrypt_uint(result).tolist() == [2, 0]
+        expr = ev.linear_comb([(1, x)])
+    ev.close()
+    for call in (*_evaluator_calls(ev, x, expr), ev.batch, ev.__enter__, lambda: integer.add(ev, x, x),
+                 lambda: integer.add(batch, x, x), lambda: batch.run(recorded), lambda: ev.encrypt_uint([1], 2),
+                 lambda: ev.encrypt_bits([True]), lambda: ev.decrypt_bits(x),
+                 lambda: ev.decrypt_uint(x), lambda: ev.decrypt_integer(x)):
+        with pytest.raises(RuntimeError, match='Evaluator is closed'):
+            call()
+    with pytest.raises(ZeroDivisionError):
+        with integer.PlaintextSignedEvaluator() as failed:
+            raise ZeroDivisionError
+    assert failed._closed and ev.stats_snapshot()['pbs_calls'] > 0
+
+
 def test_evaluator_lut_cyclic_gc_and_failure_use_device_barrier(monkeypatch, caplog):
     violations, destroyed_log, synced_events, device_syncs = [], [], [], []
     dev_cls = make_fake_device(sync_log=device_syncs)

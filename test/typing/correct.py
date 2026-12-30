@@ -14,6 +14,7 @@ def boolean_gates(ctx: veyl_tfhe.Context) -> None:
     rhs = ctx.encrypt(secret_key, np.array([True, False]))
     vm = ctx.make_virtual_machine(cloud_key)
     result = vm.gate_nand(lhs, rhs, dest=vm.empty_ciphertext((2, 2)))
+    vm.gate_many([("and", lhs, rhs), ("xor", lhs, rhs)])
     joined = veyl_tfhe.concatenate([result, vm.gate_constant([[1, 0]])], axis=0)
     bits: np.ndarray[Any, np.dtype[np.bool_]] = ctx.decrypt(secret_key, joined[:1])
     print(bits, joined.shape[0], secret_key == ctx.load_secret_key(secret_key.dumps()))
@@ -23,6 +24,7 @@ def keys_and_files(thread: veyl_tfhe.CpuThread) -> None:
     client = veyl_tfhe.Context(api="CPU", rng=veyl_tfhe.DeterministicRNG(1))
     client = veyl_tfhe.Context(thread=thread)
     secret_key = client.make_secret_key(security_profile="integer-128")
+    secret_key.save_private("secret.bin")
     cloud_key = client.make_cloud_key(secret_key)
     with open("cloud.key", "wb") as file:
         cloud_key.dump(file)
@@ -30,7 +32,8 @@ def keys_and_files(thread: veyl_tfhe.CpuThread) -> None:
         client.load_cloud_key(packed)
     data = client.encrypt_integer(secret_key, 5, bit_width=8).dumps()
     for source in (data, bytearray(data), memoryview(data)):
-        client.load_integer(source)
+        client.load_integer(source, max_bytes=2**20, expected_batch_shape=(),
+                            expected_bit_width=8, expected_signed=False)
     parameters = veyl_tfhe.VeylParameters(security_profile=None, lwe_dimension=630)
     low_level = veyl_tfhe.make_key_pair(thread, veyl_tfhe.SecureRNG(), security_profile=None)
     print(parameters, low_level[1].params, veyl_tfhe.__version__)
@@ -84,6 +87,8 @@ def operations(
     high_val: integer.BitArray = integer.max_of(evaluator, [x, y], mode="tree")
     low_idx: integer.BitArray = integer.argmin(evaluator, joined, axis=0)
     high_idx: integer.BitArray = integer.argmax(evaluator, [x, y], output_encoding="boolean")
+    low_val, low_idx = integer.min_with_index(evaluator, joined)
+    high_val, high_idx = integer.max_with_index(evaluator, [x, y])
     print(low_val, high_val, low_idx, high_idx)
     score = integer.weighted_sum(evaluator, [x, y], [3, -1], offset=7)
     over = integer.lt(evaluator, 100, x)
@@ -120,8 +125,8 @@ def on_the_cpu() -> None:
 
 def with_context(
         ctx: veyl_tfhe.Context, cloud_key: veyl_tfhe.VeylCloudKey, x: integer.BitArray) -> None:
-    ev = ctx.make_integer_evaluator(cloud_key)
-    print(ctx.load_integer(integer.add(ev, x, x).dumps()))
+    with ctx.make_integer_evaluator(cloud_key) as ev:
+        print(ctx.load_integer(integer.add(ev, x, x).dumps()))
     ctx.unload_cloud_key(cloud_key)
 
 

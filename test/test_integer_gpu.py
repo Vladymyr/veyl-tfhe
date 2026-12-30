@@ -174,9 +174,26 @@ def test_gpu_signed_integer_ops_and_mixed_boolean_interop(integer_context_and_ke
         ev.pbs_wave([(bad, 'sign_s')])
 
 
-def test_gpu_forced_subwaves_mixed_luts(integer_context_and_keys, monkeypatch):
+def test_gpu_linear_pair_preserves_terms_and_budget(integer_context_and_keys, monkeypatch):
     ctx, sk, ck = integer_context_and_keys
     ev = ctx.make_integer_evaluator(ck)
+    left = ev.unpack_bits(encrypt_signed_uint(ctx.thread, ctx.rng, sk, numpy.array([[1], [3]]), 3))
+    right = ev.unpack_bits(encrypt_signed_uint(ctx.thread, ctx.rng, sk, numpy.array([2, 4, 5]), 3))
+    terms = [(-2, left[0]), (1, right[1]), (-1, left[2])]
+    monkeypatch.setenv('VEYL_NVIDIA_FUSED_GATE_PHASES', '0')
+    expected = ev.linear_comb(terms, constant_t32=2**31 + 1)
+    monkeypatch.setenv('VEYL_NVIDIA_FUSED_GATE_PHASES', '1')
+    actual = ev.linear_comb(terms, constant_t32=2**31 + 1)
+    assert actual.noise_gain == expected.noise_gain == 16
+    for field in ('a', 'b', 'current_variances'):
+        numpy.testing.assert_array_equal(
+            getattr(actual.data, field).get(), getattr(expected.data, field).get(), err_msg=field)
+    with pytest.raises(NoiseBudgetExceededError, match='gain=16'):
+        ev.pbs_wave([(actual, 'sign_s')])
+
+
+@pytest.fixture
+def lut_calls(monkeypatch):
     orig_bootstrap_lut = integer_mod.bootstrap_lut
     calls = []
 
@@ -188,8 +205,15 @@ def test_gpu_forced_subwaves_mixed_luts(integer_context_and_keys, monkeypatch):
         return orig_bootstrap_lut(
             thr, out, bk, ks, tv, src, lut_indices=lut_indices, memory_pool=memory_pool)
 
-    monkeypatch.setattr(planner, 'MAX_GATE_LANES', 12)
     monkeypatch.setattr(integer_mod, 'bootstrap_lut', spy_bootstrap_lut)
+    return calls
+
+
+def test_gpu_forced_subwaves_mixed_luts(integer_context_and_keys, monkeypatch, lut_calls):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    calls = lut_calls
+    monkeypatch.setattr(planner, 'MAX_GATE_LANES', 12)
 
     x = numpy.array([[7, 0, 9], [255, 128, 255]], dtype=numpy.int64)
     y = numpy.array([[8, 255, 1], [255, 128, 1]], dtype=numpy.int64)
@@ -232,6 +256,32 @@ def test_gpu_forced_subwaves_mixed_luts(integer_context_and_keys, monkeypatch):
         assert shape == (2,) + x.shape
         numpy.testing.assert_array_equal(idx, want_mixed_idx)
     assert calls[-1][0] == x.shape and calls[-1][1] is None
+
+
+def test_gpu_batch_packs_mixed_shapes_and_luts(integer_context_and_keys, monkeypatch, lut_calls):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    batch = ev.batch()
+    bits = [numpy.array(True), numpy.array([True, False, True]), numpy.eye(2, dtype=bool)]
+    inputs = [encrypt_signed_bits(ctx.thread, ctx.rng, sk, values) for values in bits]
+    recorded = batch.pbs_wave([(batch.linear_comb([(1, x)]), name)
+                               for x, name in zip(inputs, ('sign_s', 'sign_b', 'sign_s'))])
+    for limit, waves in [(8, [3]), (5, [2, 1]), (3, [1, 1, 1])]:
+        monkeypatch.setattr(planner, 'MAX_GATE_LANES', limit)
+        ev.reset_stats()
+        lut_calls.clear()
+        outputs = batch.run(*recorded)
+        assert ev.stats['waves'] == waves, limit
+        if limit == 8:
+            # One scalar, three Boolean lanes, then four signed lanes.
+            [(shape, indices)] = lut_calls
+            assert shape == (8,)
+            signed, boolean = ev._lut_index['sign_s'], ev._lut_index['sign_b']
+            numpy.testing.assert_array_equal(indices, numpy.repeat([signed, boolean, signed], [1, 3, 4]))
+        assert [out.encoding for out in outputs] == [Encoding.SIGNED, Encoding.BOOLEAN, Encoding.SIGNED]
+        for out, expected in zip(outputs, bits, strict=True):
+            assert out.shape == expected.shape, limit
+            numpy.testing.assert_array_equal(decrypt_signed_bits(ctx.thread, sk, out), expected)
 
 
 def test_gpu_add_mux_outputs(integer_context_and_keys):
@@ -335,6 +385,24 @@ def test_gpu_free_integer_operations(integer_context_and_keys):
             (integer_mod.concatenate([a, a[:, :1]], axis=-1), numpy.c_[x, x[:, :1]])]:
         numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, result), expected)
     assert ev.stats['waves'] == []
+
+
+def test_gpu_min_max_with_index(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+    vals = numpy.array([[-2, 3, 3, -2, 1], [0, -4, -4, 3, 3]])
+    x = ctx.encrypt_integer(sk, vals, 3, signed=True)
+    batch = ev.batch()
+    recorded = batch.run(*integer_mod.max_with_index(batch, x, axis=1, output_encoding='boolean'))
+    single = integer_mod.min_with_index(ev, x[:, :1], axis=1)
+    x_copy = ev.copy_bit(x)
+    direct = integer_mod.min_with_index(ev, x_copy, axis=1)
+    # The results do not depend on the memory of the input.
+    x_copy.data.a.fill(0)
+    x_copy.data.b.fill(0)
+    for result, expected in zip(
+            (*direct, *recorded, *single), ([-2, -4], [0, 1], [3, 3], [1, 3], [-2, 0], [0, 0]), strict=True):
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, result), expected)
 
 
 @pytest.mark.parametrize('name', ['sum_of', 'weighted_sum', 'count_ones', 'any_of', 'all_of',
@@ -672,17 +740,17 @@ def test_gpu_evaluator_dropped_while_other_stream_reads_luts(integer_context_and
         finally:
             cb_done.set()
 
-    def worker_b():
+    def worker_b(evaluator):
         try:
             with stream_b:
-                out_box.append(add_uint(ev, a, b))
+                out_box.append(add_uint(evaluator, a, b))
         except Exception as exc:
             err_box.append(exc)
 
     stream_b.launch_host_func(hold_stream, None)
     try:
         assert b_paused.wait(timeout=5.0)
-        thread_b = threading.Thread(target=worker_b)
+        thread_b = threading.Thread(target=worker_b, args=(ev,))
         thread_b.start()
         thread_b.join(timeout=5.0)
         assert not thread_b.is_alive() and not err_box and len(out_box) == 1
@@ -769,3 +837,58 @@ def test_gpu_constant_shortcuts_and_backing_fail_before_work(integer_context_and
             ):
                 with pytest.raises(exc, match=pattern):
                     fn()
+
+
+def test_gpu_encrypted_divide_prefix_edges_and_batch(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    ev = ctx.make_integer_evaluator(ck)
+
+    # Width 1 signed and unsigned (exhaustive 4-pair batch).
+    for signed, xs, ds, exp_q, exp_r in (
+        (False, [0, 1, 0, 1], [0, 0, 1, 1], [1, 1, 0, 1], [0, 1, 0, 0]),
+        (True, [0, -1, 0, -1], [0, 0, -1, -1], [-1, -1, 0, -1], [0, -1, 0, 0]),
+    ):
+        x1 = ctx.encrypt_integer(sk, xs, 1, signed=signed)
+        d1 = ctx.encrypt_integer(sk, ds, 1, signed=signed)
+        q1, r1 = integer_mod.divide(ev, x1, d1, output_encoding='boolean')
+        fq1 = integer_mod.floor_divide(ev, x1, d1, output_encoding='boolean')
+        assert q1.encoding is r1.encoding is fq1.encoding is Encoding.BOOLEAN
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, q1), exp_q)
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, r1), exp_r)
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, fq1), exp_q)
+
+    # Single-lane (batch=1) exercises GPU prefix carry-out and conditional negate.
+    for a_val, b_val, exp_q, exp_r in ((-128, -1, -128, 0), (-7, 0, -1, -7), (7, -3, -3, -2)):
+        x = ctx.encrypt_integer(sk, [a_val], 8, signed=True)
+        d = ctx.encrypt_integer(sk, [b_val], 8, signed=True)
+        q, r = integer_mod.divide(ev, x, d)
+        fq = integer_mod.floor_divide(ev, x, d)
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, q), [exp_q])
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, r), [exp_r])
+        numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, fq), [exp_q])
+
+    # Alias and recorded Batch execution.
+    x_s = ctx.encrypt_integer(sk, [-128, -7, 0, 7], 8, signed=True)
+    d_s = ctx.encrypt_integer(sk, [-1, 0, -3, -3], 8, signed=True)
+    batch = ev.batch()
+    bq, br = integer_mod.divide(batch, x_s, d_s, output_encoding='boolean')
+    bfq = integer_mod.floor_divide(batch, d_s, d_s)
+    rq, rr, rfq = batch.run(bq, br, bfq)
+    assert rq.encoding is rr.encoding is Encoding.BOOLEAN
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, rq), [-128, -1, 0, -3])
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, rr), [0, -7, 0, -2])
+    numpy.testing.assert_array_equal(ctx.decrypt_integer(sk, rfq), [1, -1, 1, 1])
+
+
+def test_gpu_public_lookup_bit_wiring_and_guard(integer_context_and_keys):
+    ctx, sk, ck = integer_context_and_keys
+    with ctx.make_integer_evaluator(ck) as ev:
+        table = [int(f'{i:04b}'[::-1], 2) for i in range(16)]
+        index = ctx.encrypt_integer(sk, [0, 1, 10, 15], 4)
+        result = integer_mod.lookup(ev, table, index)
+        assert ev.stats['pbs_calls'] == 0
+        assert ctx.decrypt_integer(sk, result).tolist() == [0, 8, 5, 15]
+        # Public columns encode XOR, AND and a constant. High index bits must still force zero.
+        index = ctx.encrypt_integer(sk, [0, 1, 2, 3, 5, 19], 5)
+        guarded = integer_mod.lookup(ev, [4, 5, 5, 6], index, output_encoding='boolean')
+        assert ctx.decrypt_integer(sk, guarded).tolist() == [4, 5, 5, 6, 0, 0]

@@ -480,7 +480,7 @@ def test_dadda_low_and_full_product_depth(width):
 
 @pytest.mark.parametrize('full,earliest,moved', [
     (False, [36, 21, 13, 7, 3, 2, 2, 1], [32, 15, 16, 7, 8, 4, 2, 1]),
-    (True, [64, 38, 24, 16, 14] + [2] * 10, [64, 32, 16, 16, 8, 8, 8, 8, 4] + [2] * 6),
+    (True, [64, 38, 24, 16, 14] + [2] * 10, [58, 32] + [8] * 8 + [6, 6, 4, 3, 3]),
 ])
 def test_dadda_fills_rotation_steps(monkeypatch, full, earliest, moved):
     ev = PlaintextSignedEvaluator()
@@ -502,12 +502,106 @@ def test_dadda_fills_rotation_steps(monkeypatch, full, earliest, moved):
     assert waves['product'] == [earliest, moved]
     def steps(ws):
         return sum(0.5 if n <= 8 else math.ceil(n / 16) for n in ws)
-    limits = ({'product': 14.0, 'square': 8.5, 'public': 9.0} if full
+    limits = ({'product': 12.5, 'square': 7.0, 'public': 8.0} if full
               else {'product': 6.5, 'square': 3.5, 'public': 4.0})
     for name, (old, new) in waves.items():
         assert len(old) == len(new) and sum(old) == sum(new)
         assert steps(new) <= steps(old)
         assert steps(new) <= limits[name]
+
+
+def test_dadda_decoupled_right_pack_and_wave_fa_schedules(monkeypatch):
+    def device_steps(ws, lanes, sms, small):
+        return sum(0.5 if lanes * w <= small else math.ceil(lanes * w / sms) for w in ws)
+
+    ev = PlaintextSignedEvaluator()
+
+    # Decoupled sum/carry placement saves steps on small multi-lane products and counts.
+    monkeypatch.setattr(ev, '_rotation_widths', lambda: (16, 8))
+    x2, y2 = numpy.array([199, 73]), numpy.array([215, 42])
+    a2, b2 = ev.encrypt_uint(x2, 8), ev.encrypt_uint(y2, 8)
+    ev.reset_stats()
+    prod_low = mul_uint(ev, a2, b2, full=False, output_encoding=Encoding.BOOLEAN)
+    assert prod_low.encoding is Encoding.BOOLEAN and ev.stats['max_gain_seen'] <= 9
+    numpy.testing.assert_array_equal(ev.decrypt_uint(prod_low), (x2 * y2) & 0xFF)
+    assert ev.stats['pbs_per_lane'] == 85 and ev.stats['pbs_calls'] == 8
+    assert device_steps(ev.stats['waves'], 2, 16, 8) == 11.0
+
+    ev.reset_stats()
+    prod_full = mul_uint(ev, a2, b2, full=True, output_encoding=Encoding.SIGNED)
+    assert prod_full.encoding is Encoding.SIGNED and ev.stats['max_gain_seen'] <= 9
+    numpy.testing.assert_array_equal(ev.decrypt_uint(prod_full), x2 * y2)
+    assert ev.stats['pbs_per_lane'] == 176 and ev.stats['pbs_calls'] == 15
+    assert device_steps(ev.stats['waves'], 2, 16, 8) == 22.5
+
+    # Coupled right-packing cuts steps on direct sums with zero extra PBS or waves.
+    for width, want_steps, want_pbs in ((8, 5.0, 48), (16, 9.0, 96)):
+        vals = numpy.array([[17], [29], [43], [55]])
+        arr = ev.encrypt_integer(vals, width)
+        ev.reset_stats()
+        total = integer.sum_of(ev, arr, output_encoding=Encoding.BOOLEAN)
+        assert total.encoding is Encoding.BOOLEAN and ev.stats['max_gain_seen'] <= 9
+        assert ev.decrypt_integer(total).tolist() == [int(vals.sum())]
+        assert ev.stats['pbs_per_lane'] == want_pbs
+        assert device_steps(ev.stats['waves'], 1, 16, 8) == want_steps
+
+    # Wave-by-wave FA-first reduces 64-flag count depth to 10 waves at 126 PBS on (80, 8).
+    monkeypatch.setattr(ev, '_rotation_widths', lambda: (80, 8))
+    flags64 = ev.encrypt_bits([[i % 3 == 0] for i in range(64)])
+    ev.reset_stats()
+    cnt64 = integer.count_ones(ev, flags64, output_encoding=Encoding.BOOLEAN)
+    assert cnt64.encoding is Encoding.BOOLEAN and int(ev.decrypt_integer(cnt64)[0]) == sum(i % 3 == 0 for i in range(64))
+    assert ev.stats['pbs_per_lane'] == 126 and ev.stats['pbs_calls'] == 10
+    assert device_steps(ev.stats['waves'], 1, 80, 8) == 7.0
+
+    # Verify invert_top, skip > 0, and mixed encodings under decoupled/packed GPU schedules.
+    for widths, lanes in (((16, 8), 5), ((32, 8), 6), ((80, 8), 6)):
+        monkeypatch.setattr(ev, '_rotation_widths', lambda w=widths: w)
+        sx = numpy.array([-128 + i * 41 for i in range(lanes)], dtype=numpy.int64)
+        sy = numpy.array([127 - i * 37 for i in range(lanes)], dtype=numpy.int64)
+        ux = numpy.array([15 + i * 39 for i in range(lanes)], dtype=numpy.int64)
+        for in_enc, out_enc in ((Encoding.SIGNED, Encoding.BOOLEAN), (Encoding.BOOLEAN, Encoding.SIGNED)):
+            sa = ev.encrypt_integer(sx, 8, signed=True, encoding=in_enc)
+            sb = ev.encrypt_integer(sy, 8, signed=True, encoding=in_enc)
+            ua = ev.encrypt_integer(ux, 8, encoding=in_enc)
+            sprod = integer.mul(ev, sa, sb, full=True, output_encoding=out_enc)
+            assert sprod.signed and sprod.encoding is out_enc
+            numpy.testing.assert_array_equal(ev.decrypt_integer(sprod), sx * sy)
+            wsum = integer.weighted_sum(ev, [sa, sb, ua], [3, -5, 2], offset=-11, output_encoding=out_enc)
+            assert wsum.encoding is out_enc
+            numpy.testing.assert_array_equal(ev.decrypt_integer(wsum), 3 * sx - 5 * sy + 2 * ux - 11)
+            for div in (3, 10, 13):
+                q, r = integer.divide(ev, sa, div, output_encoding=out_enc)
+                assert q.encoding is out_enc and r.encoding is out_enc
+                assert ev.decrypt_integer(q).tolist() == [int(v) // div for v in sx]
+                assert ev.decrypt_integer(r).tolist() == [int(v) % div for v in sx]
+                fq = integer.floor_divide(ev, ua, div, output_encoding=out_enc)
+                assert fq.encoding is out_enc
+                assert ev.decrypt_integer(fq).tolist() == [int(v) // div for v in ux]
+
+    # Verify dependency order, strict score bound, recorded path, and reference path on _dadda_waves.
+    for heights, first in (
+        (tuple(min(c + 1, 15 - c) for c in range(16)), tuple(range(64))),
+        ((4,) * 8 + (0, 0), ()),
+        ((64,) + (0,) * 6, ()),
+    ):
+        base_waves, base_res = integer._dadda_plan(heights)
+        for lanes, sms, small in ((1, 16, 8), (2, 16, 8), (5, 16, 8), (6, 80, 8), (1, 1, 0)):
+            waves, res, carries = integer._dadda_waves(heights, first, lanes, sms, small, False)
+            base_sched = integer._fill_rotation_steps(integer._wrap_first(base_waves, first), lanes, sms, small)
+            assert integer._plan_score(waves, lanes, sms, small) <= integer._plan_score(base_sched, lanes, sms, small)
+            ready = set(range(sum(heights))) - set(first)
+            for wave in waves:
+                produced = []
+                for inputs, outputs in wave:
+                    assert set(inputs) <= ready
+                    produced.extend(outputs)
+                assert len(produced) == len(set(produced))
+                ready.update(produced)
+            assert all(w is None or w in ready for w in res)
+            assert carries <= ready
+            rec_waves, rec_res, _ = integer._dadda_waves(heights, first, lanes, sms, small, True)
+            assert rec_waves == base_sched and rec_res == base_res
 
 
 @pytest.mark.parametrize('width', [1, 8])
@@ -1287,7 +1381,8 @@ def test_min_max_argmin_argmax():
     assert ev.decrypt_integer(integer.argmin(ev, g[:, :0], axis=0)).shape == (0,)
 
     # Validation errors before circuit work
-    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax):
+    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax,
+               integer.min_with_index, integer.max_with_index):
         with pytest.raises(ValueError, match='A reduction needs at least one operand'):
             fn(ev, [])
         with pytest.raises(ValueError, match='A reduction needs at least one operand'):
@@ -1313,6 +1408,105 @@ def test_min_max_argmin_argmax():
             fn(ev, g, axis=True)
 
 
+@pytest.mark.parametrize('batched', [False, True])
+def test_min_max_with_index(batched):
+    from benchmarks.estimate_noise import TraceEvaluator, trace_operations
+
+    known = set().union(*trace_operations(2048).values())
+    ev = TraceEvaluator(2048)
+    ops = ((integer.min_with_index, numpy.min, numpy.argmin), (integer.max_with_index, numpy.max, numpy.argmax))
+
+    def call(fn, x, **kwargs):
+        if not batched:
+            return fn(ev, x, **kwargs)
+        batch = ev.batch()
+        return tuple(batch.run(*fn(batch, x, **kwargs)))
+
+    # All tuples of 2 bits have every tie pattern.
+    for count in (1, 2, 3, 5):
+        for signed in (False, True):
+            vals = numpy.array(list(itertools.product(range(4), repeat=count))) - 2 * signed
+            for encoding, norm in (('signed', 1), ('boolean', 1), ('boolean', 2)):
+                x = ev.encrypt_integer(vals, 2, signed=signed, encoding=encoding)
+                x.l1_norm = norm
+                for (fn, extremum, position), out_enc in itertools.product(ops, ('signed', 'boolean')):
+                    value, index = call(fn, x, axis=-1, output_encoding=out_enc)
+                    assert (value.bit_width, value.signed, value.encoding) == (2, signed, Encoding(out_enc))
+                    assert (index.bit_width, index.signed, index.encoding) == (
+                        max(1, (count - 1).bit_length()), False, Encoding(out_enc))
+                    numpy.testing.assert_array_equal(ev.decrypt_integer(value), extremum(vals, axis=1))
+                    numpy.testing.assert_array_equal(ev.decrypt_integer(index), position(vals, axis=1))
+                    for left, right in ((value, index), (value, x), (index, x)):
+                        assert not numpy.shares_memory(left.data, right.data)
+    assert set(ev.classes()) <= known
+
+    # A broadcast list, and an operand that occurs twice.
+    a, b = ev.encrypt_integer([4, 1], 4), ev.encrypt_integer([[2], [4]], 4)
+    value, index = call(integer.max_with_index, [a, b, a])
+    assert ev.decrypt_integer(value).tolist() == [[4, 2], [4, 4]]
+    assert ev.decrypt_integer(index).tolist() == [[0, 1], [0, 1]]
+
+
+def test_min_with_index_shares_the_comparisons():
+    ev = PlaintextSignedEvaluator()
+    x = ev.encrypt_integer([9, 4, 7, 4, 8, 6, 5, 12], 8)
+
+    def cost(fn):
+        ev.reset_stats()
+        fn(ev, x)
+        return ev.stats['pbs_calls'], ev.stats['pbs_per_lane']
+
+    minimum, both = cost(integer.min_of), cost(integer.min_with_index)
+    # The index needs one bit in round 2 and two in round 3, with at most 2 PBS each.
+    assert both[0] == minimum[0] and both[1] <= minimum[1] + 2 * (2 * 1 + 1 * 2)
+
+
+def test_auto_comparison_uses_the_rotation_widths(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+    # The widths of the plan are those of the circuit.
+    for width in range(1, 18):
+        for encoding in ('signed', 'boolean'):
+            a = ev.encrypt_integer([1], width, encoding=encoding)
+            ev.reset_stats()
+            lt_uint(ev, a, a, mode='tree')
+            assert tuple(ev.stats['waves']) == integer._compare_tree_widths(width, encoding == 'signed')
+
+    tree, ripple = [7, 3, 1, 1], [1] * 8
+    for widths, lanes, waves in (
+            ((16, 8), 4, tree), ((16, 8), 5, ripple), ((16, 8), 9, ripple),  # 9 lanes tie
+            ((128, 8), 5, tree), ((128, 8), 18, tree), ((128, 8), 128, ripple),
+            ((1, 0), 4, tree), ((1, 0), 5, ripple)):
+        monkeypatch.setattr(ev, '_rotation_widths', lambda w=widths: w)
+        a = ev.encrypt_integer(numpy.arange(lanes), 8)
+        for mode, expected in (('auto', waves), ('tree', tree), ('ripple', ripple)):
+            ev.reset_stats()
+            integer.lt(ev, a, a, mode=mode)
+            assert ev.stats['waves'] == expected, (widths, lanes, mode)
+
+    # Each round of a reduction counts all its pairs: 8 and 4 pairs of one lane.
+    compare, modes = integer.lt, []
+
+    def record(*args, mode, **kwargs):
+        modes.append(mode)
+        return compare(*args, mode=mode, **kwargs)
+
+    monkeypatch.setattr(integer, 'lt', record)
+    vals = numpy.arange(16)[::-1] % 7
+    x = ev.encrypt_integer(vals, 8)
+    for widths, mode, expected in (
+            ((16, 8), 'auto', ['ripple'] * 8 + ['tree'] * 7), ((128, 8), 'auto', ['tree'] * 15),
+            ((1, 0), 'auto', ['tree'] * 15), ((16, 8), 'tree', ['tree'] * 15),
+            ((128, 8), 'ripple', ['ripple'] * 15)):
+        monkeypatch.setattr(ev, '_rotation_widths', lambda w=widths: w)
+        for target in (ev, ev.batch()):
+            modes.clear()
+            index = integer.argmin(target, x, mode=mode)
+            assert modes == expected
+            if target is not ev:
+                (index,) = target.run(index)
+            assert int(ev.decrypt_integer(index)) == vals.argmin()
+
+
 def test_minmax_reduction_memory_guard(monkeypatch):
     ev = PlaintextSignedEvaluator()
     x = ev.encrypt_integer(numpy.arange(48).reshape(8, 6), 8, encoding='boolean')
@@ -1325,7 +1519,8 @@ def test_minmax_reduction_memory_guard(monkeypatch):
     monkeypatch.setattr(ev, 'trivial_constant', forbid)
     monkeypatch.setattr(ev, 'copy_bit', forbid)
     monkeypatch.setattr(ev, 'pbs_wave', forbid)
-    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax):
+    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax,
+               integer.min_with_index, integer.max_with_index):
         with pytest.raises(ValueError, match=r'processes.*smaller batches'):
             fn(ev, x, axis=0)
         with pytest.raises(ValueError, match=r'processes.*smaller batches'):
@@ -1365,7 +1560,8 @@ def test_invalid_inputs_fail_before_evaluator_work(monkeypatch):
             op(ev, pending, 1)
         with pytest.raises(ValueError, match='bit_width >= 1'):
             op(ev, flag, [1, 2])
-    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax):
+    for fn in (integer.min_of, integer.max_of, integer.argmin, integer.argmax,
+               integer.min_with_index, integer.max_with_index):
         with pytest.raises(NoiseBudgetExceededError):
             fn(ev, [clean, noisy])
 
@@ -1719,6 +1915,102 @@ def test_lookup_circuits_and_errors(monkeypatch):
         integer.lookup(ev, range(64), wide)
 
 
+def test_lookup_simple_columns_exhaustive_and_mixed():
+    from benchmarks.estimate_noise import TraceEvaluator
+
+    ev = TraceEvaluator(2048)
+
+    def check_table(table, widths, enc_norms=(('signed', 1), ('boolean', 1), ('boolean', 2), ('signed', 2))):
+        signed = min(table) < 0
+        bits = max(1, max(v.bit_length() if v >= 0 else (~v).bit_length() for v in table) + signed)
+        needed = max(1, (len(table) - 1).bit_length())
+        for w in widths:
+            indices = list(range(min(1 << w, 64)))
+            indices += [1 << k | j for k in range(needed, w) for j in (0, len(table) - 1)]
+            if (1 << w) - 1 not in indices:
+                indices.append((1 << w) - 1)
+            expected = [table[v] if v < len(table) else 0 for v in indices]
+            for enc, norm in enc_norms:
+                for out_enc in ('signed', 'boolean'):
+                    idx = ev.encrypt_integer(indices, w, encoding=enc)
+                    idx.l1_norm = norm
+                    res = integer.lookup(ev, table, idx, output_encoding=out_enc)
+                    assert (res.signed, res.bit_width, res.encoding) == (signed, bits, out_enc)
+                    assert res.l1_norm <= 1
+                    assert not numpy.shares_memory(res.data, idx.data)
+                    assert ev.decrypt_integer(res).tolist() == expected
+                    # Batch execution matches direct execution.
+                    b = ev.batch()
+                    (bres,) = b.run(integer.lookup(b, table, idx, output_encoding=out_enc))
+                    assert (bres.signed, bres.bit_width, bres.encoding, bres.l1_norm) == (
+                        res.signed, res.bit_width, res.encoding, res.l1_norm)
+                    assert ev.decrypt_integer(bres).tolist() == expected
+
+    # All 16 2-variable Boolean functions packed as 16 output columns of a 4-entry table,
+    # plus a zero-padded 3-entry table and non-adjacent bit pairs in a 16-entry table.
+    all_16_tt = [sum(((fn >> v) & 1) << fn for fn in range(16)) for v in range(4)]
+    check_table(all_16_tt, (2, 3, 4, 5, 8))
+    check_table(all_16_tt[:3], (2, 3, 4, 5, 8))
+
+    # Width-1 index with 1-entry and 2-entry tables (signed and unsigned, all encodings & norms).
+    for tbl in ([0], [1], [-1], [7], [0, 1], [1, 0], [0, 3], [3, 1], [-1, 0]):
+        check_table(tbl, (1, 2, 3, 5))
+
+    # Bit permutations: identity, bit-reversal, swap+complement, and non-adjacent 2-bit gates.
+    bit_rev4 = [int(f'{v:04b}'[::-1], 2) for v in range(16)]
+    swap_inv4 = [(((v >> 2) & 3) | ((~v & 3) << 2)) for v in range(16)]
+    check_table(bit_rev4, (4, 5, 6, 8))
+    check_table(swap_inv4, (4, 5, 6))
+
+    # Mixed simple (0, 1, and all 2-bit gate kinds) + general (>=3-bit) columns, both exact and zero-padded.
+    gen_col = [12, 5, 0, 200, 255, 3, 3, 77, 128, 9, 31, 64, 1, 254, 100, 17]
+    mixed_table = []
+    for v in range(16):
+        b0, b1, b2, b3 = ((v >> k) & 1 for k in range(4))
+        cols = [
+            0, 1, b2, 1 - b3, b0 ^ b2, 1 - (b0 ^ b2),
+            b1 & b3, b1 | b3, (1 - b0) & b1, b2 | (1 - b3),
+            gen_col[v] & 1, (gen_col[v] >> 2) & 1,
+        ]
+        mixed_table.append(sum(bit << k for k, bit in enumerate(cols)))
+    check_table(mixed_table, (4, 5, 6, 8), enc_norms=(('signed', 1), ('boolean', 1), ('boolean', 2)))
+    check_table(mixed_table[:13], (4, 5, 6), enc_norms=(('signed', 1), ('boolean', 1), ('boolean', 2)))
+    # Signed mixed table (negative entries).
+    signed_mixed = [val - (1 << 11) if (v & 1) else val for v, val in enumerate(mixed_table)]
+    check_table(signed_mixed, (4, 5, 7), enc_norms=(('signed', 1), ('boolean', 1)))
+
+    # Verify circuit savings on simple tables.
+    plain = PlaintextSignedEvaluator()
+    for enc in ('signed', 'boolean'):
+        idx4 = plain.encrypt_integer(list(range(16)), 4, encoding=enc)
+        plain.reset_stats()
+        out = integer.lookup(plain, bit_rev4, idx4, output_encoding=enc)
+        assert plain.stats['pbs_per_lane'] == 0 and plain.stats['waves'] == []
+        assert not numpy.shares_memory(out.data, idx4.data)
+        assert plain.decrypt_integer(out).tolist() == bit_rev4
+
+        other = 'boolean' if enc == 'signed' else 'signed'
+        plain.reset_stats()
+        out2 = integer.lookup(plain, bit_rev4, idx4, output_encoding=other)
+        assert plain.stats['pbs_calls'] == 1 and plain.stats['pbs_per_lane'] == 4
+        assert plain.decrypt_integer(out2).tolist() == bit_rev4
+
+        idx2 = plain.encrypt_integer([0, 1, 2, 3], 2, encoding=enc)
+        plain.reset_stats()
+        pop2 = integer.lookup(plain, [0, 1, 1, 2], idx2, output_encoding=other)
+        assert plain.stats['pbs_calls'] == 1 and plain.stats['pbs_per_lane'] == 2
+        assert plain.decrypt_integer(pop2).tolist() == [0, 1, 1, 2]
+
+    plain.reset_stats()
+    integer.lookup(plain, [-8, 5, 7], plain.encrypt_integer([2], 64))
+    assert plain.stats['pbs_per_lane'] <= 36
+
+    plain.reset_stats()
+    res_b1 = integer.lookup(plain, [1], plain.encrypt_integer([0, 1, 128], 8, encoding='boolean'))
+    assert plain.decrypt_integer(res_b1).tolist() == [1, 0, 0]
+    assert plain.stats['pbs_per_lane'] <= 6
+
+
 def test_reductions_count_the_result_and_the_high_index_bits(monkeypatch):
     monkeypatch.setattr(PlaintextSignedEvaluator, '_bit_capacity', lambda self: 8)
     ev = PlaintextSignedEvaluator()
@@ -1851,6 +2143,102 @@ def test_encrypted_shifts_errors():
             op(ev, x, bad_shape)
         with pytest.raises(ValueError, match='Unknown encoding'):
             op(ev, x, 1, output_encoding='invalid')
+
+
+def test_encrypted_shifts_gpu_overlap_and_edge_cases(monkeypatch):
+    from benchmarks.estimate_noise import TraceEvaluator
+
+    def device_steps(ws, lanes, sms, small):
+        return sum(0.5 if lanes * w <= small else math.ceil(lanes * w / sms) for w in ws)
+
+    # 8-bit signed right shift with amount width >= 8 overlaps high-bit checks on small GPU batches.
+    ev = TraceEvaluator(2048)
+    for amt_width in (8, 9, 12, 16):
+        xs_full = [-128, -65, -1, 0, 1, 42, 127, -17, -99, 88, 3, -4, 15, -120, 64, -64]
+        amts_full = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 127, 255, (1 << amt_width) - 1, 5, 6, 31]
+        for lanes in (1, 2, 4, 8, 16):
+            xs, amts = xs_full[:lanes], amts_full[:lanes]
+            expected = [_ref_shift_rotate('shift_right', v, a, 8, True) for v, a in zip(xs, amts)]
+            x = ev.encrypt_integer(xs, 8, signed=True)
+            amt = ev.encrypt_integer(amts, amt_width)
+
+            monkeypatch.setattr(ev, '_rotation_widths', lambda: (1, 0))
+            ev.reset_stats()
+            cpu_res = integer.shift_right(ev, x, amt)
+            cpu_stats = ev.stats_snapshot()
+            assert ev.decrypt_integer(cpu_res).tolist() == expected
+
+            monkeypatch.setattr(ev, '_rotation_widths', lambda: (16, 8))
+            ev.reset_stats()
+            gpu_res = integer.shift_right(ev, x, amt)
+            gpu_stats = ev.stats_snapshot()
+            assert ev.decrypt_integer(gpu_res).tolist() == expected
+            assert gpu_stats['pbs_per_lane'] == cpu_stats['pbs_per_lane']
+
+            if lanes < 16:
+                assert gpu_stats['pbs_calls'] < cpu_stats['pbs_calls']
+                assert (device_steps(gpu_stats['waves'], lanes, 16, 8)
+                        < device_steps(cpu_stats['waves'], lanes, 16, 8))
+                if amt_width == 8:
+                    assert gpu_stats['pbs_calls'] == 7 and cpu_stats['pbs_calls'] == 10
+            else:
+                assert gpu_stats['waves'] == cpu_stats['waves']
+
+            # Batch matches direct execution regardless of evaluator rotation widths.
+            b = ev.batch()
+            (b_res,) = b.run(integer.shift_right(b, x, amt))
+            assert ev.decrypt_integer(b_res).tolist() == expected
+
+    # Also verify unsigned shift_left and shift_right overlap on small GPU batches without extra PBS.
+    monkeypatch.setattr(ev, '_rotation_widths', lambda: (16, 8))
+    x8 = ev.encrypt_integer([0xA5], 8)
+    a8 = ev.encrypt_integer([9], 8)
+    for op_name in ('shift_left', 'shift_right'):
+        ev.reset_stats()
+        res = getattr(integer, op_name)(ev, x8, a8)
+        assert ev.decrypt_integer(res).tolist() == [_ref_shift_rotate(op_name, 0xA5, 9, 8, False)]
+        assert ev.stats['pbs_calls'] == 7 and device_steps(ev.stats['waves'], 1, 16, 8) == 3.5
+
+    # Exhaustive small widths, aliasing, width-1, and mixed encodings under GPU rotation widths.
+    for width, amt_width in ((1, 1), (1, 3), (2, 4), (3, 5), (4, 6)):
+        for signed in (False, True):
+            low = -1 << (width - 1) if signed else 0
+            xs = list(range(low, low + (1 << width)))
+            amts = list(range(1 << amt_width))
+            x_vals, a_vals = zip(*itertools.product(xs, amts))
+            n = len(x_vals)
+            monkeypatch.setattr(ev, '_rotation_widths', lambda n=n: (16 * n, 8 * n))
+            for x_enc, a_enc, out_enc, norm in (
+                ('signed', 'boolean', 'boolean', 1),
+                ('boolean', 'signed', 'signed', 1),
+                ('boolean', 'boolean', 'signed', 2),
+            ):
+                x = ev.encrypt_integer(x_vals, width, signed=signed, encoding=x_enc)
+                amt = ev.encrypt_integer(a_vals, amt_width, encoding=a_enc)
+                if x_enc == 'boolean':
+                    x.l1_norm = norm
+                if a_enc == 'boolean':
+                    amt.l1_norm = norm
+                for name in ('shift_left', 'shift_right', 'rotate_left', 'rotate_right'):
+                    res = getattr(integer, name)(ev, x, amt, output_encoding=out_enc)
+                    assert (res.bit_width, res.signed, res.encoding) == (width, signed, out_enc)
+                    assert not numpy.shares_memory(res.data, x.data)
+                    expected = [_ref_shift_rotate(name, v, a, width, signed) for v, a in zip(x_vals, a_vals)]
+                    assert ev.decrypt_integer(res).tolist() == expected
+
+    # Aliasing (x is amount) across widths 1, 2, 4, 8 and width-1 default encoding under GPU widths.
+    for width in (1, 2, 4, 8):
+        vals = list(range(min(1 << width, 16)))
+        n = len(vals)
+        monkeypatch.setattr(ev, '_rotation_widths', lambda n=n: (16 * n, 8 * n))
+        for enc in ('signed', 'boolean'):
+            x = ev.encrypt_integer(vals, width, encoding=enc)
+            for name in ('shift_left', 'shift_right', 'rotate_left', 'rotate_right'):
+                res = getattr(integer, name)(ev, x, x)
+                assert res.encoding is Encoding(enc) and res.l1_norm <= 1
+                assert not numpy.shares_memory(res.data, x.data)
+                expected = [_ref_shift_rotate(name, v, v, width, False) for v in vals]
+                assert ev.decrypt_integer(res).tolist() == expected
 
 
 # ---------------------------------------------------------------------------
@@ -2265,3 +2653,146 @@ def test_sparse_weighted_sum_margin_and_trace(monkeypatch):
                     ev, vals, weights, bit_width=bit_width, output_encoding='boolean')
                 want = sum(weights) % (1 << bit_width)
                 assert ev.decrypt_integer(res).tolist() == [want if b else 0 for b in bits_in]
+
+
+def test_encrypted_division_prefix_carry_out_and_conditional_negate(monkeypatch):
+    ev = PlaintextSignedEvaluator()
+
+    # Exhaustive widths 1..4 under prefix device widths so every pair exercises
+    # direct subtraction carry-out and prefix conditional negation.
+    for width in (1, 2, 3, 4):
+        mod = 1 << width
+        n_pairs = mod * mod
+        monkeypatch.setattr(ev, '_rotation_widths', lambda m=n_pairs: (16 * m, 8 * m))
+        for signed in (False, True):
+            lo = -(1 << (width - 1)) if signed else 0
+            vals = list(range(lo, lo + mod))
+            xs, ds = zip(*itertools.product(vals, vals))
+            expected = [_ref_divmod(a, b, width, signed) for a, b in zip(xs, ds)]
+            exp_q, exp_r = [p[0] for p in expected], [p[1] for p in expected]
+            for in_enc, norm in (('signed', 1), ('boolean', 2)):
+                x = ev.encrypt_integer(xs, width, signed=signed, encoding=in_enc)
+                d = ev.encrypt_integer(ds, width, signed=signed, encoding=in_enc)
+                x.l1_norm = norm
+                for out_enc in ('signed', 'boolean'):
+                    q, r = integer.divide(ev, x, d, output_encoding=out_enc)
+                    fq = integer.floor_divide(ev, x, d, output_encoding=out_enc)
+                    for arr in (q, r, fq):
+                        assert (arr.bit_width, arr.signed, arr.encoding, arr.l1_norm) == (
+                            width, signed, out_enc, 1)
+                    assert ev.decrypt_integer(q).tolist() == exp_q
+                    assert ev.decrypt_integer(r).tolist() == exp_r
+                    assert ev.decrypt_integer(fq).tolist() == exp_q
+            # Aliased operands (x is d) under prefix schedule.
+            same = ev.encrypt_integer(vals, width, signed=signed)
+            sq, sr = integer.divide(ev, same, same)
+            sfq = integer.floor_divide(ev, same, same)
+            exp_same = [_ref_divmod(v, v, width, signed) for v in vals]
+            assert ev.decrypt_integer(sq).tolist() == [p[0] for p in exp_same]
+            assert ev.decrypt_integer(sr).tolist() == [p[1] for p in exp_same]
+            assert ev.decrypt_integer(sfq).tolist() == [p[0] for p in exp_same]
+
+    # 64-bit signed/unsigned edges (overflow, signed zero, alias) under prefix and ripple.
+    u64_pairs = [(0, 0), (1, 0), ((1 << 64) - 1, 0), ((1 << 64) - 1, 1),
+                 ((1 << 64) - 1, (1 << 64) - 1), (1 << 63, 3)]
+    s64_pairs = [(-(1 << 63), -1), (-(1 << 63), 0), (-7, 0), (0, -3), (0, 0),
+                 (7, -3), (-(1 << 63), 1), ((1 << 63) - 1, -((1 << 63) - 1))]
+    for signed, pairs in ((False, u64_pairs), (True, s64_pairs)):
+        xs64, ds64 = zip(*pairs)
+        expected64 = [_ref_divmod(a, b, 64, signed) for a, b in pairs]
+        x64 = ev.encrypt_integer(xs64, 64, signed=signed)
+        d64 = ev.encrypt_integer(ds64, 64, signed=signed)
+        for widths in ((16 * len(pairs), 8 * len(pairs)), (1, 0)):
+            monkeypatch.setattr(ev, '_rotation_widths', lambda w=widths: w)
+            q, r = integer.divide(ev, x64, d64)
+            fq = integer.floor_divide(ev, x64, d64)
+            assert ev.decrypt_integer(q).tolist() == [p[0] for p in expected64]
+            assert ev.decrypt_integer(r).tolist() == [p[1] for p in expected64]
+            assert ev.decrypt_integer(fq).tolist() == [p[0] for p in expected64]
+    monkeypatch.setattr(ev, '_rotation_widths', lambda: (16, 8))
+    alias64 = ev.encrypt_integer([-(1 << 63)], 64, signed=True)
+    aq, ar = integer.divide(ev, alias64, alias64)
+    assert ev.decrypt_integer(aq).tolist() == [1]
+    assert ev.decrypt_integer(ar).tolist() == [0]
+
+    # Recorded (Batch) execution matches direct results across widths 1, 8 and 64.
+    monkeypatch.setattr(ev, '_rotation_widths', lambda: (16, 8))
+    for width, signed, xs, ds in (
+        (1, True, [0, -1, 0, -1], [0, 0, -1, -1]),
+        (1, False, [0, 1, 0, 1], [0, 0, 1, 1]),
+        (8, True, [-128, -128, -7, 0, 7], [-1, 0, 0, -3, -3]),
+        (64, True, [-(1 << 63), -7], [-1, 0]),
+    ):
+        x = ev.encrypt_integer(xs, width, signed=signed)
+        d = ev.encrypt_integer(ds, width, signed=signed)
+        out_encs = ('boolean',) if width == 64 else ('signed', 'boolean')
+        for out_enc in out_encs:
+            batch = ev.batch()
+            bq, br = integer.divide(batch, x, d, output_encoding=out_enc)
+            bfq = integer.floor_divide(batch, x, d, output_encoding=out_enc)
+            rq, rr, rfq = batch.run(bq, br, bfq)
+            dq, dr = integer.divide(ev, x, d, output_encoding=out_enc)
+            dfq = integer.floor_divide(ev, x, d, output_encoding=out_enc)
+            for got, want in ((rq, dq), (rr, dr), (rfq, dfq)):
+                assert (got.encoding, got.l1_norm, got.bit_width, got.signed) == (
+                    want.encoding, want.l1_norm, want.bit_width, want.signed)
+                assert ev.decrypt_integer(got).tolist() == ev.decrypt_integer(want).tolist()
+
+    # Quotient-only shortcut and prefix schedule keep wave/rotation budgets tight on (16, 8).
+    u8_x, u8_d = ev.encrypt_integer([200], 8), ev.encrypt_integer([7], 8)
+    ev.reset_stats()
+    integer.divide(ev, u8_x, u8_d)
+    div_u = (ev.stats['pbs_calls'], ev.stats['pbs_per_lane'])
+    ev.reset_stats()
+    integer.floor_divide(ev, u8_x, u8_d)
+    fdiv_u = (ev.stats['pbs_calls'], ev.stats['pbs_per_lane'])
+    assert fdiv_u[0] < div_u[0] and fdiv_u[1] < div_u[1]
+
+    s8_x, s8_d = ev.encrypt_integer([-128], 8, signed=True), ev.encrypt_integer([-3], 8, signed=True)
+    ev.reset_stats()
+    integer.divide(ev, s8_x, s8_d)
+    div_s = (ev.stats['pbs_calls'], ev.stats['pbs_per_lane'])
+    ev.reset_stats()
+    integer.floor_divide(ev, s8_x, s8_d)
+    fdiv_s = (ev.stats['pbs_calls'], ev.stats['pbs_per_lane'])
+    assert fdiv_s[0] < div_s[0] and fdiv_s[1] < div_s[1]
+    assert div_u == (51, 189) and div_s == (77, 317)
+
+
+def test_encrypted_division_trace_noise_margin(monkeypatch):
+    from benchmarks.estimate_noise import TraceEvaluator
+
+    for prefix in (True, False):
+        ev = TraceEvaluator(2048)
+        for width, signed, xs, ds in (
+            (1, False, [0, 1, 0, 1], [0, 0, 1, 1]),
+            (1, True, [0, -1, 0, -1], [0, 0, -1, -1]),
+            (4, True, [-8, -8, -5, 0, 7], [-1, 0, 0, -3, -3]),
+            (8, False, [0, 17, 255], [0, 5, 255]),
+            (8, True, [-128, -7, 0, 7], [0, -3, -3, -3]),
+            (64, True, [-(1 << 63), -7], [-1, 0]),
+        ):
+            w_cfg = (16 * len(xs), 8 * len(xs)) if prefix else (1, 0)
+            monkeypatch.setattr(ev, '_rotation_widths', lambda w=w_cfg: w)
+            combos = (('boolean', 2, 'boolean'),) if width == 64 else (
+                ('signed', 1, 'signed'), ('boolean', 2, 'boolean'))
+            for enc, norm, out_enc in combos:
+                x = ev.encrypt_integer(xs, width, signed=signed, encoding=enc)
+                d = ev.encrypt_integer(ds, width, signed=signed, encoding=enc)
+                x.l1_norm = norm
+                q, r = integer.divide(ev, x, d, output_encoding=out_enc)
+                fq = integer.floor_divide(ev, x, d, output_encoding=out_enc)
+                exp = [_ref_divmod(a, b, width, signed) for a, b in zip(xs, ds)]
+                assert ev.decrypt_integer(q).tolist() == [p[0] for p in exp]
+                assert ev.decrypt_integer(r).tolist() == [p[1] for p in exp]
+                assert ev.decrypt_integer(fq).tolist() == [p[0] for p in exp]
+        # Recorded batch trace check.
+        monkeypatch.setattr(ev, '_rotation_widths', lambda: (16, 8) if prefix else (1, 0))
+        x8 = ev.encrypt_integer([-128, -7, 7], 8, signed=True)
+        d8 = ev.encrypt_integer([-1, 0, -3], 8, signed=True)
+        batch = ev.batch()
+        bq, br = integer.divide(batch, x8, d8, output_encoding='boolean')
+        rq, rr = batch.run(bq, br)
+        assert ev.decrypt_integer(rq).tolist() == [-128, -1, -3]
+        assert ev.decrypt_integer(rr).tolist() == [0, -7, -2]
+        assert ev.stats['max_gain_seen'] <= integer.DEFAULT_MAX_SIGNED_GAIN

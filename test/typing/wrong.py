@@ -76,3 +76,7 @@ ev.batch().run(small_ints)  # type: ignore
 small_bits.shape = (2,)  # type: ignore
 ctx.load_decrypt_only_ciphertext("out.bin")  # type: ignore
 ctx.load_decrypt_only_integer("out.bin")  # type: ignore
+ctx.load_integer(b"", expected_signed="yes")  # type: ignore
+ctx.load_ciphertext(b"", expected_shape="1")  # type: ignore
+ctx.make_virtual_machine(cloud_key).gate_many([("and", bits)])  # type: ignore
+integer.min_with_index(ev, x, axis="first")  # type: ignore

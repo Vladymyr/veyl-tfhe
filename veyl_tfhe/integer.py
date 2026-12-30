@@ -62,11 +62,15 @@ from .lwe import (
     DecryptOnlyInteger,
     LweSampleArray,
     _Ciphertext,
+    _batch_views,
+    _contiguous_lanes,
+    _flat_lanes,
     _Transport,
     _check_transport,
     _transport_error,
     concatenate as lwe_concatenate,
     _check_lwe_params,
+    _lwe_linear_pair,
     _planner,
     lwe_add_mul_to,
     lwe_add_to,
@@ -794,13 +798,43 @@ class _EvaluatorStats:
                 stats['waves_dropped'] += excess
 
 
+_CLOSED_ERROR = "Evaluator is closed"
+_Closable = TypeVar('_Closable', bound='_ClosableEvaluator')
+
+
+class _ClosableEvaluator:
+    _closed = False
+
+    def close(self) -> None:
+        """Reject later operations, also of batches of this evaluator.
+
+        Results and ``stats`` stay valid. More calls have no effect.
+        """
+        self._closed = True
+
+    def __enter__(self: _Closable) -> _Closable:
+        self._check_open()
+        return self
+
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
+        self.close()
+
+    def _check_open(self):
+        if self._closed:
+            raise RuntimeError(_CLOSED_ERROR)
+
+
 # ---------------------------------------------------------------------------
 # CPU exact-phase LUT evaluator (for exhaustive CPU testing without GPU)
 # ---------------------------------------------------------------------------
 
 
-class PlaintextSignedEvaluator(_EvaluatorStats):
-    """Exact Torus32-phase & negacyclic-LUT CPU evaluator with noise-budget enforcement."""
+class PlaintextSignedEvaluator(_ClosableEvaluator, _EvaluatorStats):
+    """Exact Torus32-phase & negacyclic-LUT CPU evaluator with noise-budget enforcement.
+
+    Several host threads can use one evaluator. :py:meth:`close` or a ``with`` block
+    makes later operations raise ``RuntimeError``.
+    """
 
     def __init__(
             self,
@@ -826,16 +860,19 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
 
     def batch(self) -> Batch:
         """The analogue of :py:meth:`SignedIntegerEvaluator.batch`."""
+        self._check_open()
         return Batch(self)
 
     def encrypt_bits(
             self, bits: Bits, *, encoding: Encoding | str = Encoding.SIGNED) -> BitArray:
         """The analogue of :py:func:`encrypt_signed_bits`."""
+        self._check_open()
         enc = _as_encoding(encoding)
         return BitArray(encode_bits_t32(bits, enc), enc, l1_norm=1, bit_width=None)
 
     def decrypt_bits(self, arr: BitArray) -> NDArray[numpy.bool_] | Any:
         """The analogue of :py:func:`decrypt_signed_bits`."""
+        self._check_open()
         return decode_bits_t32(arr.data)
 
     def encrypt_uint(
@@ -868,6 +905,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
 
     def unpack_bits(self, arr: BitArray) -> list[BitArray]:
         """Return the bits of integers, the lowest bit first."""
+        self._check_open()
         _check_transport(arr)
         if arr.bit_width is None:
             raise ValueError("Cannot unpack a scalar BitArray without bit_width")
@@ -880,6 +918,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
 
     def pack_bits(self, bits: Sequence[BitArray], *, signed: bool = False) -> BitArray:
         """Make integers from encrypted bits, the lowest bit first."""
+        self._check_open()
         if not bits:
             raise ValueError("Cannot pack an empty sequence of bits")
         if any(isinstance(b.data, _Pending) for b in bits):
@@ -893,6 +932,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
 
     def copy_bit(self, arr: BitArray, shape: tuple[int, ...] | None = None) -> BitArray:
         """Copy ``arr``, broadcast to ``shape`` if given."""
+        self._check_open()
         if isinstance(arr.data, _Pending):
             raise TypeError(_RECORDED_ERROR)
         data = numpy.broadcast_to(arr.data, arr.shape if shape is None else shape).copy()
@@ -900,6 +940,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
 
     def negate_bit(self, arr: BitArray) -> BitArray:
         """Return NOT of each bit."""
+        self._check_open()
         if isinstance(arr.data, _Pending):
             raise TypeError(_RECORDED_ERROR)
         neg = (-arr.data.astype(numpy.int64)).astype(Torus32)
@@ -914,6 +955,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
             bit_width: int | None = None,
             signed: bool = False) -> BitArray:
         """Wrap public bits as noiseless ciphertexts of the given ``shape``."""
+        self._check_open()
         enc = _as_encoding(encoding)
         phases = numpy.full(shape, encode_bits_t32(value, enc), dtype=Torus32)
         return BitArray(phases, enc, l1_norm=0, bit_width=bit_width, signed=signed)
@@ -924,6 +966,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
             *,
             constant_t32: int = 0,
             decision_radius: float | None = None) -> _LinearExpr:
+        self._check_open()
         if not terms:
             raise ValueError("linear_comb requires at least one term")
         shape = numpy.broadcast_shapes(*(t.shape for _, t in terms))
@@ -941,6 +984,7 @@ class PlaintextSignedEvaluator(_EvaluatorStats):
         return _LinearExpr(phases, l1_norm=l1, decision_radius=radius)
 
     def pbs_wave(self, items: Sequence[tuple[_LinearExpr, str]]) -> list[BitArray]:
+        self._check_open()
         if not items:
             return []
         interval = _Q // (2 * self.polynomial_degree)
@@ -994,12 +1038,33 @@ class _LutCacheEntry:
 _LUT_LOGGER = logging.getLogger(__name__)
 
 
+def _wave_slices(evaluator, shapes):
+    """Bound each submission before the batch allocates its linear inputs."""
+    if len(set(shapes)) == 1:
+        width = evaluator._wave_width(math.prod(shapes[0]))
+        for start in range(0, len(shapes), width):
+            yield slice(start, start + width)
+        return
+    limit = evaluator._wave_width(1)
+    start = used = 0
+    for i, shape in enumerate(shapes):
+        lanes = math.prod(shape)
+        if i > start and (used + lanes > limit or not lanes or not used):
+            yield slice(start, i)
+            start, used = i, 0
+        used += lanes
+    if start < len(shapes):
+        yield slice(start, len(shapes))
+
+
 class _EvaluatorLuts(_EvaluatorStats):
     """Immutable device LUTs shared by all submission streams of one evaluator."""
 
     _lut_idx_bytes = 0
     _lut_has_device_arrays = False
     _lut_retired = False
+    _lut_closing = False
+    _lut_active_uses = 0
 
     def _wave_width(self, lanes):
         """Return the number of bootstraps with ``lanes`` lanes that fit in one submission."""
@@ -1011,28 +1076,34 @@ class _EvaluatorLuts(_EvaluatorStats):
     def _bootstrap_wave(self, items, checked):
         """Submit consecutive groups of ciphertext/LUT pairs and preserve logical wave stats."""
         bk, ks = self.cloud_key.bootstrap_key, self.cloud_key.keyswitch_key
-        shape = items[0][0].shape
-        lanes = math.prod(shape)
-        width = self._wave_width(lanes)
+        shapes = [ct.shape for ct, _ in items]
         results = []
         with _thread_device(self.thr), self._track_lut_use():
             self._ensure_lut_ready(getattr(self, '_lut_table_entry', None))
-            for start in range(0, len(items), width):
-                group = items[start:start + width]
+            for part in _wave_slices(self, shapes):
+                group = items[part]
+                group_shapes = shapes[part]
+                mixed = len(set(group_shapes)) > 1
                 names = tuple(name for _, name in group)
                 if len(group) == 1:
                     src = group[0][0]
+                elif mixed:
+                    src = lwe_concatenate([
+                        _flat_lanes(ct if _contiguous_lanes(ct) else ct.copy()) for ct, _ in group])
                 else:
                     src = lwe_stack([ct for ct, _ in group], axis=0, xp=self._cupy)
                 out = empty_ciphertext(self.thr, self.params, src.shape, memory_pool=self.memory_pool)
                 if len(set(names)) == 1:
                     tv, indices = self._device_luts[names[0]], None
                 else:
+                    lanes = tuple(map(math.prod, group_shapes)) if mixed else math.prod(group_shapes[0])
                     tv, indices = self._device_lut_table, self._get_lut_indices(names, lanes)
                 bootstrap_lut(self.thr, out, bk, ks, tv, src, lut_indices=indices,
                               memory_pool=self.memory_pool)
                 if len(group) == 1:
                     results.append(out)
+                elif mixed:
+                    results.extend(_batch_views(out, group_shapes))
                 else:
                     results.extend(out[i] for i in range(len(group)))
         self._record_wave(len(items), checked)
@@ -1071,6 +1142,10 @@ class _EvaluatorLuts(_EvaluatorStats):
         if not self._lut_has_device_arrays:
             yield
             return
+        with self._lut_lock:
+            if self._lut_closing:
+                raise RuntimeError(_CLOSED_ERROR)
+            self._lut_active_uses += 1
         failed = False
         try:
             yield
@@ -1092,6 +1167,25 @@ class _EvaluatorLuts(_EvaluatorStats):
                 with self._lut_lock:
                     self._lut_use_quarantined = True
                 raise
+            finally:
+                with self._lut_lock:
+                    self._lut_active_uses -= 1
+                    retire = self._lut_closing and not self._lut_active_uses
+                if retire:
+                    _POOL_CLEANUP.submit(self._retire_luts)
+
+    def _close_luts(self):
+        """Reject new waves and retire the LUTs after the last submitted wave."""
+        if not self._lut_has_device_arrays:
+            return
+        with self._lut_lock:
+            if self._lut_closing or self._lut_retired:
+                return
+            self._lut_closing = True
+            retire = not self._lut_active_uses
+        # A thread that still submits a wave retires the LUTs after it records its event.
+        if retire:
+            _POOL_CLEANUP.submit(self._retire_luts)
 
     def _retire_luts(self):
         # Cyclic GC clears _lut_self_ref and may already have finalized CuPy Event
@@ -1219,10 +1313,18 @@ class _EvaluatorLuts(_EvaluatorStats):
         return existing
 
 
-class SignedIntegerEvaluator(_EvaluatorLuts):
+class SignedIntegerEvaluator(_ClosableEvaluator, _EvaluatorLuts):
     """GPU evaluator executing signed-bit integer waves via batched ``bootstrap_lut``.
 
     Enforces the compositional L1 / radius noise budget before every PBS wave.
+
+    Several host threads can use one evaluator, each with its own CUDA stream. The
+    evaluator orders the use of its tables between streams. The caller orders the
+    streams that produce and read a ciphertext. Use a batch from one host thread
+    at a time.
+
+    :py:meth:`close` or a ``with`` block releases the tables of the evaluator, not
+    the cloud key. The evaluator still refers to the key.
     """
 
     def __init__(
@@ -1264,7 +1366,21 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
         self._check_open()
         return Batch(self)
 
+    def close(self) -> None:
+        """Reject later operations, also of batches of this evaluator, and release its tables.
+
+        The call does not wait for the GPU. The tables stay allocated until all submitted
+        work that reads them has finished. Results, ``stats`` and the cloud key stay valid.
+        More calls have no effect.
+
+        Any host thread can call this. An operation or ``Batch.run`` that is active in
+        another thread can finish its current wave, then raises ``RuntimeError``.
+        """
+        super().close()
+        self._close_luts()
+
     def _check_open(self):
+        super()._check_open()
         _check_context_open(self._context, self.thr)
         _check_cloud_key_loaded(getattr(self, 'cloud_key', None))
 
@@ -1381,7 +1497,15 @@ class SignedIntegerEvaluator(_EvaluatorLuts):
             out = empty_ciphertext(self.thr, self.params, shape, memory_pool=self.memory_pool)
             const_val = _wrap_i32(constant_t32)
             start_idx = 0
-            if constant_t32 != 0:
+            if (len(terms) >= 2 and getattr(self.thr, 'nvidia_backend', False)
+                    and abs(terms[0][0]) in (1, 2) and abs(terms[1][0]) in (1, 2)
+                    and env_flag_enabled('VEYL_NVIDIA_FUSED_GATE_PHASES')
+                    and out.b.size <= _planner().linear_lane_limit(
+                        out.params.size, getattr(self.thr, 'device_id', None))):
+                (p, _, left), (q, _, right) = terms[:2]
+                _lwe_linear_pair(out, left, right, const_val, (p, q))
+                start_idx = 2
+            elif constant_t32 != 0:
                 lwe_noiseless_trivial_constant(self.thr, out, const_val)
             else:
                 coeff0, src0, lwe0 = terms[0]
@@ -2337,17 +2461,47 @@ def sub_uint(
     return sub(ev, a, b, output_encoding=output_encoding)
 
 
-def _compare_should_use_tree(bit_width: int, lanes: int, mode: str, unit_signed: bool) -> bool:
-    if mode == 'tree':
+def _check_compare_mode(mode: str) -> None:
+    if mode not in ('auto', 'ripple', 'tree'):
+        raise ValueError(f"Unknown compare mode {mode!r}; expected 'auto', 'ripple', or 'tree'")
+
+
+def _compare_tree_widths(bit_width: int, unit_signed: bool) -> tuple[int, ...]:
+    """Return the wave widths of the tree comparison of two encrypted integers."""
+    widths, pairs = [], bit_width
+    if not unit_signed:
+        widths.append(2 * bit_width - 1)
+        pairs -= 1
+    while pairs:
+        merged, alone = divmod(pairs - 1, 2)
+        widths.append(1 + 2 * merged)
+        pairs = merged + alone
+    return tuple(widths)
+
+
+def _compare_should_use_tree(
+        a: BitArray, b: BitArray, mode: str, rotation_widths: tuple[int, int], pairs: int = 1) -> bool:
+    """Select the circuit for ``pairs`` equal comparisons that share their waves."""
+    if mode != 'auto':
+        return mode == 'tree'
+    K = a.bit_width
+    assert K is not None
+    unit_signed = _is_unit_signed(a) and _is_unit_signed(b)
+    sms, small = rotation_widths
+    known_steps = sms > 1
+    lanes = a.lanes * (pairs if known_steps else 1)
+    # Measured on a GTX 1650 Ti with integer-128 at 4, 8, 16 and 32 bits: the tree
+    # is faster up to 4 lanes. From 6 lanes its additional PBS take longer than
+    # the additional waves of the ripple. Other inputs need about twice the PBS.
+    if K >= 4 and lanes <= (4 if unit_signed else 1):
         return True
-    if mode == 'ripple':
+    if not known_steps:
         return False
-    if mode == 'auto':
-        # Measured on a GTX 1650 Ti with integer-128 at 4, 8, 16 and 32 bits: the tree
-        # is faster up to 4 lanes. From 6 lanes its additional PBS take longer than
-        # the additional waves of the ripple. Other inputs need about twice the PBS.
-        return bit_width >= 4 and lanes <= (4 if unit_signed else 1)
-    raise ValueError(f"Unknown compare mode {mode!r}; expected 'auto', 'ripple', or 'tree'")
+    # A GPU with more SMs can run the tree for more lanes. A tie keeps the measured rule.
+    refresh = sum(K for x in (a, b) if x.encoding is Encoding.BOOLEAN and x.l1_norm > 1)
+    ripple = (refresh,) + (1,) * K
+    return (_widths_steps(_compare_tree_widths(K, unit_signed), lanes, sms, small)
+            < _widths_steps(ripple, lanes, sms, small))
 
 
 def _fold_majority(terms):
@@ -2437,7 +2591,7 @@ def _compare_tree(ev, r, pairs, batch_shape, out_enc) -> BitArray:
 
 def _compare(ev, a, b, *, inclusive: bool, mode: str, output_encoding) -> BitArray:
     out_enc = _as_encoding(output_encoding)
-    _compare_should_use_tree(1, 1, mode, True)  # reject unknown modes
+    _check_compare_mode(mode)
     public = _single_public_operand(a, b, require_integer=True)
     if public is not None and _is_unit_signed(public[0]):
         _check_operands(ev, public[0])
@@ -2449,11 +2603,10 @@ def _compare(ev, a, b, *, inclusive: bool, mode: str, output_encoding) -> BitArr
         return _compare_tree(ev, inclusive, pairs, x.batch_shape, out_enc)
 
     a, b = _integer_operands(ev, a, b)
-    unit_signed = _is_unit_signed(a) and _is_unit_signed(b)
-    if not _compare_should_use_tree(a.bit_width, a.lanes, mode, unit_signed):
+    if not _compare_should_use_tree(a, b, mode, ev._rotation_widths()):
         return _compare_ripple(ev, a, b, inclusive=inclusive, out_enc=out_enc)
     a_bits, b_bits = _ordered_bits(ev, a, b)
-    if unit_signed:
+    if _is_unit_signed(a) and _is_unit_signed(b):
         # The borrow out of bit i is majority(b_i, NOT a_i, r).
         pairs = [((1, bi), (-1, ai)) for ai, bi in zip(a_bits, b_bits)]
         return _compare_tree(ev, inclusive, pairs, a.batch_shape, out_enc)
@@ -2817,6 +2970,151 @@ def _fa_plan(heights):
     return waves, result
 
 
+@lru_cache(maxsize=64)
+def _fa_wave_plan(heights):
+    """Reduce columns full-adders-first wave by wave, finishing the lowest column when height is 2."""
+    width, next_wire = len(heights), 0
+    cols = []
+    for height in heights:
+        cols.append(deque(range(next_wire, next_wire + height)))
+        next_wire += height
+    waves: list[list[tuple[list[int], tuple[int, ...]]]] = []
+    result: list[int | None] = [None] * width
+    done_col = 0
+    while done_col < width:
+        while done_col < width and len(cols[done_col]) <= 1:
+            result[done_col] = cols[done_col].popleft() if cols[done_col] else None
+            done_col += 1
+        if done_col >= width:
+            break
+        wave: list[tuple[list[int], tuple[int, ...]]] = []
+        add_sums: list[list[int]] = [[] for _ in range(width)]
+        add_carries: list[list[int]] = [[] for _ in range(width)]
+        for c in range(done_col, width):
+            col = cols[c]
+            n_col = len(col)
+            if n_col < 2:
+                continue
+            for _ in range(n_col // 3):
+                inputs = [col.popleft(), col.popleft(), col.popleft()]
+                outputs = (next_wire, next_wire + 1) if c + 1 < width else (next_wire,)
+                next_wire += len(outputs)
+                wave.append((inputs, outputs))
+                add_sums[c].append(outputs[0])
+                if len(outputs) > 1:
+                    add_carries[c + 1].append(outputs[1])
+            if c == done_col and len(col) == 2:
+                inputs = [col.popleft(), col.popleft()]
+                outputs = (next_wire, next_wire + 1) if c + 1 < width else (next_wire,)
+                next_wire += len(outputs)
+                wave.append((inputs, outputs))
+                add_sums[c].append(outputs[0])
+                if len(outputs) > 1:
+                    add_carries[c + 1].append(outputs[1])
+        for c in range(done_col, width):
+            if add_sums[c]:
+                cols[c].extend(add_sums[c])
+            if add_carries[c]:
+                cols[c].extend(add_carries[c])
+        waves.append(wave)
+    return waves, result
+
+
+def _carry_wires(waves) -> frozenset[int]:
+    return frozenset(outputs[1] for wave in waves for _, outputs in wave if len(outputs) == 2)
+
+
+def _decouple_waves(waves):
+    """Split each two-output compressor into independent carry and sum tasks."""
+    decoupled = []
+    for wave in waves:
+        tasks = []
+        for inputs, outputs in wave:
+            if len(outputs) == 2:
+                tasks.append((inputs, (outputs[1],)))
+                tasks.append((inputs, (outputs[0],)))
+            else:
+                tasks.append((inputs, outputs))
+        decoupled.append(tasks)
+    return decoupled
+
+
+def _right_pack_once(waves, lanes: int, sms: int, small: int):
+    """Shift slack tasks into later waves within those waves' existing step capacities."""
+    if not 0 < lanes < sms or len(waves) < 2:
+        return waves
+    n_waves = len(waves)
+    small_cap = small // lanes
+
+    def step_cap(count: int) -> int:
+        if count == 0:
+            return 0
+        batch = lanes * count
+        if batch <= small:
+            return small_cap
+        return math.ceil(batch / sms) * sms // lanes
+
+    tasks = [(wave_idx, task) for wave_idx, wave in enumerate(waves) for task in wave]
+    producer = {wire: idx for idx, (_, (_, outputs)) in enumerate(tasks) for wire in outputs}
+    consumers: list[list[int]] = [[] for _ in range(len(tasks))]
+    for idx, (_, (inputs, _)) in enumerate(tasks):
+        for wire in inputs:
+            if wire in producer:
+                consumers[producer[wire]].append(idx)
+
+    placed = [wave_idx for wave_idx, _ in tasks]
+    widths = [sum(len(outputs) for _, outputs in wave) for wave in waves]
+    caps = [step_cap(count) for count in widths]
+    by_wave: list[list[int]] = [[] for _ in range(n_waves)]
+    for idx, (wave_idx, _) in enumerate(tasks):
+        by_wave[wave_idx].append(idx)
+
+    out_waves: list[list[Any]] = [[] for _ in range(n_waves)]
+    for idx in by_wave[n_waves - 1]:
+        out_waves[n_waves - 1].append(tasks[idx][1])
+    for wave_idx in range(n_waves - 2, -1, -1):
+        items = [
+            (min((placed[child] - 1 for child in consumers[idx]), default=n_waves - 1), idx)
+            for idx in by_wave[wave_idx]]
+        items.sort(key=lambda item: (-item[0], item[1]))
+        for latest_wave, idx in items:
+            task = tasks[idx][1]
+            task_width = len(task[1])
+            dest = wave_idx
+            for target in range(latest_wave, wave_idx, -1):
+                if widths[target] + task_width <= caps[target]:
+                    dest = target
+                    break
+            if dest != wave_idx:
+                widths[wave_idx] -= task_width
+                widths[dest] += task_width
+                placed[idx] = dest
+                out_waves[dest].append(task)
+            else:
+                out_waves[wave_idx].append(task)
+        caps[wave_idx] = step_cap(widths[wave_idx])
+    return [wave for wave in out_waves if wave]
+
+
+def _right_pack_waves(waves, lanes: int, sms: int, small: int):
+    cur = waves
+    cur_score = _plan_score(cur, lanes, sms, small)
+    for _ in range(3):
+        nxt = _right_pack_once(cur, lanes, sms, small)
+        nxt_score = _plan_score(nxt, lanes, sms, small)
+        if nxt_score < cur_score:
+            cur, cur_score = nxt, nxt_score
+        else:
+            break
+    return cur
+
+
+def _same_raw_outputs(base, other, raw_count: int) -> bool:
+    return all(
+        a == b or (a is None or a >= raw_count) and (b is None or b >= raw_count)
+        for a, b in zip(base, other))
+
+
 def _wrap_first(waves, first):
     start = [((), (wire,)) for wire in first]
     if not start:
@@ -2832,19 +3130,45 @@ def _plan_score(waves, lanes: int, sms: int, small: int):
 
 @lru_cache(maxsize=64)
 def _dadda_waves(heights, first, lanes, sms, small, recording=False):
-    """Return ``(waves, result)`` for Dadda or full-adders-first, never with more steps."""
+    """Return ``(waves, result, carries)`` minimizing ``_plan_score``."""
     waves, result = _dadda_plan(heights)
-    sched = _fill_rotation_steps(_wrap_first(waves, first), lanes, sms, small)
-    if not recording:
+    wrapped = _wrap_first(waves, first)
+    best_waves = _fill_rotation_steps(wrapped, lanes, sms, small)
+    best_result = result
+    best_carries = _carry_wires(waves)
+    if recording:
+        return best_waves, best_result, best_carries
+
+    best_score = _plan_score(best_waves, lanes, sms, small)
+    raw_count = sum(heights)
+
+    def consider(candidate, outputs, carries):
+        nonlocal best_score, best_waves, best_result, best_carries
+        score = _plan_score(candidate, lanes, sms, small)
+        if score < best_score:
+            best_score, best_waves, best_result, best_carries = score, candidate, outputs, carries
+
+    if not 0 < lanes < sms:
         other, outputs = _fa_plan(heights)
-        n = sum(heights)
         # Keep Dadda when raw input wires reaching the output differ, so source encodings stay exact.
-        if all(a == b or (a is None or a >= n) and (b is None or b >= n)
-               for a, b in zip(result, outputs)):
-            candidate = _fill_rotation_steps(_wrap_first(other, first), lanes, sms, small)
-            if _plan_score(candidate, lanes, sms, small) < _plan_score(sched, lanes, sms, small):
-                return candidate, outputs
-    return sched, result
+        if _same_raw_outputs(result, outputs, raw_count):
+            consider(_fill_rotation_steps(_wrap_first(other, first), lanes, sms, small),
+                     outputs, _carry_wires(other))
+        return best_waves, best_result, best_carries
+
+    for plan_waves, outputs in ((waves, result), _fa_plan(heights), _fa_wave_plan(heights)):
+        if not _same_raw_outputs(result, outputs, raw_count):
+            continue
+        carries = _carry_wires(plan_waves)
+        plan_wrapped = wrapped if plan_waves is waves else _wrap_first(plan_waves, first)
+        filled = best_waves if plan_waves is waves else _fill_rotation_steps(plan_wrapped, lanes, sms, small)
+        consider(filled, outputs, carries)
+        consider(_right_pack_waves(plan_wrapped, lanes, sms, small), outputs, carries)
+        if filled is not plan_wrapped:
+            consider(_right_pack_waves(filled, lanes, sms, small), outputs, carries)
+        decoupled = _fill_rotation_steps(_wrap_first(_decouple_waves(plan_waves), first), lanes, sms, small)
+        consider(decoupled, outputs, carries)
+    return best_waves, best_result, best_carries
 
 
 def _fill_rotation_steps(waves, lanes, sms, small):
@@ -2864,35 +3188,56 @@ def _fill_rotation_steps(waves, lanes, sms, small):
         batch = lanes * width(wave)
         return 0.5 if batch <= small else math.ceil(batch / sms)
 
-    left = [task for wave in waves for task in wave]
+    tasks = [task for wave in waves for task in wave]
     latest = {}
 
     def deadline(task):
         return min(latest.get(wire, len(waves) - 1) for wire in task[1])
 
-    for task in reversed(left):
+    for task in reversed(tasks):
+        last_start = deadline(task)
         for wire in task[0]:
-            latest[wire] = min(latest.get(wire, len(waves)), deadline(task) - 1)
-    pending = {wire for _, outputs in left for wire in outputs}
+            latest[wire] = min(latest.get(wire, len(waves)), last_start - 1)
+
+    # Wake consumers once per distinct input wire. A wire with no producer is
+    # already available. Original positions break deadline ties as before.
+    consumers = {wire: [] for _, outputs in tasks for wire in outputs}
+    missing = []
+    ready = set()
+    for pos, (inputs, _) in enumerate(tasks):
+        dependencies = {wire for wire in inputs if wire in consumers}
+        missing.append(len(dependencies))
+        for wire in dependencies:
+            consumers[wire].append(pos)
+        if not dependencies:
+            ready.add(pos)
+    deadlines = list(map(deadline, tasks))
     moved = []
     for index in range(len(waves)):
-        ready = sorted((task for task in left if pending.isdisjoint(task[0])), key=deadline)
-        due = width(task for task in ready if deadline(task) <= index)
-        limit = width(ready)
+        ordered = sorted(ready, key=lambda pos: (deadlines[pos], pos))
+        due = width(tasks[pos] for pos in ordered if deadlines[pos] <= index)
+        limit = width(tasks[pos] for pos in ordered)
         for cut in (limit * lanes // sms * sms // lanes, small // lanes):
             if cut >= max(due, 1):
                 limit = cut
                 break
         wave = []
-        for task in ready:
+        for pos in ordered:
+            task = tasks[pos]
             limit -= len(task[1])
             if limit < 0:
                 break
             wave.append(task)
+            ready.remove(pos)
+            for wire in task[1]:
+                for child in consumers[wire]:
+                    missing[child] -= 1
+                    if not missing[child]:
+                        ready.add(child)
         moved.append(wave)
-        pending.difference_update(wire for _, outputs in wave for wire in outputs)
-        left = [task for task in left if not pending.isdisjoint(task[1])]
-    return moved if sum(map(steps, moved)) < sum(map(steps, waves)) else waves
+    if sum(map(len, moved)) == len(tasks) and sum(map(steps, moved)) < sum(map(steps, waves)):
+        return moved
+    return waves
 
 
 def _dadda_product(ev, sources, batch_shape, out_enc, *, signed=False, invert_top=False, skip=0):
@@ -2924,22 +3269,39 @@ def _dadda_product(ev, sources, batch_shape, out_enc, *, signed=False, invert_to
             if key not in negated:
                 negated[key] = ev.negate_bit(source[1])
             wires[wire] = negated[key]
-    waves, result = _dadda_waves(
+    waves, result, carries = _dadda_waves(
         heights, tuple(first), math.prod(batch_shape), *ev._rotation_widths(), isinstance(ev, Batch))
     final, unused = set(result), set(result[:skip])
+    uses: dict[int, int] = {}
+    for wave in waves:
+        for inputs, outputs in wave:
+            if inputs and any(wire not in unused for wire in outputs):
+                for wire in inputs:
+                    uses[wire] = uses.get(wire, 0) + 1
     for wave in waves:
         items, destinations = [], []
+        expr_cache: dict[tuple[int, ...], _LinearExpr] = {}
         for inputs, outputs in wave:
             if not inputs:
                 items.append(first.pop(outputs[0]))
                 destinations.extend(outputs)
                 continue
-            expr = ev.linear_comb(
-                [(1, wires.pop(wire)) for wire in inputs],
-                constant_t32=-SIGNED_THETA if len(inputs) == 2 else 0)
-            for kind, wire in zip(('parity', 'sign'), outputs):
-                if wire in unused:
-                    continue
+            active = [wire for wire in outputs if wire not in unused]
+            if not active:
+                continue
+            expr_key = tuple(inputs)
+            expr = expr_cache.get(expr_key)
+            if expr is None:
+                expr = ev.linear_comb(
+                    [(1, wires[wire]) for wire in inputs],
+                    constant_t32=-SIGNED_THETA if len(inputs) == 2 else 0)
+                expr_cache[expr_key] = expr
+            for wire in inputs:
+                uses[wire] -= 1
+                if uses[wire] == 0:
+                    del wires[wire]
+            for wire in active:
+                kind = 'sign' if wire in carries else 'parity'
                 enc = out_enc if wire in final else Encoding.SIGNED
                 items.append((expr, _lut_name(kind, enc)))
                 destinations.append(wire)
@@ -3343,6 +3705,63 @@ def _shift_operands(x: BitArray, amount: object) -> tuple[BitArray, int]:
     return _encrypted_integer(x), int(amount)
 
 
+def _shift_high_widths(n_high: int, top_fill: bool) -> list[int]:
+    """Return the PBS width of each independent high-bit wave for an encrypted shift."""
+    widths: list[int] = []
+    rem = n_high
+    while rem > 1:
+        groups, alone = divmod(rem, 3)
+        if alone == 2:
+            groups += 1
+            alone = 0
+        widths.append(groups)
+        rem = groups + alone
+    if top_fill and n_high >= 1:
+        widths.append(1)
+    return widths
+
+
+def _plan_shift_overlap(
+        stage_widths: Sequence[int], high_widths: Sequence[int],
+        lanes: int, sms: int, small: int) -> set[int]:
+    """Choose stage wave indices to absorb independent high-bit waves for small GPU batches."""
+    n_stage, n_high = len(stage_widths), len(high_widths)
+    if not (n_stage and n_high and 0 < lanes < sms):
+        return set()
+
+    def half_steps(w: int) -> int:
+        batch = lanes * w
+        return 1 if batch <= small else 2 * ((batch + sms - 1) // sms)
+
+    inf = (1 << 60, n_stage + n_high + 1)
+    dp = [[inf] * (n_high + 1) for _ in range(n_stage + 1)]
+    take = [[False] * (n_high + 1) for _ in range(n_stage)]
+    for h in range(n_high + 1):
+        rem = high_widths[h:]
+        dp[n_stage][h] = (sum(half_steps(w) for w in rem), len(rem))
+    for s in range(n_stage - 1, -1, -1):
+        sw = stage_widths[s]
+        for h in range(n_high, -1, -1):
+            skip_steps, skip_waves = dp[s + 1][h]
+            best = (skip_steps + half_steps(sw), skip_waves + 1)
+            chosen = False
+            if h < n_high:
+                ov_steps, ov_waves = dp[s + 1][h + 1]
+                cand = (ov_steps + half_steps(sw + high_widths[h]), ov_waves + 1)
+                if cand < best:
+                    best = cand
+                    chosen = True
+            dp[s][h] = best
+            take[s][h] = chosen
+    selected: set[int] = set()
+    h = 0
+    for s in range(n_stage):
+        if h < n_high and take[s][h]:
+            selected.add(s)
+            h += 1
+    return selected
+
+
 def _encrypted_shift(
         ev: Evaluator, x: BitArray, amount: BitArray, *, left: bool, rotate: bool,
         output_encoding: Encoding | str | None) -> BitArray:
@@ -3386,9 +3805,9 @@ def _encrypted_shift(
         stages = [(c, 1 << d) for d, c in enumerate(controls[:n_stages])]
         high = controls[n_stages:]
 
-    for idx, (c, step) in enumerate(stages):
-        last_stage = (idx == len(stages) - 1) and not high
-        stage_enc = out_enc if last_stage else Encoding.SIGNED
+    stage_specs: list[tuple[BitArray, list[int], list[tuple[int, int]], list[int]]] = []
+    stage_widths: list[int] = []
+    for c, step in stages:
         zero_out: list[int] = []
         mux_targets: list[tuple[int, int]] = []
         unique_srcs: list[int] = []
@@ -3409,9 +3828,48 @@ def _encrypted_shift(
                 if src_idx not in seen_srcs:
                     seen_srcs.add(src_idx)
                     unique_srcs.append(src_idx)
+        stage_specs.append((c, zero_out, mux_targets, unique_srcs))
+        stage_widths.append(len(zero_out) + len(unique_srcs))
+        if mux_targets:
+            stage_widths.append(len(mux_targets))
+
+    high_sign = 1 if top_fill else -1
+    high_terms: list[tuple[int, BitArray]] = [(high_sign, c) for c in high]
+    tie: BitArray | None = None
+    overlap: set[int] = set()
+    if high and stage_widths and not isinstance(ev, Batch):
+        sms, small = ev._rotation_widths()
+        overlap = _plan_shift_overlap(
+            stage_widths, _shift_high_widths(len(high), top_fill), x.lanes, sms, small)
+
+    def run_wave(wave_items: list[tuple[_LinearExpr, str]], wave_idx: int) -> list[BitArray]:
+        nonlocal high_terms, tie
+        if wave_idx not in overlap:
+            return ev.pbs_wave(wave_items)
+        base = len(wave_items)
+        if len(high_terms) > 1:
+            groups = [high_terms[k:k + 3] for k in range(0, len(high_terms), 3)]
+            alone = groups.pop() if len(groups[-1]) == 1 else []
+            extra = [
+                (ev.linear_comb(group, constant_t32=high_sign * (len(group) - 1) * SIGNED_THETA), 'sign_s')
+                for group in groups]
+            out = ev.pbs_wave(wave_items + extra)
+            high_terms = [(1, bit) for bit in out[base:]] + alone
+            return out[:base]
+        # top_fill with reduced high_terms: cur[-1] is the unchanged sign bit of x.
+        extra = [_two_input_expr_and_lut(ev, 'xnor', high_terms[0][1], cur[-1], Encoding.SIGNED)]
+        out = ev.pbs_wave(wave_items + extra)
+        tie = out[base]
+        return out[:base]
+
+    wave_idx = 0
+    for idx, (c, zero_out, mux_targets, unique_srcs) in enumerate(stage_specs):
+        last_stage = (idx == len(stage_specs) - 1) and not high
+        stage_enc = out_enc if last_stage else Encoding.SIGNED
         wave1 = [_two_input_expr_and_lut(ev, 'andyn', cur[i], c, stage_enc) for i in zero_out]
         wave1.extend(_two_input_expr_and_lut(ev, 'xnor', c, cur[s], Encoding.SIGNED) for s in unique_srcs)
-        first = ev.pbs_wave(wave1)
+        first = run_wave(wave1, wave_idx)
+        wave_idx += 1
         nxt = list(cur)
         for i, bit in zip(zero_out, first):
             nxt[i] = bit
@@ -3424,7 +3882,8 @@ def _encrypted_shift(
             convert_top = last_stage and top_fill and cur[-1].encoding is not stage_enc
             if convert_top:
                 wave2.append(_refresh_item(ev, (1, cur[-1]), stage_enc))
-            res = ev.pbs_wave(wave2)
+            res = run_wave(wave2, wave_idx)
+            wave_idx += 1
             for (i, _), bit in zip(mux_targets, res):
                 nxt[i] = bit
             if convert_top:
@@ -3432,9 +3891,12 @@ def _encrypted_shift(
         cur = nxt
 
     if high:
+        if len(high_terms) > 1:
+            high_terms = [_threshold_trees(ev, [high_terms], high_sign, Encoding.SIGNED)[0]]
         if top_fill:
-            over = _threshold_trees(ev, [[(1, c) for c in high]], 1, Encoding.SIGNED)[0]
-            (tie,) = ev.pbs_wave([_two_input_expr_and_lut(ev, 'xnor', over[1], cur[-1], Encoding.SIGNED)])
+            if tie is None:
+                (tie,) = ev.pbs_wave([
+                    _two_input_expr_and_lut(ev, 'xnor', high_terms[0][1], cur[-1], Encoding.SIGNED)])
             lut = _lut_name('sign', out_enc)
             wave2 = [(ev.linear_comb([(1, cur[-1]), (1, cur[i]), (1, tie)]), lut) for i in range(width - 1)]
             convert_top = cur[-1].encoding is not out_enc
@@ -3443,7 +3905,7 @@ def _encrypted_shift(
             res = ev.pbs_wave(wave2)
             top = res[-1] if convert_top else cur[-1]
             return ev.pack_bits(res[:width - 1] + [top], signed=True)
-        inside = _threshold_trees(ev, [[(-1, c) for c in high]], -1, Encoding.SIGNED)[0]
+        inside = high_terms[0]
         lut = _lut_name('sign', out_enc)
         cur = ev.pbs_wave([(ev.linear_comb([(1, b), inside], constant_t32=-SIGNED_THETA), lut) for b in cur])
     return ev.pack_bits(cur, signed=x.signed)
@@ -3898,6 +4360,44 @@ def _shared_and_trees(
     return [terms[0] for terms in current]
 
 
+def _sub_with_carry_out(
+        ev: Evaluator, a_bits: Sequence[BitArray], b_bits: Sequence[BitArray],
+        batch_shape: tuple[int, ...]) -> tuple[BitArray, BitArray]:
+    """Return ``(a - b mod 2^n, carry_out)`` for equal-length unit signed bit lists.
+
+    ``carry_out`` is 1 iff ``a >= b`` (no borrow).
+    """
+    n = len(a_bits)
+    pairs: list[tuple[Any, Any]] = [((1, ai), (-1, bi)) for ai, bi in zip(a_bits, b_bits)]
+    pairs.append((False, False))
+    last: list[tuple[Any, ...]] = [*pairs[:-1], ()]
+    sym_pairs = tuple((('a', j), ('b', j)) for j in range(n + 1))
+    sym_last = (*sym_pairs[:-1], ())
+    sms, small = ev._rotation_widths()
+    plan, _ = _carry_plan(sym_pairs, True, sym_last, math.prod(batch_shape), sms, small)
+    out = _prefix_eval(ev, pairs, True, last, batch_shape, Encoding.SIGNED, plan)
+    return ev.pack_bits(out[:n]), out[n]
+
+
+def _conditional_negate(
+        ev: Evaluator, x: BitArray, flag: BitArray, init: bool | BitArray,
+        out_enc: Encoding) -> BitArray:
+    """Return ``(~x if init else -x) if flag else x`` for unit signed operands with ``init <= flag``."""
+    bits = [(1, b) for b in ev.unpack_bits(x)]
+    K = len(bits)
+    flag_term = (1, flag)
+    r0: bool | tuple[int, BitArray] = init if isinstance(init, bool) else (1, init)
+    r0_sym: bool | tuple[str, int] = init if isinstance(init, bool) else ('r', 0)
+    sym_pairs = tuple(('s', ('x', i)) for i in range(K))
+    sym_last = tuple((('x', i),) for i in range(K))
+    sms, small = ev._rotation_widths()
+    plan, _ = _carry_plan(
+        sym_pairs, r0_sym, sym_last, x.lanes, sms, small, out_enc is not Encoding.SIGNED)
+    out = _prefix_eval(
+        ev, [(flag_term, b) for b in bits], r0, [(b,) for b in bits], x.batch_shape, out_enc, plan)
+    return ev.pack_bits(out, signed=True)
+
+
 def _long_division(
         ev: Evaluator, a: BitArray, b: BitArray, *, need_remainder: bool, need_d_is_zero: bool,
         out_enc: Encoding) -> tuple[BitArray, BitArray | None, BitArray | None]:
@@ -3925,7 +4425,6 @@ def _long_division(
     else:
         d_is_zero = None
 
-    zero_bit = ev.trivial_constant(False, a.batch_shape, encoding=Encoding.SIGNED)
     rest_bits: list[BitArray] = []
     quotient_bits: list[BitArray] = []
     remainder: BitArray | None = None
@@ -3937,20 +4436,13 @@ def _long_division(
         if i == 0 and not need_remainder:
             quotient_bits.insert(0, le(ev, b, rest_arr))
             break
-        if n < 64:
-            sub_bits = ev.unpack_bits(sub(
-                ev, ev.pack_bits(rest_bits + [zero_bit]), ev.pack_bits(b_bits[:n] + [zero_bit])))
-            diff, borrow = ev.pack_bits(sub_bits[:n]), sub_bits[n]
-            guard = zero[n - 1]
-            if isinstance(guard, bool):
-                q_bit = ev.negate_bit(borrow)
-            else:
-                (q_bit,) = ev.pbs_wave([
-                    (ev.linear_comb([(-1, borrow), guard], constant_t32=-SIGNED_THETA), 'sign_s')])
+        diff, carry_out = _sub_with_carry_out(ev, rest_bits, b_bits[:n], a.batch_shape)
+        guard = zero[n - 1]
+        if isinstance(guard, bool):
+            q_bit = carry_out
         else:
-            # 64-bit final step: 65-bit padding exceeds BitArray width, so compare and subtract.
-            q_bit = le(ev, b, rest_arr)
-            diff = sub(ev, rest_arr, b)
+            (q_bit,) = ev.pbs_wave([
+                (ev.linear_comb([(1, carry_out), guard], constant_t32=-SIGNED_THETA), 'sign_s')])
         quotient_bits.insert(0, q_bit)
         step_enc = out_enc if (i == 0 and not need_d_is_zero) else Encoding.SIGNED
         updated = select(ev, q_bit, diff, rest_arr, output_encoding=step_enc)
@@ -4011,14 +4503,23 @@ def _encrypted_divide(
     assert r_u is not None and d_is_zero is not None
     diff_sign = bitwise_xor(ev, sa, sb, output_encoding=Encoding.SIGNED)
     rem_nz = any_of(ev, r_u)
-    diff_sign_q = bitwise_andyn(ev, diff_sign, d_is_zero, output_encoding=Encoding.SIGNED)
-    q_neg = select(ev, rem_nz, bitwise_not(ev, q_u), negative(ev, q_u))
-    quotient = replace(select(ev, diff_sign_q, q_neg, q_u, output_encoding=out_enc), signed=True)
+    flag_items = [
+        (ev.linear_comb([(1, diff_sign), (-1, d_is_zero)], constant_t32=-SIGNED_THETA), 'sign_s'),
+        (ev.linear_comb(
+            [(1, diff_sign), (-1, d_is_zero), (1, rem_nz)],
+            constant_t32=-2 * SIGNED_THETA), 'sign_s'),
+    ]
+    if need_remainder:
+        flag_items.append(
+            (ev.linear_comb([(1, diff_sign), (1, rem_nz)], constant_t32=-SIGNED_THETA), 'sign_s'))
+    flags = ev.pbs_wave(flag_items)
+    diff_sign_q, q_init = flags[0], flags[1]
+    quotient = _conditional_negate(ev, q_u, diff_sign_q, q_init, out_enc)
     if not need_remainder:
         return quotient, None
-    adjust = bitwise_and(ev, diff_sign, rem_nz, output_encoding=Encoding.SIGNED)
+    adjust = flags[2]
     r_mag = select(ev, adjust, sub(ev, ad, r_u), r_u)
-    remainder = replace(select(ev, sb, negative(ev, r_mag), r_mag, output_encoding=out_enc), signed=True)
+    remainder = _conditional_negate(ev, r_mag, sb, False, out_enc)
     return quotient, remainder
 
 
@@ -4279,6 +4780,359 @@ def _lookup_encrypted_table(
     return ev.pack_bits([bit for _, bit in merged], signed=signed)
 
 
+_TWO_BIT_LOOKUP_GATES: dict[tuple[bool, bool, bool, bool], str] = {
+    (False, False, False, True): 'and',
+    (True, True, True, False): 'nand',
+    (False, True, True, True): 'or',
+    (True, False, False, False): 'nor',
+    (False, False, True, False): 'andny',
+    (False, True, False, False): 'andyn',
+    (True, False, True, True): 'orny',
+    (True, True, False, True): 'oryn',
+    (False, True, True, False): 'xor',
+    (True, False, False, True): 'xnor',
+}
+
+_CANONICAL_TWO_BIT_GATES: dict[str, tuple[str, bool]] = {
+    'and': ('and', False),
+    'nand': ('and', True),
+    'nor': ('nor', False),
+    'or': ('nor', True),
+    'andny': ('andny', False),
+    'oryn': ('andny', True),
+    'andyn': ('andyn', False),
+    'orny': ('andyn', True),
+    'xor': ('xor', False),
+    'xnor': ('xor', True),
+}
+
+_MINTERM_GATE_SIGNS: dict[str, tuple[int, int]] = {
+    'and': (1, 1),
+    'andny': (-1, 1),
+    'andyn': (1, -1),
+    'nor': (-1, -1),
+}
+
+_OR_GATE_SIGNS: dict[str, tuple[int, int]] = {
+    'or': (1, 1),
+    'nand': (-1, -1),
+    'orny': (-1, 1),
+    'oryn': (1, -1),
+}
+
+
+def _lookup_term_bits(
+        ev: Evaluator, terms: Sequence[bool | tuple[int, BitArray]],
+        batch_shape: tuple[int, ...], out_enc: Encoding) -> list[BitArray]:
+    """Convert repeated terms of another encoding once, then materialize via ``_term_bits``."""
+    unique: dict[int, tuple[int, BitArray]] = {}
+    need_count = 0
+    for term in terms:
+        if not isinstance(term, bool) and term[1].encoding is not out_enc:
+            need_count += 1
+            unique.setdefault(id(term[1]), term)
+    if unique and len(unique) < need_count:
+        converted = dict(zip(unique, ev.pbs_wave([
+            _refresh_item(ev, term, out_enc) for term in unique.values()])))
+        terms = [
+            term if isinstance(term, bool) or term[1].encoding is out_enc
+            else (1 if term[0] == unique[id(term[1])][0] else -1, converted[id(term[1])])
+            for term in terms]
+    return _term_bits(ev, terms, batch_shape, out_enc)
+
+
+def _lookup_simple_public(
+        ev: Evaluator, index_arr: BitArray, low_width: int,
+        col_specs: Sequence[tuple[Any, ...]], out_enc: Encoding) -> list[BitArray]:
+    """Evaluate public-table lookup when every column depends on at most two low bits."""
+    index_width = index_arr.bit_width
+    assert index_width is not None
+    batch_shape = index_arr.batch_shape
+    raw_bits = ev.unpack_bits(index_arr)
+    used_low = sorted({
+        idx for spec in col_specs
+        for idx in (spec[1:2] if spec[0] == 'bit' else spec[1:3] if spec[0] == 'gate' else ())
+    })
+    high_indices = list(range(low_width, index_width))
+    has_gates = any(spec[0] == 'gate' for spec in col_specs)
+
+    if not high_indices:
+        if not has_gates:
+            if used_low and (index_arr.encoding is not out_enc or index_arr.l1_norm > 1):
+                low_map = dict(zip(used_low, ev.pbs_wave([
+                    _refresh_item(ev, (1, raw_bits[i]), out_enc) for i in used_low])))
+            else:
+                low_map = {i: raw_bits[i] for i in used_low}
+            results: list[bool | tuple[int, BitArray]] = [
+                spec[1] if spec[0] == 'const' else (spec[2], low_map[spec[1]])
+                for spec in col_specs]
+            return _term_bits(ev, results, batch_shape, out_enc)
+
+        gate_keys: dict[tuple[int, int, str], None] = {}
+        bit_indices: list[int] = []
+        seen_bits: set[int] = set()
+        for spec in col_specs:
+            if spec[0] == 'gate':
+                canon, _ = _CANONICAL_TWO_BIT_GATES[spec[3]]
+                gate_keys.setdefault((spec[1], spec[2], canon), None)
+            elif spec[0] == 'bit' and spec[1] not in seen_bits:
+                seen_bits.add(spec[1])
+                bit_indices.append(spec[1])
+
+        if index_arr.l1_norm > 1:
+            gate_low = {idx for i, j, _ in gate_keys for idx in (i, j)}
+            low_map = dict(zip(used_low, ev.pbs_wave([
+                _refresh_item(ev, (1, raw_bits[i]), Encoding.SIGNED if i in gate_low else out_enc)
+                for i in used_low])))
+        else:
+            low_map = {i: raw_bits[i] for i in used_low}
+
+        wave_items = [
+            _two_input_expr_and_lut(ev, canon, low_map[i], low_map[j], out_enc)
+            for i, j, canon in gate_keys]
+        conv_bits = [i for i in bit_indices if low_map[i].encoding is not out_enc]
+        wave_items.extend(_refresh_item(ev, (1, low_map[i]), out_enc) for i in conv_bits)
+        wave_out = ev.pbs_wave(wave_items)
+        n_gates = len(gate_keys)
+        gate_res = dict(zip(gate_keys, wave_out[:n_gates]))
+        for i, bit in zip(conv_bits, wave_out[n_gates:]):
+            low_map[i] = bit
+
+        results = []
+        for spec in col_specs:
+            if spec[0] == 'const':
+                results.append(spec[1])
+            elif spec[0] == 'bit':
+                results.append((spec[2], low_map[spec[1]]))
+            else:
+                canon, neg = _CANONICAL_TWO_BIT_GATES[spec[3]]
+                results.append((-1 if neg else 1, gate_res[(spec[1], spec[2], canon)]))
+        return _term_bits(ev, results, batch_shape, out_enc)
+
+    # All-constant columns with high-bit guard: every True column equals high_zero.
+    if all(spec[0] == 'const' for spec in col_specs):
+        high_raw = [raw_bits[j] for j in high_indices]
+        if _is_unit_signed(index_arr):
+            high_terms: list[tuple[int, BitArray]] = [(-1, b) for b in high_raw]
+        elif index_arr.encoding is Encoding.BOOLEAN and index_arr.l1_norm <= 1:
+            if len(high_raw) == 1:
+                high_terms = [(-1, high_raw[0])]
+            else:
+                pair_enc = out_enc if len(high_raw) == 2 else Encoding.SIGNED
+                high_terms = [(1, b) for b in ev.pbs_wave([
+                    _two_input_expr_and_lut(ev, 'nor', high_raw[k], high_raw[k + 1], pair_enc)
+                    if k + 1 < len(high_raw) else _refresh_item(ev, (-1, high_raw[k]), Encoding.SIGNED)
+                    for k in range(0, len(high_raw), 2)])]
+        else:
+            ref_enc = out_enc if len(high_raw) == 1 else Encoding.SIGNED
+            high_terms = [(1, b) for b in ev.pbs_wave([
+                _refresh_item(ev, (-1, b), ref_enc) for b in high_raw])]
+        high_zero = _threshold_trees(ev, [high_terms], -1, out_enc)[0]
+        return _lookup_term_bits(
+            ev, [high_zero if spec[1] else False for spec in col_specs], batch_shape, out_enc)
+
+    # Single Boolean high bit with unit noise: direct 2-input gates without input conversion.
+    if len(high_indices) == 1 and index_arr.encoding is Encoding.BOOLEAN and index_arr.l1_norm <= 1:
+        h0 = raw_bits[high_indices[0]]
+        bit_keys: dict[tuple[int, int], None] = {}
+        gate_canon: dict[tuple[int, int, str], None] = {}
+        gate_full: dict[tuple[int, int, str], None] = {}
+        need_const_true = False
+        for spec in col_specs:
+            if spec[0] == 'const' and spec[1]:
+                need_const_true = True
+            elif spec[0] == 'bit':
+                bit_keys.setdefault((spec[1], spec[2]), None)
+            elif spec[0] == 'gate':
+                canon, _ = _CANONICAL_TWO_BIT_GATES[spec[3]]
+                gate_canon.setdefault((spec[1], spec[2], canon), None)
+                gate_full.setdefault((spec[1], spec[2], spec[3]), None)
+
+        wave1_items = [
+            _two_input_expr_and_lut(ev, 'andyn' if s > 0 else 'nor', raw_bits[i], h0, out_enc)
+            for i, s in bit_keys]
+        wave1_items.extend(
+            _two_input_expr_and_lut(ev, canon, raw_bits[i], raw_bits[j], Encoding.SIGNED)
+            for i, j, canon in gate_canon)
+        conv_h0 = need_const_true and out_enc is not Encoding.BOOLEAN
+        if conv_h0:
+            wave1_items.append(_refresh_item(ev, (-1, h0), out_enc))
+        wave1_out = ev.pbs_wave(wave1_items)
+        n_b, n_g = len(bit_keys), len(gate_canon)
+        bit_res = dict(zip(bit_keys, wave1_out[:n_b]))
+        canon_res = dict(zip(gate_canon, wave1_out[n_b:n_b + n_g]))
+        high_zero_term: tuple[int, BitArray] = (1, wave1_out[-1]) if conv_h0 else (-1, h0)
+
+        gate_res_h = dict(zip(gate_full, ev.pbs_wave([
+            _two_input_expr_and_lut(
+                ev, 'nor' if _CANONICAL_TWO_BIT_GATES[g][1] else 'andyn',
+                canon_res[(i, j, _CANONICAL_TWO_BIT_GATES[g][0])], h0, out_enc)
+            for i, j, g in gate_full]))) if gate_full else {}
+
+        results = []
+        for spec in col_specs:
+            if spec[0] == 'const':
+                results.append(high_zero_term if spec[1] else False)
+            elif spec[0] == 'bit':
+                results.append((1, bit_res[(spec[1], spec[2])]))
+            else:
+                results.append((1, gate_res_h[(spec[1], spec[2], spec[3])]))
+        return _term_bits(ev, results, batch_shape, out_enc)
+
+    # Bring used low bits and high bits to unit signed form.
+    if _is_unit_signed(index_arr):
+        low_map = {i: raw_bits[i] for i in used_low}
+        high_terms = [(-1, raw_bits[j]) for j in high_indices]
+    elif index_arr.encoding is Encoding.BOOLEAN and index_arr.l1_norm <= 1:
+        high_raw = [raw_bits[j] for j in high_indices]
+        pair_items = [
+            _two_input_expr_and_lut(ev, 'nor', high_raw[k], high_raw[k + 1], Encoding.SIGNED)
+            if k + 1 < len(high_raw) else _refresh_item(ev, (-1, high_raw[k]), Encoding.SIGNED)
+            for k in range(0, len(high_raw), 2)]
+        low_items = [_refresh_item(ev, (1, raw_bits[i]), Encoding.SIGNED) for i in used_low]
+        w0 = ev.pbs_wave(pair_items + low_items)
+        n_p = len(pair_items)
+        high_terms = [(1, b) for b in w0[:n_p]]
+        low_map = dict(zip(used_low, w0[n_p:]))
+    else:
+        need_idx = used_low + high_indices
+        ref = ev.pbs_wave([_refresh_item(ev, (1, raw_bits[i]), Encoding.SIGNED) for i in need_idx])
+        n_l = len(used_low)
+        low_map = dict(zip(used_low, ref[:n_l]))
+        high_terms = [(-1, b) for b in ref[n_l:]]
+
+    need_const_true = False
+    bit_keys = {}
+    minterm_keys: dict[tuple[int, int, str], None] = {}
+    nonmin_canon: dict[tuple[int, int, str], None] = {}
+    nonmin_full: dict[tuple[int, int, str], None] = {}
+    for spec in col_specs:
+        if spec[0] == 'const' and spec[1]:
+            need_const_true = True
+        elif spec[0] == 'bit':
+            bit_keys.setdefault((spec[1], spec[2]), None)
+        elif spec[0] == 'gate':
+            gate = spec[3]
+            if gate in _MINTERM_GATE_SIGNS:
+                minterm_keys.setdefault((spec[1], spec[2], gate), None)
+            else:
+                canon, _ = _CANONICAL_TWO_BIT_GATES[gate]
+                nonmin_canon.setdefault((spec[1], spec[2], canon), None)
+                nonmin_full.setdefault((spec[1], spec[2], gate), None)
+
+    n_h = len(high_terms)
+    need_reduce_high = (n_h >= 3) or (n_h == 2 and (need_const_true or bool(minterm_keys)))
+    const_only_high = need_const_true and not minterm_keys and not nonmin_full and n_h == 2
+    out_lut = _lut_name('sign', out_enc)
+
+    # Wave 1: high-bit step 1 (if needed), canonical non-minterm 2-bit gates,
+    # and any 1-bit / minterm columns that already fit in <= 3 inputs.
+    wave1: list[tuple[_LinearExpr, str]] = []
+    high_groups: list[list[tuple[int, BitArray]]] = []
+    high_alone: list[tuple[int, BitArray]] = []
+    if need_reduce_high:
+        high_groups = [high_terms[k:k + 3] for k in range(0, len(high_terms), 3)]
+        high_alone = high_groups.pop() if len(high_groups[-1]) == 1 else []
+        h_lut = out_lut if const_only_high else 'sign_s'
+        wave1.extend(
+            (ev.linear_comb(group, constant_t32=-(len(group) - 1) * SIGNED_THETA), h_lut)
+            for group in high_groups)
+    wave1.extend(
+        _two_input_expr_and_lut(ev, canon, low_map[i], low_map[j], Encoding.SIGNED)
+        for i, j, canon in nonmin_canon)
+    bit_wave1 = list(bit_keys) if n_h <= 2 else []
+    wave1.extend(
+        (ev.linear_comb([(s, low_map[i]), *high_terms], constant_t32=-n_h * SIGNED_THETA), out_lut)
+        for i, s in bit_wave1)
+    minterm_wave1 = list(minterm_keys) if n_h == 1 else []
+    for i, j, gate in minterm_wave1:
+        si, sj = _MINTERM_GATE_SIGNS[gate]
+        wave1.append((
+            ev.linear_comb([(si, low_map[i]), (sj, low_map[j]), high_terms[0]],
+                           constant_t32=-2 * SIGNED_THETA),
+            out_lut))
+    conv_const_wave1 = need_const_true and n_h == 1 and out_enc is not Encoding.SIGNED
+    if conv_const_wave1:
+        wave1.append(_refresh_item(ev, high_terms[0], out_enc))
+
+    w1_out = ev.pbs_wave(wave1)
+    pos = 0
+    if need_reduce_high:
+        high_terms = [(1, b) for b in w1_out[:len(high_groups)]] + high_alone
+        pos += len(high_groups)
+    nonmin_res = dict(zip(nonmin_canon, w1_out[pos:pos + len(nonmin_canon)]))
+    pos += len(nonmin_canon)
+    bit_res = dict(zip(bit_wave1, w1_out[pos:pos + len(bit_wave1)]))
+    pos += len(bit_wave1)
+    minterm_res = dict(zip(minterm_wave1, w1_out[pos:pos + len(minterm_wave1)]))
+    pos += len(minterm_wave1)
+    const_true_term: tuple[int, BitArray] | None = (1, w1_out[pos]) if conv_const_wave1 else None
+
+    if need_reduce_high and len(high_terms) > 1:
+        high_terms = [_threshold_trees(ev, [high_terms], -1, Encoding.SIGNED)[0]]
+
+    # Final wave: columns waiting on high_zero or non-minterm 2-bit gates.
+    wave2: list[tuple[_LinearExpr, str]] = []
+    bit_wave2 = list(bit_keys) if n_h >= 3 else []
+    wave2.extend(
+        (ev.linear_comb([(s, low_map[i]), high_terms[0]], constant_t32=-SIGNED_THETA), out_lut)
+        for i, s in bit_wave2)
+    minterm_wave2 = list(minterm_keys) if n_h >= 2 else []
+    for i, j, gate in minterm_wave2:
+        si, sj = _MINTERM_GATE_SIGNS[gate]
+        wave2.append((
+            ev.linear_comb([(si, low_map[i]), (sj, low_map[j]), high_terms[0]],
+                           constant_t32=-2 * SIGNED_THETA),
+            out_lut))
+    nonmin_list = list(nonmin_full)
+    for i, j, gate in nonmin_list:
+        canon, neg = _CANONICAL_TWO_BIT_GATES[gate]
+        g_term = (-1 if neg else 1, nonmin_res[(i, j, canon)])
+        if n_h == 2 and not need_reduce_high:
+            wave2.append((
+                ev.linear_comb([g_term, high_terms[0], high_terms[1]], constant_t32=-2 * SIGNED_THETA),
+                out_lut))
+        else:
+            wave2.append((
+                ev.linear_comb([g_term, high_terms[0]], constant_t32=-SIGNED_THETA),
+                out_lut))
+    conv_const_wave2 = (
+        need_const_true and const_true_term is None and not const_only_high
+        and out_enc is not Encoding.SIGNED)
+    if conv_const_wave2:
+        wave2.append(_refresh_item(ev, high_terms[0], out_enc))
+
+    if wave2:
+        w2_out = ev.pbs_wave(wave2)
+        pos = 0
+        bit_res.update(zip(bit_wave2, w2_out[pos:pos + len(bit_wave2)]))
+        pos += len(bit_wave2)
+        minterm_res.update(zip(minterm_wave2, w2_out[pos:pos + len(minterm_wave2)]))
+        pos += len(minterm_wave2)
+        nonmin_out = dict(zip(nonmin_list, w2_out[pos:pos + len(nonmin_list)]))
+        pos += len(nonmin_list)
+        if conv_const_wave2:
+            const_true_term = (1, w2_out[pos])
+    else:
+        nonmin_out = {}
+
+    if need_const_true and const_true_term is None:
+        const_true_term = high_terms[0]
+
+    results = []
+    for spec in col_specs:
+        if spec[0] == 'const':
+            assert not spec[1] or const_true_term is not None
+            results.append(const_true_term if spec[1] else False)
+        elif spec[0] == 'bit':
+            results.append((1, bit_res[(spec[1], spec[2])]))
+        else:
+            key = (spec[1], spec[2], spec[3])
+            bit = minterm_res[key] if spec[3] in _MINTERM_GATE_SIGNS else nonmin_out[key]
+            results.append((1, bit))
+    return _term_bits(ev, results, batch_shape, out_enc)
+
+
 @overload
 def lookup(
     ev: Evaluator, table: BitArray, index: BitArray | Integers, *,
@@ -4344,28 +5198,117 @@ def lookup(
     high_bits = index_width - low_width if terms or inverted.any() else 0
     _check_reduction_size(ev, max(terms, width, high_bits), index_arr.batch_shape)
 
-    values = numpy.flatnonzero(chosen.any(axis=1)).tolist()
-    if terms or inverted.any():
-        matches, in_range = _decode_index_matches(ev, index_arr, low_width, values)
-    else:
-        matches, in_range = {}, []
+    if not (terms or inverted.any()):
+        return ev.trivial_constant(
+            False, index_arr.batch_shape + (width,), encoding=out_enc, bit_width=width, signed=signed)
+
+    # Identify columns depending on 0, 1 or 2 low index bits for direct gate evaluation.
+    dep_bits: list[list[int]] = [[] for _ in range(width)]
+    for bit_i in range(low_width):
+        view = rows.reshape(-1, 2, 1 << bit_i, width)
+        for col_idx in numpy.flatnonzero((view[:, 0] != view[:, 1]).any(axis=(0, 1))).tolist():
+            dep_bits[col_idx].append(bit_i)
+
+    col_specs: list[tuple[Any, ...]] = []
+    has_general = False
+    for c in range(width):
+        deps = dep_bits[c]
+        if not deps:
+            col_specs.append(('const', bool(rows[0, c])))
+        elif len(deps) == 1:
+            i = deps[0]
+            col_specs.append(('bit', i, 1 if rows[1 << i, c] else -1))
+        elif len(deps) == 2:
+            i, j = deps
+            tt = (bool(rows[0, c]), bool(rows[1 << i, c]),
+                  bool(rows[1 << j, c]), bool(rows[(1 << i) | (1 << j), c]))
+            col_specs.append(('gate', i, j, _TWO_BIT_LOOKUP_GATES[tt]))
+        else:
+            has_general = True
+            col_specs.append(('general', bool(inverted[c]), tuple(numpy.flatnonzero(chosen[:, c]).tolist())))
+
+    if not has_general:
+        return ev.pack_bits(
+            _lookup_simple_public(ev, index_arr, low_width, col_specs, out_enc), signed=signed)
+
+    index_unit = _unit_signed(ev, index_arr)
+    low = ev.unpack_bits(index_unit)[:low_width]
+    values = sorted({v for spec in col_specs if spec[0] == 'general' for v in spec[2]})
+    matches, in_range = _decode_index_matches(ev, index_unit, low_width, values)
+    outside = [(-sign, bit) for sign, bit in in_range]
+
+    extra_gate_keys: dict[tuple[int, int, str], None] = {}
+    for spec in col_specs:
+        if spec[0] == 'gate':
+            gate = spec[3]
+            if gate in ('xor', 'xnor') or (outside and gate in _OR_GATE_SIGNS):
+                canon, _ = _CANONICAL_TWO_BIT_GATES[gate]
+                extra_gate_keys.setdefault((spec[1], spec[2], canon), None)
+    extra_gate_enc = Encoding.SIGNED if outside else out_enc
+    extra_gates = dict(zip(extra_gate_keys, ev.pbs_wave([
+        _two_input_expr_and_lut(ev, canon, low[i], low[j], extra_gate_enc)
+        for i, j, canon in extra_gate_keys]))) if extra_gate_keys else {}
 
     # Equal columns share a tree.
-    columns = [(bool(invert), tuple(numpy.flatnonzero(column).tolist()))
-               for invert, column in zip(inverted, chosen.T)]
-    outside = [(-sign, bit) for sign, bit in in_range]
-    trees = {column: [matches[value] for value in column[1]] + (outside if column[0] else [])
-             for column in columns}
-    trees = {column: tree for column, tree in trees.items() if tree}
-    merged = dict(zip(trees, _threshold_trees(ev, trees.values(), 1, out_enc)))
-    results: list[bool | tuple[int, BitArray]] = []
-    for column in columns:
-        if column not in merged:
-            results.append(column[0])
+    tree_keys: dict[Any, list[tuple[int, BitArray]]] = {}
+    col_action: list[tuple[str, Any]] = []
+    for spec in col_specs:
+        kind = spec[0]
+        if kind == 'const':
+            if not spec[1]:
+                col_action.append(('term', False))
+            elif outside:
+                col_action.append(('term', in_range[0]))
+            else:
+                col_action.append(('term', True))
+        elif kind == 'bit':
+            i, s = spec[1], spec[2]
+            if not outside:
+                col_action.append(('term', (s, low[i])))
+            else:
+                key = ('bit_and', i, s)
+                tree_keys.setdefault(key, [(-s, low[i]), outside[0]])
+                col_action.append(('tree_inv', key))
+        elif kind == 'gate':
+            i, j, gate = spec[1], spec[2], spec[3]
+            if gate in _MINTERM_GATE_SIGNS:
+                si, sj = _MINTERM_GATE_SIGNS[gate]
+                key = ('minterm', i, j, gate)
+                tree_keys.setdefault(key, [(-si, low[i]), (-sj, low[j])] + outside)
+                col_action.append(('tree_inv', key))
+            elif gate in _OR_GATE_SIGNS and not outside:
+                si, sj = _OR_GATE_SIGNS[gate]
+                key = ('or', i, j, gate)
+                tree_keys.setdefault(key, [(si, low[i]), (sj, low[j])])
+                col_action.append(('tree', key))
+            else:
+                canon, neg = _CANONICAL_TWO_BIT_GATES[gate]
+                g_bit = extra_gates[(i, j, canon)]
+                if not outside:
+                    col_action.append(('term', (-1 if neg else 1, g_bit)))
+                else:
+                    key = ('gate_and', i, j, gate)
+                    tree_keys.setdefault(key, [(1 if neg else -1, g_bit), outside[0]])
+                    col_action.append(('tree_inv', key))
         else:
-            sign, bit = merged[column]
-            results.append((-sign if column[0] else sign, bit))
-    return ev.pack_bits(_term_bits(ev, results, index_arr.batch_shape, out_enc), signed=signed)
+            invert, vals = spec[1], spec[2]
+            key = ('gen', invert, vals)
+            tree = [matches[v] for v in vals] + (outside if invert else [])
+            if tree:
+                tree_keys.setdefault(key, tree)
+                col_action.append(('tree_inv' if invert else 'tree', key))
+            else:
+                col_action.append(('term', invert))
+
+    merged = dict(zip(tree_keys, _threshold_trees(ev, tree_keys.values(), 1, out_enc)))
+    results: list[bool | tuple[int, BitArray]] = []
+    for action, payload in col_action:
+        if action == 'term':
+            results.append(payload)
+        else:
+            sign, bit = merged[payload]
+            results.append((-sign if action == 'tree_inv' else sign, bit))
+    return ev.pack_bits(_lookup_term_bits(ev, results, index_arr.batch_shape, out_enc), signed=signed)
 
 
 _Bool = Union[bool, numpy.bool_, NDArray[numpy.bool_]]
@@ -4417,10 +5360,11 @@ def ne(
 
 def _minmax_reduction(
         ev: Evaluator, x: BitArray | Sequence[BitArray], axis: int, *,
-        want_max: bool, want_index: bool, mode: _Mode,
-        output_encoding: Encoding | str) -> BitArray:
+        want_max: bool, mode: _Mode, output_encoding: Encoding | str,
+        want_value: bool = False, want_index: bool = False) -> list[BitArray]:
+    """Return the wanted results: the extremum, then the index of its first occurrence."""
     out_enc = _as_encoding(output_encoding)
-    _compare_should_use_tree(1, 1, mode, True)
+    _check_compare_mode(mode)
     if isinstance(x, BitArray):
         _encrypted_integer(x)
     operands = [_encrypted_integer(v) for v in _reduction_operands(ev, x, axis)]
@@ -4441,10 +5385,13 @@ def _minmax_reduction(
             "too much device memory; use smaller batches")
 
     if len(operands) == 1:
+        (x,), results = operands, []
+        if want_value:
+            results.append(ev.copy_bit(x) if x.encoding is out_enc else to_encoding(ev, x, out_enc))
         if want_index:
-            return constant(
-                ev, numpy.zeros(batch_shape, dtype=numpy.int64), 1, signed=False, encoding=out_enc)
-        return to_encoding(ev, operands[0], out_enc) if operands[0].encoding is not out_enc else ev.copy_bit(operands[0])
+            results.append(constant(
+                ev, numpy.zeros(batch_shape, dtype=numpy.int64), 1, signed=False, encoding=out_enc))
+        return results
 
     internal_batch = (
         ev.batch()
@@ -4453,6 +5400,8 @@ def _minmax_reduction(
     work: Evaluator = internal_batch if internal_batch is not None else ev
     target_shape = batch_shape + (width,)
     items = [v if v.shape == target_shape else work.copy_bit(v, target_shape) for v in operands]
+    # A Batch reports no rotation widths. All pairs of a round share waves on its evaluator.
+    rotation_widths = (ev._evaluator if isinstance(ev, Batch) else ev)._rotation_widths()
 
     nodes: list[tuple[BitArray | None, list[BitArray]]] = [(v, []) for v in items]
     while len(nodes) > 1:
@@ -4462,14 +5411,14 @@ def _minmax_reduction(
         for j in range(0, len(nodes) - 1, 2):
             (left, l_bits), (right, r_bits) = nodes[j], nodes[j + 1]
             assert left is not None and right is not None
-            need_winner = not (final and want_index)
+            need_winner = want_value or not final
             if need_winner:
                 left, right = _ripple_operands(work, left, right)
             cmp_enc = enc if want_index else Encoding.SIGNED
-            take_right = (
-                lt(work, left, right, mode=mode, output_encoding=cmp_enc)
-                if want_max else
-                lt(work, right, left, mode=mode, output_encoding=cmp_enc))
+            low, high = (left, right) if want_max else (right, left)
+            circuit: _Mode = 'tree' if _compare_should_use_tree(
+                low, high, mode, rotation_widths, len(nodes) // 2) else 'ripple'
+            take_right = lt(work, low, high, mode=circuit, output_encoding=cmp_enc)
             winner = select(work, take_right, right, left, output_encoding=enc) if need_winner else None
             bits = (
                 [select(work, take_right, r_bits[k], l_bit, output_encoding=enc)
@@ -4481,13 +5430,14 @@ def _minmax_reduction(
         if len(nodes) % 2:
             nxt.append(nodes[-1])
         nodes = nxt
+    ((value, index_bits),) = nodes
+    results = []
+    if want_value:
+        assert value is not None
+        results.append(value)
     if want_index:
-        result = work.pack_bits(nodes[0][1], signed=False)
-    else:
-        assert nodes[0][0] is not None
-        result = nodes[0][0]
-
-    return internal_batch.run(result)[0] if internal_batch is not None else result
+        results.append(work.pack_bits(index_bits, signed=False))
+    return internal_batch.run(*results) if internal_batch is not None else results
 
 
 def min_of(
@@ -4501,7 +5451,7 @@ def min_of(
     statistics count split waves and non-memory execution errors wrap as ``RuntimeError``.
     """
     return _minmax_reduction(
-        ev, x, axis, want_max=False, want_index=False, mode=mode, output_encoding=output_encoding)
+        ev, x, axis, want_max=False, want_value=True, mode=mode, output_encoding=output_encoding)[0]
 
 
 def max_of(
@@ -4512,7 +5462,7 @@ def max_of(
     See :py:func:`min_of` for list rules and internal batch execution.
     """
     return _minmax_reduction(
-        ev, x, axis, want_max=True, want_index=False, mode=mode, output_encoding=output_encoding)
+        ev, x, axis, want_max=True, want_value=True, mode=mode, output_encoding=output_encoding)[0]
 
 
 def argmin(
@@ -4524,7 +5474,7 @@ def argmin(
     list rules and internal batch execution.
     """
     return _minmax_reduction(
-        ev, x, axis, want_max=False, want_index=True, mode=mode, output_encoding=output_encoding)
+        ev, x, axis, want_max=False, want_index=True, mode=mode, output_encoding=output_encoding)[0]
 
 
 def argmax(
@@ -4536,7 +5486,38 @@ def argmax(
     list rules and internal batch execution.
     """
     return _minmax_reduction(
-        ev, x, axis, want_max=True, want_index=True, mode=mode, output_encoding=output_encoding)
+        ev, x, axis, want_max=True, want_index=True, mode=mode, output_encoding=output_encoding)[0]
+
+
+def min_with_index(
+        ev: Evaluator, x: BitArray | Sequence[BitArray], axis: int = 0, *,
+        mode: _Mode = 'auto', output_encoding: Encoding | str = Encoding.SIGNED
+) -> tuple[BitArray, BitArray]:
+    """Return ``(minimum, index)`` along ``axis`` or over a list, from one set of comparisons.
+
+    The results equal those of :py:func:`min_of` and :py:func:`argmin`, which need more
+    bootstraps when called separately. The index is that of the first minimum. Both results
+    use ``output_encoding`` and share no memory with each other or with ``x``. With a
+    :py:class:`~veyl_tfhe.integer_batch.Batch`, pass both to ``run``.
+    """
+    value, index = _minmax_reduction(
+        ev, x, axis, want_max=False, want_value=True, want_index=True, mode=mode,
+        output_encoding=output_encoding)
+    return value, index
+
+
+def max_with_index(
+        ev: Evaluator, x: BitArray | Sequence[BitArray], axis: int = 0, *,
+        mode: _Mode = 'auto', output_encoding: Encoding | str = Encoding.SIGNED
+) -> tuple[BitArray, BitArray]:
+    """Return ``(maximum, index)`` along ``axis`` or over a list, from one set of comparisons.
+
+    The index is that of the first maximum. See :py:func:`min_with_index`.
+    """
+    value, index = _minmax_reduction(
+        ev, x, axis, want_max=True, want_value=True, want_index=True, mode=mode,
+        output_encoding=output_encoding)
+    return value, index
 
 
 # integer_batch uses the names above.
@@ -4604,9 +5585,11 @@ __all__ = [
     'lt_uint',
     'max_of',
     'max_uint',
+    'max_with_index',
     'maximum',
     'min_of',
     'min_uint',
+    'min_with_index',
     'minimum',
     'mul',
     'mul_uint',

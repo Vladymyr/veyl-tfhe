@@ -229,7 +229,7 @@ class Batch:
         copy. The recorded values stay valid. Another call computes them again, so use the
         returned arrays in later operations.
 
-        Bootstraps with the same batch shape share a wave when they do not depend on each other.
+        Independent bootstraps can share a wave even when their batch shapes differ on the GPU.
         Large waves are split by the memory plan of the device. The statistics of the evaluator
         count each part as a wave.
         """
@@ -273,40 +273,48 @@ class _Run:
             before = set()  # the bootstraps that x waits for
             for y in x.inputs:
                 if isinstance(y.data, _Pending):
-                    before.update(sources[y.data] if y.data.lut is None else [y.data])
-            sources[x] = before
-            if x.lut is not None:
+                    if y.data.lut is None:
+                        before.update(sources[y.data])
+                    else:
+                        before.add(y.data)
+            if x.lut is None:
+                sources[x] = before
+            else:
                 shapes.add(x.shape)
                 waves[x.depth - 1].append((tuple(before), (x,)))
         if len(shapes) == 1:
             waves = _fill_rotation_steps(waves, math.prod(*shapes), *evaluator._rotation_widths())
         self.waves = [[x for _, (x,) in wave] for wave in waves]
-        self.remaining = {x: sources[x] for x in finals}
+        # Final copies can run as soon as their last bootstrap finishes. Use
+        # the rescheduled wave numbers, since a task may move past its depth.
+        scheduled = {x: i for i, wave in enumerate(self.waves, 1) for x in wave}
+        self.outputs = defaultdict(list)
+        for final in finals:
+            last = max((scheduled[x] for x in sources[final]), default=0)
+            self.outputs[last].append(final)
 
     def results(self) -> list:
         try:
-            self._finish(0, ())
+            self._finish(0)
             for number, wave in enumerate(self.waves, 1):
                 groups = defaultdict(list)
                 for x in wave:
                     groups[x.shape].append(x)
-                for shape, group in groups.items():
-                    # Split here, so that only the inputs of one part are in memory.
-                    width = self.evaluator._wave_width(math.prod(shape))
-                    for start in range(0, len(group), width):
-                        self._step(number, self._bootstrap, group[start:start + width])
-                self._finish(number, wave)
+                batches = groups.values()
+                if len(groups) > 1 and isinstance(self.evaluator, integer.SignedIntegerEvaluator):
+                    batches = [[x for group in batches for x in group]]
+                for group in batches:
+                    for part in integer._wave_slices(self.evaluator, [x.shape for x in group]):
+                        self._step(number, self._bootstrap, group[part])
+                self._finish(number)
             return [self.values[x] for x in self.finals]
         finally:
             self.values.clear()
 
-    def _finish(self, number, wave):
-        """Compute the outputs that waited for ``wave``, so that their inputs become free."""
-        for final, before in list(self.remaining.items()):
-            before.difference_update(wave)
-            if not before:
-                del self.remaining[final]
-                self._step(number, self._evaluate, [final])
+    def _finish(self, number):
+        """Compute ready outputs so their inputs become free."""
+        for final in self.outputs.get(number, ()):
+            self._step(number, self._evaluate, [final])
 
     def _step(self, number, function, values):
         try:
