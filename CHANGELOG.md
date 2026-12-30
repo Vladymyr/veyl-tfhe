@@ -1,5 +1,47 @@
 # Release notes
 
+## 0.10.0
+
+### File handling and keys
+
+- Set `max_bytes` to limit reads of full keys, ciphertexts and integers. Full
+  files keep their unlimited default. Compact and decrypt-only files keep
+  their 2 GiB default. Loaders can also check the expected shape, bit width
+  and signedness. See [file handling](docs/security.md#serialized-data).
+- `VeylSecretKey.save_private` creates a new file with mode `0600` on POSIX.
+  The file contains the plaintext key. Loading rejects nonbinary key values.
+- `DeterministicRNG` emits `InsecureRNGWarning` for key generation and
+  encryption with parameters matching a named profile.
+- A [CPU example](examples/authenticated_results.py) authenticates results
+  and matches them to a client, key version and pending request.
+
+### Evaluation and performance
+
+- `vm.gate_many` batches independent two-input gates with different result
+  shapes. CUDA kernels combine pairs of terms for gates and integer operations.
+  Broadcast MUX can reuse each branch across output tiles.
+- `integer.min_with_index` and `integer.max_with_index` return the value
+  and the first matching index from one reduction.
+- Integer circuits use GPU batch widths to schedule comparisons, encrypted
+  shifts, multiplication and sums. Division reuses the subtraction carry.
+  Simple public lookup columns use direct bit operations.
+- Recorded batches track dependencies by input wire. CPU clients tile large
+  encryptions and reduce copying when packing and loading finished results.
+- Integer evaluators support `close()` and `with`. The GPU pool retries an
+  allocation once if it can release completed idle storage. Other allocator
+  errors keep their original types.
+- CUDA backends defer unused transform tables and workspace buffers. GPUs with
+  more than 64 SMs can process larger batches within the same workspace budget.
+  Use the [server benchmark](benchmarks/README.md#measure-cooperative-batches-on-a-server)
+  before you raise the cooperative batch limit at degree 2048.
+
+### Release checks
+
+- The CPU workflow uses hash-pinned tools, checks both distributions against
+  the checkout and runs a NumPy-only client from the installed wheel.
+  The manual [publishing workflow](docs/development.md#publish-a-release)
+  requires PyPI Trusted Publishing and a protected GitHub environment.
+
 ## 0.9.0
 
 ### Integers
