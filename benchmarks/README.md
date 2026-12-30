@@ -18,6 +18,29 @@ python benchmarks/benchmark_cuda_gates.py --security-profile balanced-128 \
 See [CUDA controls](../docs/development.md#cuda-controls) for the read timing
 of each switch. Use `--help` for script options.
 
+## Measure cooperative batches on a server
+
+Run this command on the target GPU in a fresh process. Use the same security
+profile as the application.
+
+```bash
+python benchmarks/benchmark_cuda_gates.py --security-profile balanced-128 \
+  --sweep-cooperative --keysets 2 --warmups 2 --iterations 20 \
+  --output artifacts/server-cooperative.json
+```
+
+The benchmark sets the cooperative cap to `auto` for this run. It alternates
+the grouped and cooperative CRT28 kernels with the same keys and inputs.
+It checks kernel selection and decrypts every result. Each MUX output uses
+two rotation lanes. The other gates use one.
+
+Read `runs[].batches[].result.host_speedup` in the report. A value above 1
+means the cooperative kernel took less time. Check each key set and repeat
+the run. Keep the default cap of 8 lanes unless larger batches consistently
+run faster. To test a higher cap, set `VEYL_NVIDIA_COOP_2048_MAX_BATCH` to
+the lane count before you start the application. Check the application under
+its expected load. The benchmark uses one stream.
+
 ## Choose a tool
 
 | Measurement | Tool |

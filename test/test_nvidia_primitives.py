@@ -2,11 +2,13 @@ import numpy
 import pytest
 
 from veyl_tfhe.numeric_functions import Torus32
+from veyl_tfhe.lwe import LweParams, LweSampleArray
 from veyl_tfhe.numeric_functions_cpu import modulus_switch_phases_reference
 from veyl_tfhe.nvidia import NvidiaThread
 from veyl_tfhe.nvidia.primitives import (
     fused_gate_phases_cuda,
     modulus_switch_phases_cuda,
+    pack_linear_gate,
 )
 from veyl_tfhe.polynomials import (
     TorusPolynomialArray,
@@ -25,6 +27,7 @@ pytestmark = pytest.mark.gpu
     (1024, (5,), (1,), (5,), (2, 2)),
     (2048, (2, 3, 4), (4,), (2, 1, 4), (-1, 1)),
     (2048, (5,), (1,), (5,), (1, -1)),
+    (2048, (2, 5), (2, 1), (5,), (-2, -2)),
 ])
 def test_nvidia_fused_and_direct_modulus_switch_phases_match_reference(
         degree, result_shape, source0_shape, source1_shape, coefficients):
@@ -56,6 +59,18 @@ def test_nvidia_fused_and_direct_modulus_switch_phases_match_reference(
         + numpy.int64(coefficients[0]) * numpy.broadcast_to(s0_b, result_shape).astype(numpy.int64)
         + numpy.int64(coefficients[1]) * numpy.broadcast_to(s1_b, result_shape).astype(numpy.int64)
     ).astype(numpy.uint32).view(numpy.int32)
+
+    params = LweParams(lwe_size, 0, 1)
+    packed = LweSampleArray.empty(thr, params, result_shape)
+    left_var = rng.random(source0_shape, dtype=numpy.float32)
+    right_var = rng.random(source1_shape, dtype=numpy.float32)
+    left = LweSampleArray(params, thr.to_device(s0_a), thr.to_device(s0_b), thr.to_device(left_var))
+    right = LweSampleArray(params, thr.to_device(s1_a), thr.to_device(s1_b), thr.to_device(right_var))
+    pack_linear_gate(packed, left, right, gate_constant, coefficients)
+    numpy.testing.assert_array_equal(packed.a.get(), comb_a)
+    numpy.testing.assert_array_equal(packed.b.get(), comb_b)
+    expected_var = left_var * coefficients[0]**2 + right_var * coefficients[1]**2
+    numpy.testing.assert_array_equal(packed.current_variances.get(), numpy.broadcast_to(expected_var, result_shape))
 
     bara_direct, barb_direct = thr.array(result_shape + (lwe_size,), Torus32), thr.array(result_shape, Torus32)
     modulus_switch_phases_cuda(bara_direct, barb_direct, thr.to_device(comb_a), thr.to_device(comb_b), mspace_size=2 * degree)

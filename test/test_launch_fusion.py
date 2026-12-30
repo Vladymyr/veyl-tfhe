@@ -136,7 +136,7 @@ def _make_workspaces(batch_len, steps, *, with_coop=True):
     return [SimpleNamespace(
         accum_view=numpy.zeros((batch_len, 2, 2048), dtype=numpy.int32),
         powers=numpy.zeros((batch_len, steps), dtype=numpy.int32),
-        step_views=list(range(steps)), chunk_size_values={1: 1, 2: 2, 3: 3, 4: 4},
+        step_views=list(range(steps)),
         batch_len_arg=batch_len, power_count_arg=steps, batch_len=batch_len, power_count=steps,
         coop_exchange_u64=object() if (with_coop and slot == 0) else None,
         coop_barrier_counter=SimpleNamespace(fill=Mock(), size=batch_len * 32) if (with_coop and slot == 0) else None,

@@ -408,3 +408,143 @@ def test_2048_workspace_excludes_exchange_above_cooperative_cap():
     slots = 2 * (2 * 2048 + 500) * 4
     extracted = (2048 + 1) * 4
     assert estimate.gate_workspace_bytes(16) == 2 * 500 * 4 + 16 * (slots + extracted)
+
+
+def test_coop_2048_max_batch_default_and_large_gpu_opt_in(monkeypatch):
+    from veyl_tfhe.nvidia.planner import _coop_2048_max_batch
+
+    monkeypatch.delenv('VEYL_NVIDIA_COOP_2048_MAX_BATCH', raising=False)
+    for sm in (None, 8, 16, 32, 64, 128):
+        assert _coop_2048_max_batch(sm) == 8
+
+    for invalid in ('', '   ', '0', '-4', 'bogus'):
+        monkeypatch.setenv('VEYL_NVIDIA_COOP_2048_MAX_BATCH', invalid)
+        assert _coop_2048_max_batch(64) == 8
+
+    monkeypatch.setenv('VEYL_NVIDIA_COOP_2048_MAX_BATCH', 'auto')
+    assert [_coop_2048_max_batch(sm) for sm in (None, 8, 16, 24, 32, 64, 128)] == [
+        8, 8, 8, 12, 16, 32, 64]
+
+    for requested, sm, expected in (
+        ('4', 16, 4),
+        ('16', None, 8),
+        ('16', 16, 8),
+        ('16', 24, 12),
+        ('16', 32, 16),
+        ('24', 64, 24),
+        ('64', 128, 64),
+        ('128', 132, 66),
+    ):
+        monkeypatch.setenv('VEYL_NVIDIA_COOP_2048_MAX_BATCH', requested)
+        assert _coop_2048_max_batch(sm) == expected
+
+
+def test_planner_coop_2048_opt_in_keeps_workspace_and_capacity_consistent(
+        mocked_planner, monkeypatch):
+    from veyl_tfhe.nvidia import _workspace
+
+    large_device = SimpleNamespace(
+        device_id=0, multiprocessors=64, total_global_mem=24 * 1024**3)
+    small_device = SimpleNamespace(
+        device_id=0, multiprocessors=16, total_global_mem=4 * 1024**3)
+    monkeypatch.setattr(
+        mocked_planner.NvidiaRuntime, 'get_device_info', lambda device_id: large_device)
+
+    # Default preserves cap=8 even on a 64-SM GPU.
+    monkeypatch.delenv('VEYL_NVIDIA_COOP_2048_MAX_BATCH', raising=False)
+    default_est = mocked_planner.plan_cuda_fullstack().estimate
+    assert default_est.coop_2048_max_batch == 8
+    slots = 2 * (2 * 2048 + 992) * 4
+    extracted = (2048 + 1) * 4
+    exchange = 2 * 2 * 2048 * 8 + 32 * 4
+    assert default_est.gate_workspace_bytes(9) == 2 * 992 * 4 + 9 * (slots + extracted)
+
+    # Opt-in raises the cap on larger GPUs only and stays consistent across estimate and plan.
+    monkeypatch.setenv('VEYL_NVIDIA_COOP_2048_MAX_BATCH', 'auto')
+    opt_est = mocked_planner.plan_cuda_fullstack().estimate
+    assert opt_est.coop_2048_max_batch == 32
+    assert opt_est.gate_workspace_bytes(16) == 2 * 992 * 4 + 16 * (slots + extracted + exchange)
+    assert opt_est.gate_workspace_bytes(32) == 2 * 992 * 4 + 32 * (slots + extracted + exchange)
+    assert opt_est.gate_workspace_bytes(33) == 2 * 992 * 4 + 33 * (slots + extracted)
+
+    # Capacity boundary inside and above the raised cap.
+    # At lanes=9 (above default cap 8, inside opt-in cap 32), grouped batch 33 still
+    # exceeds available memory, so recommended_max_batch_size stays in the coop regime.
+    for lanes, delta, expected_max in ((9, -1, 8), (9, 0, 9), (33, 0, 33)):
+        usable = opt_est.total_resident_bytes(lanes) + delta
+        monkeypatch.setattr(
+            mocked_planner.NvidiaRuntime, 'get_memory_info',
+            lambda device_id, u=usable: SimpleNamespace(free_bytes=u))
+        plan = mocked_planner.plan_cuda_fullstack(
+            batch_size=max(1, expected_max), memory_fraction=1.0, reserved_bytes=0)
+        assert plan.recommended_max_batch_size == expected_max
+        assert plan.fits_requested_batch is True
+    usable_below_33 = opt_est.total_resident_bytes(33) - 1
+    monkeypatch.setattr(
+        mocked_planner.NvidiaRuntime, 'get_memory_info',
+        lambda device_id: SimpleNamespace(free_bytes=usable_below_33))
+    plan_below_33 = mocked_planner.plan_cuda_fullstack(
+        batch_size=33, memory_fraction=1.0, reserved_bytes=0)
+    assert plan_below_33.fits_requested_batch is False
+    assert plan_below_33.recommended_max_batch_size < 32
+
+    # Small GPU stays at cap=8 even with opt-in.
+    monkeypatch.setattr(
+        mocked_planner.NvidiaRuntime, 'get_device_info', lambda device_id: small_device)
+    assert mocked_planner.plan_cuda_fullstack().estimate.coop_2048_max_batch == 8
+
+    # Direct estimate_cuda_fullstack_memory matches offline fallback and explicit validation.
+    monkeypatch.setattr(_workspace, 'device_info', lambda device_id=0: None)
+    assert estimate_cuda_fullstack_memory(2048, workspace_cache_budget_bytes=0).coop_2048_max_batch == 8
+    monkeypatch.setattr(_workspace, 'device_info', lambda device_id=0: large_device)
+    assert estimate_cuda_fullstack_memory(2048, workspace_cache_budget_bytes=0).coop_2048_max_batch == 32
+    for bad in (0, -1, True):
+        with pytest.raises(ValueError, match='coop_2048_max_batch'):
+            estimate_cuda_fullstack_memory(2048, coop_2048_max_batch=bad)
+
+
+def test_server_rotation_widths_follow_key_device_and_dispatch(monkeypatch):
+    from veyl_tfhe import tgsw
+    from veyl_tfhe.nvidia import planner
+
+    device = SimpleNamespace(id=3)
+    key = SimpleNamespace(
+        accum_params=SimpleNamespace(polynomial_degree=2048),
+        tgsw=SimpleNamespace(storage=SimpleNamespace(device=device), params=object(), ntt_field='crt28'))
+    backend = SimpleNamespace(
+        _monolithic_blind_rotate_variant='2048', _grouped_2048_crt28_available=True,
+        _use_monolithic_blind_rotate=True, _sm_count=132, _coop_2048_crt28_tile_batch=66,
+        _grouped_2048_available=False, _coop_2048_fused_tile_batch=0, _coop_2048_tile_batch=0)
+
+    def load_rotations(transformed, batch_len):
+        assert transformed.ntt_field == 'goldilocks' and batch_len > 0
+        backend._grouped_2048_available = True
+        backend._coop_2048_tile_batch = 16
+        backend._coop_2048_fused_tile_batch = 40
+
+    backend._load_key_rotations = load_rotations
+
+    def select(params, device_id):
+        assert device_id == device.id
+        return backend
+
+    monkeypatch.setattr(tgsw, '_nvidia_tgsw_backend', select)
+    monkeypatch.setenv('VEYL_NVIDIA_COOP_2048', '1')
+    monkeypatch.setenv('VEYL_NVIDIA_GROUPED_2048', '1')
+    monkeypatch.setenv('VEYL_NVIDIA_FUSED_COOP_2048', '1')
+    assert planner.rotation_widths(key) == (132, 66)
+    key.tgsw.ntt_field = ' CRT28 '
+    assert planner.rotation_widths(key) == (132, 66)
+    monkeypatch.setenv('VEYL_NVIDIA_FUSED_COOP_2048', '0')
+    assert planner.rotation_widths(key) == (132, 0)
+    key.tgsw.ntt_field = 'goldilocks'
+    assert not backend._grouped_2048_available
+    assert planner.rotation_widths(key) == (132, 16)
+    assert planner.rotation_widths(key) == (132, 16)
+    monkeypatch.setenv('VEYL_NVIDIA_FUSED_COOP_2048', '1')
+    assert planner.rotation_widths(key) == (132, 40)
+    backend._monolithic_blind_rotate_variant = '2048_48k'
+    assert planner.rotation_widths(key) == (132, 0)
+    backend._monolithic_blind_rotate_variant = '2048'
+    monkeypatch.setenv('VEYL_NVIDIA_COOP_2048', '0')
+    assert planner.rotation_widths(key) == (132, 0)

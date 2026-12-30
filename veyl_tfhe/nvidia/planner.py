@@ -9,6 +9,7 @@ import sys
 
 import numpy
 
+from .._env import env_flag_enabled, env_mode_with_fallback
 from .._keygen import (
     BOOTSTRAP_CHUNK_BYTES,
     KEYSWITCH_CHUNK_BYTES,
@@ -22,6 +23,7 @@ from ..parameter_tuning import recommended_decomposition_parameters
 from . import _workspace
 from ._workspace import workspace_cache_budget_bytes
 from .config import recommended_ring_degrees
+from .ntt2048_crt import NTT2048_FIELD_CRT28, normalize_ntt2048_field
 from .runtime import NvidiaDeviceInfo, NvidiaMemoryInfo, NvidiaRuntime
 
 
@@ -29,6 +31,35 @@ _DEFAULT_LWE_DIMENSION = 500
 _DEFAULT_TLWE_MASK_SIZE = 1
 # Matches the cooperative kernel dispatch cap in nvidia/tgsw.py.
 _COOP_2048_MAX_BATCH = 8
+_COOP_2048_MAX_BATCH_ENV = 'VEYL_NVIDIA_COOP_2048_MAX_BATCH'
+
+
+def _coop_2048_max_batch(sm_count: int | None = None) -> int:
+    """Return the degree-2048 cooperative launch batch cap.
+
+    Preserves the default cap (8) unless ``VEYL_NVIDIA_COOP_2048_MAX_BATCH``
+    explicitly opts in. Higher caps apply only on larger GPUs (>16 SMs),
+    bounded by ``sm_count // 2`` and the live kernel occupancy check.
+    """
+    raw = os.environ.get(_COOP_2048_MAX_BATCH_ENV)
+    if raw is None:
+        return _COOP_2048_MAX_BATCH
+    token = raw.strip().lower()
+    if not token:
+        return _COOP_2048_MAX_BATCH
+    large_gpu_cap = (
+        sm_count // 2
+        if sm_count is not None and sm_count > 2 * _COOP_2048_MAX_BATCH
+        else _COOP_2048_MAX_BATCH)
+    if token == 'auto':
+        return large_gpu_cap
+    try:
+        requested = int(token)
+    except ValueError:
+        return _COOP_2048_MAX_BATCH
+    if requested < 1:
+        return _COOP_2048_MAX_BATCH
+    return min(requested, large_gpu_cap)
 
 _MIB = 1024 * 1024
 _INT32_BYTES = numpy.dtype(numpy.int32).itemsize
@@ -63,25 +94,36 @@ def _lane_settings(device_id):
     return None, value
 
 
-def _memory_lane_limit(elements, per_lane, budget, tile, override):
+def _device_sms(device_id, override):
+    if override is not None:
+        return 1
+    device = _workspace.device_info(0 if device_id is None else device_id)
+    return max(1, device.multiprocessors) if device else 1
+
+
+def _memory_lane_limit(elements, per_lane, budget, tile, override, sm):
     maximum = lane_limit(elements)
     if override is not None:
         return min(override, maximum)
-    return _budget_lane_limit(maximum, per_lane, budget, tile)
+    return _budget_lane_limit(maximum, per_lane, budget, tile, sm)
 
 
-def _budget_lane_limit(maximum, per_lane, budget, tile):
-    raw = min(maximum, 4096, max(1, (budget // 2) // per_lane))
+def _budget_lane_limit(maximum, per_lane, budget, tile, sm):
+    # Keep the existing ceiling through 64 SMs. Scale the work per submission
+    # on wider devices without reserving more workspace or relaxing index bounds.
+    ceiling = max(4096, 64 * sm)
+    raw = min(maximum, ceiling, max(1, (budget // 2) // per_lane))
     return raw - raw % tile if raw >= tile else raw
 
 
 def linear_lane_limit(dimension, device_id=None):
-    return _linear_limit(dimension, *_lane_settings(device_id))
+    budget, override = _lane_settings(device_id)
+    return _linear_limit(dimension, budget, override, _device_sms(device_id, override))
 
 
 @lru_cache(maxsize=256)
-def _linear_limit(dimension, budget, override):
-    return _memory_lane_limit(max(1, dimension), (dimension + 2) * _INT32_BYTES, budget, 1, override)
+def _linear_limit(dimension, budget, override, sm):
+    return _memory_lane_limit(max(1, dimension), (dimension + 2) * _INT32_BYTES, budget, 1, override, sm)
 
 
 def keyswitch_lane_limit(ks, device_id=None):
@@ -90,15 +132,16 @@ def keyswitch_lane_limit(ks, device_id=None):
         if storage is None:
             storage = getattr(getattr(ks, 'lwe', None), 'b', None)
         device_id = getattr(getattr(storage, 'device', None), 'id', None)
-    return _keyswitch_limit(ks.input_size, ks.output_size, *_lane_settings(device_id))
+    budget, override = _lane_settings(device_id)
+    return _keyswitch_limit(ks.input_size, ks.output_size, budget, override, _device_sms(device_id, override))
 
 
 @lru_cache(maxsize=256)
-def _keyswitch_limit(n, m, budget, override):
+def _keyswitch_limit(n, m, budget, override, sm):
     # Seeded mask launch uses ceil(B * tiles / 128) blocks. The flat kernel uses B * output_size.
     tiles = ((n + 15) // 16) * ((m + 15) // 16)
     return _memory_lane_limit(max(m, (tiles + 127) // 128), (n + m + 2) * _INT32_BYTES,
-                              budget, 32, override)
+                              budget, 32, override, sm)
 
 
 def _workspace_per_lane(degree, polynomials, levels, steps, monolithic):
@@ -117,7 +160,7 @@ def _rotation_limit(degree, polys, levels, steps, sm, mono, budget, ks_limit, ov
     if override is not None:
         return min(override, maximum)
     per_lane = _workspace_per_lane(degree, polys, levels, steps, mono)
-    raw = _budget_lane_limit(maximum, per_lane, budget, 2 * sm if mono else sm)
+    raw = _budget_lane_limit(maximum, per_lane, budget, 2 * sm if mono else sm, sm)
     floor = min(sm, maximum)
     limit = max(raw, floor)
     if limit >= 2 and limit % 2:
@@ -132,7 +175,6 @@ def bootstrap_lane_limit(bk, ks=None, device_id=None):
         storage = getattr(transformed, 'storage', None)
         device_id = getattr(getattr(storage, 'device', None), 'id', 0)
     budget, override = _lane_settings(device_id)
-    ks_limit = _INT_MAX if ks is None else _keyswitch_limit(ks.input_size, ks.output_size, budget, override)
     degree, polys, levels = tlwe.polynomial_degree, tlwe.mask_size + 1, bk.bk_params.decomp_length
     sm, mono = 1, False
     device = _workspace.device_info(device_id) if override is None else None
@@ -148,8 +190,34 @@ def bootstrap_lane_limit(bk, ks=None, device_id=None):
             backend = _nvidia_tgsw_backend(transformed.params, device_id)
             mono = backend._use_monolithic_blind_rotate
             budget = min(budget, backend._workspace_byte_budget)
+    ks_limit = _INT_MAX if ks is None else _keyswitch_limit(ks.input_size, ks.output_size, budget, override, sm)
     return _rotation_limit(degree, polys, levels, bk.in_out_params.size, sm, mono,
                            budget, ks_limit, override)
+
+
+def _rotation_2048_limits(backend, field, *, key=None):
+    """Return (fused, regular) cooperative limits, or None without grouped dispatch."""
+    if backend._monolithic_blind_rotate_variant != '2048':
+        return None
+    coop = env_flag_enabled('VEYL_NVIDIA_COOP_2048')
+    if field == NTT2048_FIELD_CRT28:
+        if not backend._grouped_2048_crt28_available:
+            return None
+    else:
+        if not env_flag_enabled('VEYL_NVIDIA_GROUPED_2048'):
+            return None
+        # Planning can precede the first launch, which loads the Goldilocks kernels.
+        if coop and key is not None:
+            backend._load_key_rotations(key, 1)
+        if not backend._grouped_2048_available:
+            return None
+    if not coop:
+        return 0, 0
+    fused = env_mode_with_fallback(
+        'VEYL_NVIDIA_FUSED_COOP_2048', 'VEYL_NVIDIA_FUSED_2048') in ('1', 'true', 'yes', 'on')
+    if field == NTT2048_FIELD_CRT28:
+        return (backend._coop_2048_crt28_tile_batch if fused else 0), 0
+    return (getattr(backend, '_coop_2048_fused_tile_batch', 0) if fused else 0), backend._coop_2048_tile_batch
 
 
 def rotation_widths(bk, device_id=None):
@@ -160,10 +228,18 @@ def rotation_widths(bk, device_id=None):
     if bk.tgsw is None:
         return 1, 0
     from ..tgsw import _nvidia_tgsw_backend
+    if device_id is None:
+        storage = getattr(bk.tgsw, 'storage', None)
+        device_id = getattr(getattr(storage, 'device', None), 'id', 0)
     backend = _nvidia_tgsw_backend(bk.tgsw.params, device_id)
     if not backend._use_monolithic_blind_rotate:
         return 1, 0
-    return max(1, backend._sm_count), backend._coop_2048_crt28_tile_batch
+    sm = max(1, backend._sm_count)
+    if bk.accum_params.polynomial_degree != 2048:
+        return sm, 0
+    field = normalize_ntt2048_field(getattr(bk.tgsw, 'ntt_field', None))
+    limits = _rotation_2048_limits(backend, field, key=bk.tgsw)
+    return sm, max(limits) if limits else 0
 
 
 def batch_slices(shape, limit):
@@ -209,12 +285,13 @@ class CudaFullStackMemoryEstimate:
     expected_graph_runtime_overhead_bytes: int
     workspace_cache_budget_bytes: int
     coop_2048_per_sample_bytes: int = 0
+    coop_2048_max_batch: int = _COOP_2048_MAX_BATCH
 
     def gate_workspace_bytes(self, batch_size: int) -> int:
         if batch_size < 0:
             raise ValueError(f"batch_size must be non-negative, got {batch_size}")
         per_sample = self.gate_workspace_per_sample_bytes
-        if batch_size > _COOP_2048_MAX_BATCH:
+        if batch_size > self.coop_2048_max_batch:
             per_sample -= self.coop_2048_per_sample_bytes
         return self.gate_workspace_fixed_bytes + per_sample * batch_size
 
@@ -271,7 +348,8 @@ def estimate_cuda_fullstack_memory(
         bootstrap_decomp_length: int | None = None,
         keyswitch_decomp_length: int | None = None,
         use_monolithic_blind_rotate: bool | None = None,
-        workspace_cache_budget_bytes: int | None = None) -> CudaFullStackMemoryEstimate:
+        workspace_cache_budget_bytes: int | None = None,
+        coop_2048_max_batch: int | None = None) -> CudaFullStackMemoryEstimate:
     """Estimate raw dimensions, using research defaults for omitted arguments.
 
     Use ``plan_cuda_fullstack(parameters=...)`` to plan actual key parameters.
@@ -296,6 +374,17 @@ def estimate_cuda_fullstack_memory(
     if workspace_cache_budget_bytes < 0:
         raise ValueError(
             f"workspace_cache_budget_bytes must be non-negative, got {workspace_cache_budget_bytes}")
+    if coop_2048_max_batch is None:
+        if os.environ.get(_COOP_2048_MAX_BATCH_ENV, '').strip():
+            device = _workspace.device_info(0)
+            coop_2048_max_batch = _coop_2048_max_batch(getattr(device, 'multiprocessors', None))
+        else:
+            coop_2048_max_batch = _COOP_2048_MAX_BATCH
+    elif (isinstance(coop_2048_max_batch, bool)
+            or not isinstance(coop_2048_max_batch, int)
+            or coop_2048_max_batch < 1):
+        raise ValueError(
+            f"coop_2048_max_batch must be a positive integer, got {coop_2048_max_batch!r}")
 
     output_polynomials = tlwe_mask_size + 1
     if use_monolithic_blind_rotate is None:
@@ -420,6 +509,8 @@ def estimate_cuda_fullstack_memory(
         gate_workspace_fixed_bytes=gate_workspace_fixed_bytes,
         gate_workspace_per_sample_bytes=gate_workspace_per_sample_bytes,
         coop_2048_per_sample_bytes=coop_2048_per_sample_bytes,
+        coop_2048_max_batch=(
+            coop_2048_max_batch if coop_2048_per_sample_bytes else _COOP_2048_MAX_BATCH),
         ntt_table_bytes=ntt_table_bytes,
         expected_graph_runtime_overhead_bytes=_EXPECTED_GRAPH_RUNTIME_OVERHEAD_BYTES,
         workspace_cache_budget_bytes=workspace_cache_budget_bytes,
@@ -462,7 +553,8 @@ def plan_cuda_fullstack(
             tlwe.mask_size + 1,
             parameters.tgsw_params.decomp_length,
             device_id=device_id),
-        workspace_cache_budget_bytes=workspace_cache_budget_bytes(device_id))
+        workspace_cache_budget_bytes=workspace_cache_budget_bytes(device_id),
+        coop_2048_max_batch=_coop_2048_max_batch(getattr(device, 'multiprocessors', None)))
 
     usable_bytes = max(0, int(memory.free_bytes * memory_fraction) - reserved_bytes)
     can_build_keys = estimate.keygen_peak_bytes <= usable_bytes
@@ -481,7 +573,7 @@ def plan_cuda_fullstack(
         available = available_for_execution - estimate.gate_workspace_fixed_bytes
         recommended_max_batch_size = available // (
             estimate.gate_workspace_per_sample_bytes - estimate.coop_2048_per_sample_bytes)
-        if recommended_max_batch_size <= _COOP_2048_MAX_BATCH:
+        if recommended_max_batch_size <= estimate.coop_2048_max_batch:
             recommended_max_batch_size = available // estimate.gate_workspace_per_sample_bytes
 
     fits_requested_batch = can_build_keys and (

@@ -1,6 +1,7 @@
 """Unit and GPU integration tests for GPUMemoryPool and keygen_scratch."""
 
 import gc
+import weakref
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -211,6 +212,124 @@ def test_active_stream_trims_only_completed_buffers(size):
     buf = pool.get_buffer(size)
     assert pool._retained_bytes <= pool.pool_size_bytes
     pool.return_buffer(buf)
+
+
+class _LimitedThread(_PointerThread):
+    """Raise ``error`` when an allocation needs more than ``limit`` live bytes."""
+
+    def __init__(self, limit, error=MemoryError):
+        self.limit, self.error, self.calls, self.used = limit, error, 0, 0
+
+    def _free(self, nbytes):
+        self.used -= nbytes
+
+    def array(self, shape, dtype):
+        self.calls += 1
+        result = super().array(shape, dtype)
+        if self.used + result.nbytes > self.limit:
+            raise self.error('device is full')
+        self.used += result.nbytes
+        weakref.finalize(result, self._free, result.nbytes)
+        return result
+
+
+class _DeviceFull(MemoryError):
+    pass
+
+
+@pytest.mark.parametrize('size', [1024, 8192])
+@pytest.mark.parametrize('error', [_DeviceFull, ValueError])
+def test_allocation_failure_keeps_its_type_and_does_not_retry_in_vain(size, error):
+    thread = _LimitedThread(0, error)
+    pool = GPUMemoryPool(thread, enable_prealloc=False)
+    with pytest.raises(error, match='device is full') as caught:
+        pool.get_buffer(size)
+    assert type(caught.value) is error and thread.calls == 1
+    stats = pool.get_statistics()
+    assert stats['allocations'] == stats['total_allocated_bytes'] == stats['current_usage_bytes'] == 0
+
+
+def _stream_pool(limit, error=MemoryError):
+    thread = _LimitedThread(limit, error)
+    pool = GPUMemoryPool(thread, enable_prealloc=False)
+    current = []
+
+    def stream():
+        result = MagicMock()
+        result.record.side_effect = lambda: MagicMock(done=False)
+        return result
+
+    pool._current_stream = lambda: (current[0], None)
+    return thread, pool, current, stream
+
+
+@pytest.mark.parametrize('size, reserved', [(1024, 256 * 1024), (512 * 1024, 512 * 1024)])
+def test_full_device_releases_completed_storage_and_retries_once(size, reserved):
+    kib = 1024
+    thread, pool, current, stream = _stream_pool(1024 * kib)
+    a, b = stream(), stream()
+    current[:] = [a]
+    pool.return_buffers([pool.get_buffer(1024), pool.get_buffer(256 * kib)])
+    current[:] = [b]
+    pool.return_buffer(pool.get_buffer(256 * kib))
+    # Unfenced work on a live buffer does not hold back the completed free buffer.
+    live = pool.get_buffer(128 * kib)
+    live[...] = 7
+    other = pool.get_buffer(128 * kib)
+    assert thread.used == 1024 * kib
+
+    calls = thread.calls
+    with pytest.raises(MemoryError):
+        pool.get_buffer(size)
+    assert thread.calls == calls + 1 and thread.used == 1024 * kib
+
+    for owner in ((a, None), (b, None)):
+        pool._stream_state[owner].last_event.done = True
+    calls = thread.calls
+    result = pool.get_buffer(size)
+    assert thread.calls == calls + 2 and thread.used == 256 * kib + reserved
+    assert pool._retained_bytes == thread.used
+    result[...] = 9
+    assert (live == 7).all()
+    pool.return_buffers([live, other, result])
+
+
+def test_full_device_retry_failure_raises_the_allocator_error():
+    thread, pool, current, stream = _stream_pool(16384, _DeviceFull)
+    current[:] = [stream()]
+    pool.return_buffer(pool.get_buffer(8192))
+    pool._stream_state[(current[0], None)].last_event.done = True
+    calls = thread.calls
+    with pytest.raises(_DeviceFull):
+        pool.get_buffer(65536)
+    assert thread.calls == calls + 2 and thread.used == pool._retained_bytes == 0
+    assert pool.get_buffer(16384).nbytes == 16384
+
+
+def test_full_device_keeps_pending_and_quarantined_storage():
+    thread, pool, current, stream = _stream_pool(3 * 8192)
+    a, b = stream(), stream()
+    current[:] = [a]
+    pending, quarantined, free = (pool.get_buffer(8192) for _ in range(3))
+    pool.return_buffer(free)
+    del free
+    pool._allocated_buffers[quarantined.data.ptr].quarantined = True
+    pool.return_buffer(quarantined)
+    current[:] = [b]
+    pool.return_buffer(pending)
+    del pending, quarantined
+    pool._stream_state[(a, None)].last_event.done = True
+    assert len(pool._pending_free) == len(pool._quarantined) == 1
+
+    first = pool.get_buffer(8192)
+    with pytest.raises(MemoryError):
+        pool.get_buffer(8192)
+    assert len(pool._pending_free) == len(pool._quarantined) == 1 and thread.used == 3 * 8192
+
+    for event in pool._pending_free[0].events:
+        event.done = True
+    second = pool.get_buffer(8192)
+    assert not np.shares_memory(first, second) and len(pool._quarantined) == 1
 
 
 @pytest.mark.gpu

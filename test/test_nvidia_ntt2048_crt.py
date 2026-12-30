@@ -297,7 +297,7 @@ def crt_dispatch_backend(monkeypatch):
     )
     workspaces = [SimpleNamespace(
         blind_rotate_graph_states={}, blind_rotate_graph_failed=set(),
-        step_views=list(range(4)), chunk_size_values={i: i for i in range(5)},
+        step_views=list(range(4)),
         coop_exchange_u64=object(), coop_barrier_counter=SimpleNamespace(fill=Mock()),
         power_count_arg=3, batch_len_arg=1, key_row_stride_arg=16384,
         log2_base_arg=10, mask_arg=1023, half_base_arg=512, offset_arg=0,

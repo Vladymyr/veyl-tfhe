@@ -33,7 +33,7 @@ def make_rotation_backend(monkeypatch):
             backend.params = SimpleNamespace(tlwe_params=SimpleNamespace(polynomial_degree=2048))
             workspaces = [SimpleNamespace(
                 blind_rotate_graph_states={}, blind_rotate_graph_failed=set(),
-                step_views=list(range(4)), chunk_size_values={1: 1},
+                step_views=list(range(4)),
             ) for _ in range(2)]
             key = SimpleNamespace(data=SimpleNamespace(ptr=123))
         elif degree == 1024:
@@ -50,7 +50,7 @@ def make_rotation_backend(monkeypatch):
             backend.params = SimpleNamespace(tlwe_params=SimpleNamespace(polynomial_degree=1024))
             workspaces = [SimpleNamespace(
                 blind_rotate_graph_states={}, blind_rotate_graph_failed=set(),
-                step_views=list(range(8)), chunk_size_values={i: i for i in range(9)},
+                step_views=list(range(8)),
                 coop_exchange_u64=object(), coop_barrier_counter=SimpleNamespace(fill=Mock()),
                 power_count_arg=3, batch_len_arg=1, key_row_stride_arg=8192,
                 log2_base_arg=10, mask_arg=1023, half_base_arg=512, offset_arg=0,
@@ -75,7 +75,7 @@ def make_rotation_backend(monkeypatch):
                 tlwe_params=SimpleNamespace(polynomial_degree=degree, mask_size=1))
             workspaces = [SimpleNamespace(
                 blind_rotate_graph_states={}, blind_rotate_graph_failed=set(),
-                step_views=list(range(4)), chunk_size_values={1: 1},
+                step_views=list(range(4)),
                 batch_len_arg=2, output_polynomials_arg=2, decomp_length_arg=3,
                 power_count_arg=3, log2_base_arg=8, mask_arg=255, half_base_arg=128,
                 offset_arg=0, key_row_stride_arg=12 * degree,

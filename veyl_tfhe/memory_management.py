@@ -223,6 +223,19 @@ class GPUMemoryPool:
     creating thousands of tiny device allocations. Idle per-stream slabs and
     buckets are reclaimed once their completion events finish so retained
     storage stays bounded across short-lived streams.
+
+    When the allocator raises ``MemoryError``, the pool drops its free storage
+    whose stream work is complete and tries once more. It does not wait for the
+    GPU, and it keeps live, pending and quarantined storage. If that is not enough,
+    the caller gets the exception of the allocator.
+
+    Concurrency: host threads can call ``get_buffer``, ``record_buffers_use``,
+    ``return_buffers`` and ``get_statistics`` at the same time. The pool orders
+    the reuse of storage between CUDA streams, but not the caller's reads and
+    writes of a live buffer. Return a buffer once, after its last use was
+    submitted, from the stream of that use. Call ``clear`` only while no other
+    thread submits work with this pool. ``allocation_context`` changes module
+    attributes for all threads, so use it from one thread at a time.
     """
 
     _TINY_LIMIT = 4096
@@ -545,18 +558,40 @@ class GPUMemoryPool:
                 return view
 
     def _allocate_base_buffer(self, key, aligned_size, dtype):
-        try:
-            elements = aligned_size // numpy.dtype(dtype).itemsize
-            buffer = self.thr.array(elements, dtype=dtype)
-        except Exception as e:
-            logger.error("Failed to allocate GPU buffer of %d bytes: %s", aligned_size, e)
-            raise MemoryError(
-                f"GPU memory pool failed to allocate {aligned_size} bytes") from e
+        elements = aligned_size // numpy.dtype(dtype).itemsize
+        buffer = self._allocate_array_locked(elements, dtype, key[2])
 
         self._all_buffers[_device_pointer(buffer)] = (key, buffer)
         self._retained_bytes += aligned_size
         self._stats['total_allocated_bytes'] += aligned_size
         return buffer
+
+    def _allocate_array_locked(self, elements, dtype, current_owner):
+        try:
+            return self.thr.array(elements, dtype=dtype)
+        except MemoryError as exc:
+            if not self._release_completed_storage_locked(current_owner):
+                logger.error("Failed to allocate %d %s elements: %s", elements, dtype, exc)
+                raise
+        return self.thr.array(elements, dtype=dtype)
+
+    def _release_completed_storage_locked(self, current_owner) -> bool:
+        """Drop free storage without waiting. Return True if the pool became smaller."""
+        before = self._retained_bytes
+        # The failed allocation can run the garbage collector, which defers returns.
+        if self._deferred_returns:
+            self._drain_deferred_returns_locked()
+        self._reap_pending()
+        for owner, state in tuple(self._stream_state.items()):
+            idle = self._is_stream_idle_and_ready(state)
+            if idle and owner != current_owner:
+                self._reclaim_stream(owner)
+                continue
+            # The last event follows the return of every free buffer. Later work of
+            # the stream uses only live buffers, so owner_dirty does not matter here.
+            if self._event_status(state.last_event) == 'done':
+                self._drop_free_storage(owner, state, drop_slab=idle)
+        return self._retained_bytes < before
 
     def _get_tiny_buffer(self, size_bytes, dtype, aligned_size, owner, stream):
         """Serve a small allocation from the per-stream slab (falls back to a bucket)."""
@@ -564,7 +599,7 @@ class GPUMemoryPool:
         slab_just_created = slab_entry is None
         if slab_just_created:
             # A byte-typed slab lets views of any dtype be carved out of it.
-            slab = self.thr.array(self._tiny_slab_size, dtype=numpy.uint8)
+            slab = self._allocate_array_locked(self._tiny_slab_size, numpy.uint8, owner)
             free = [(0, self._tiny_slab_size)]
         else:
             slab, free = slab_entry
@@ -756,8 +791,11 @@ class GPUMemoryPool:
         state = self._stream_state.pop(owner, None)
         if state is None:
             return False
+        return self._drop_free_storage(owner, state, drop_slab=True)
+
+    def _drop_free_storage(self, owner, state, *, drop_slab) -> bool:
         reclaimed_bytes = 0
-        if self._tiny_slabs.pop(owner, None) is not None:
+        if drop_slab and self._tiny_slabs.pop(owner, None) is not None:
             reclaimed_bytes += self._tiny_slab_size
         for key in tuple(state.free_keys):
             buffers = self._free_buffers.pop(key, None)

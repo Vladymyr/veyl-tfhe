@@ -42,6 +42,11 @@ def test_security_profile_and_research_args_round_trip():
 @pytest.mark.parametrize('argv', [
     ['--security-profile', 'conservative-128', '--degrees', '1024'],
     ['--ab-env', 'CONTROL', '--batches', '0'],
+    ['--ab-env', 'VEYL_NVIDIA_COOP_2048_MAX_BATCH'],
+    ['--sweep-cooperative'],
+    ['--security-profile', 'balanced-128', '--sweep-cooperative', '--batch-size', '8'],
+    ['--security-profile', 'integer-128', '--sweep-cooperative', '--batches', '3'],
+    ['--security-profile', 'integer-128', '--sweep-cooperative', '--ab-env', 'CONTROL'],
     ['--security-profile', 'balanced-128', '--ab-env', 'VEYL_NVIDIA_NTT2048_FIELD'],
     [*CANDIDATE, '--security-profile', 'conservative-128'],
 ])
@@ -340,3 +345,36 @@ def test_phase_split_attributes_inlined_crt28_arithmetic(tmp_path):
     result = ncu_phase_split.analyze(csv_path, source_path, 'kernel')
     assert set(result['helpers']) == {'crt28_dual_fwd_1bar_shfl_mont'}
     assert result['samples'] == 4
+
+
+def test_cooperative_sweep_uses_device_width_and_restores_settings(monkeypatch):
+    from veyl_tfhe.nvidia import NvidiaRuntime
+
+    monkeypatch.setattr(NvidiaRuntime, 'get_device_info', lambda: SimpleNamespace(multiprocessors=132))
+    monkeypatch.setenv('VEYL_NVIDIA_COOP_2048_MAX_BATCH', '17')
+    monkeypatch.setenv(bench.NTT2048_FIELD_ENV, 'goldilocks')
+
+    def check(args):
+        assert args.batches == [1, 4, 8, 9, 16, 24, 32, 33, 40, 48, 56, 64, 66]
+        assert args.ab_env == 'VEYL_NVIDIA_COOP_2048'
+        assert bench.os.environ[bench.NTT2048_FIELD_ENV] == 'crt28'
+        assert bench.os.environ['VEYL_NVIDIA_COOP_2048_MAX_BATCH'] == 'auto'
+        diagnostic = dict(
+            last_blind_rotate_variant='2048_grouped_fused_crt28', last_blind_rotate_mode='graph',
+            last_blind_rotate_fallback=False, grouped_2048_failures=0, coop_2048_failures=0,
+            coop_2048_crt28_tile_batch=64)
+        backend = SimpleNamespace(diagnostics=lambda: diagnostic)
+        bench._check_dispatch(args, backend, 0, batch_size=64)
+        # Both runs would use grouped dispatch above the live cooperative limit.
+        bench._check_dispatch(args, backend, 1, batch_size=66)
+
+    monkeypatch.setattr(bench, '_main', check)
+    with pytest.raises(RuntimeError, match='Cannot compare'):
+        bench.main(['--security-profile', 'integer-128', '--sweep-cooperative'])
+    assert bench.os.environ[bench.NTT2048_FIELD_ENV] == 'goldilocks'
+    assert bench.os.environ['VEYL_NVIDIA_COOP_2048_MAX_BATCH'] == '17'
+
+
+def test_cooperative_sweep_counts_two_rotation_lanes_per_mux_output():
+    assert bench._cooperative_batches(16, 'mux') == [1, 4]
+    assert bench._cooperative_batches(132, 'mux') == [1, 4, 5, 8, 12, 16, 17, 20, 24, 28, 32, 33]

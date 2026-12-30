@@ -150,6 +150,8 @@ def _check_dispatch(args, backend, variant, *, batch_size=None):
         value = '1' if args.ab_security_profile else (args.ab_baseline_value, args.ab_candidate_value)[variant]
         on = value.lower() not in ('0', 'false', 'no', 'off')
         cooperative = on and batch_size is not None and 0 < batch_size <= cap
+        if getattr(args, 'sweep_cooperative', False) and (not crt28 or batch_size > cap):
+            raise RuntimeError(f'Cannot compare CRT28 cooperative dispatch at {batch_size} lanes (cap {cap})')
         if crt28:
             sm_count = diagnostic.get('device_attributes', {}).get('MultiProcessorCount', 0)
             use_g256 = (
@@ -539,6 +541,11 @@ def _benchmark_degree(args, degree: int, keyset=0):
                     (args.ab_baseline_value, args.ab_candidate_value),
                     states)}
         try:
+            if args.sweep_cooperative:
+                from veyl_tfhe.nvidia.planner import bootstrap_lane_limit
+                limit = bootstrap_lane_limit(cloud_key.bootstrap_key, cloud_key.keyswitch_key, ctx.thread.device_id)
+                if plan_batch > limit:
+                    raise RuntimeError(f'Sweep needs {plan_batch} lanes per launch, device limit is {limit}')
             for batch in args.batches:
                 rng = numpy.random.default_rng(args.seed + degree + 1000 * keyset + batch)
                 if args.gate == 'mux':
@@ -580,7 +587,7 @@ def _benchmark_degree(args, degree: int, keyset=0):
                          'acceptance': _acceptance(
                              batch, result, cooperative=args.ab_env == 'VEYL_NVIDIA_COOP_2048',
                              parameter_comparison=bool(args.ab_security_profile),
-                             measure_only=args.ab_env == SEEDED_KEYSWITCH_ENV),
+                             measure_only=args.sweep_cooperative or args.ab_env == SEEDED_KEYSWITCH_ENV),
                          'backend': backend.diagnostics()}
                 record['batches'].append(entry)
                 print(f"keyset={keyset} batch={batch} acceptance={entry['acceptance']}")
@@ -662,6 +669,18 @@ def _benchmark_degree(args, degree: int, keyset=0):
             'verified_samples': len(times), 'backend': diagnostics}
 
 
+def _cooperative_batches(sm_count, gate):
+    """Sample both sides of the old caps, then continue to half the SM count."""
+    lanes = _gate_lane_multiplier(gate)
+    limit = (sm_count // 2) // lanes
+    if limit < 1:
+        raise ValueError('Too few SMs for a cooperative comparison')
+    sizes = {1, 4, limit, *range(8 // lanes, limit, 8 // lanes)}
+    for cap in (8, 32):
+        sizes.update((cap // lanes, cap // lanes + 1))
+    return sorted(size for size in sizes if size <= limit)
+
+
 def _parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description='Benchmark full-stack CUDA Boolean gates across supported ring degrees.')
@@ -688,7 +707,8 @@ def _parse_args(argv=None):
     parser.add_argument(
         '--gate', choices=['nand', 'and', 'or', 'xor', 'mux'], default='nand',
         help='Boolean gate to benchmark (default: nand)')
-    parser.add_argument(
+    batch_mode = parser.add_mutually_exclusive_group()
+    batch_mode.add_argument(
         '--batch-size', type=int, default=32,
         help='batch size of ciphertext bits per timed gate call (default: 32)')
     parser.add_argument(
@@ -709,6 +729,9 @@ def _parse_args(argv=None):
     parser.add_argument(
         '--profile', action='store_true',
         help='collect CUDA-event timings for NVIDIA gate stages')
+    batch_mode.add_argument(
+        '--sweep-cooperative', action='store_true',
+        help='compare fused CRT28 cooperative and grouped kernels on a named profile across device sizes')
     parser.add_argument(
         '--ab-env',
         help='environment variable alternated between two values in-process')
@@ -722,6 +745,14 @@ def _parse_args(argv=None):
         '--same-process', action='store_true',
         help='benchmark multiple ring degrees in one process instead of isolated subprocesses')
     args = parser.parse_args(argv)
+    if args.ab_env == 'VEYL_NVIDIA_COOP_2048_MAX_BATCH':
+        parser.error('The cooperative cap is set at backend creation. Use --sweep-cooperative instead')
+    if args.sweep_cooperative:
+        if not args.security_profile or args.ab_env or args.ab_security_profile or args.batches:
+            parser.error('--sweep-cooperative requires a named security profile and selects its own A/B batches')
+        if (args.ab_baseline_value, args.ab_candidate_value) != ('0', '1'):
+            parser.error('--sweep-cooperative requires the default baseline and candidate')
+        args.ab_env = 'VEYL_NVIDIA_COOP_2048'
     custom = args.lwe_dimension is not None or args.lwe_noise_stddev is not None
     args.degrees = args.degrees or ([2048] if args.security_profile or custom else [1024, 2048])
     args.batches = args.batches or [args.batch_size]
@@ -805,6 +836,8 @@ def _report(args):
             'verification': 'every warmup and timed output decrypted',
             'limits': 'One device; no rare-failure estimate. Sampled memory peak.',
         }
+    if args.sweep_cooperative:
+        method['acceptance'] = 'Measure paired host latency at each size and require both intended kernels'
     return {'schema_version': 1, 'status': 'running',
             'started_at_utc': datetime.now(timezone.utc).isoformat(),
             'source_commit': command(['git', 'rev-parse', 'HEAD']),
@@ -822,12 +855,14 @@ def _report(args):
 
 def _child_command(args, degree, output=None):
     child = [sys.executable, str(Path(__file__)), '--degrees', str(degree),
-             '--gate', args.gate, '--batch-size', str(args.batch_size),
+             '--gate', args.gate,
              '--warmups', str(args.warmups), '--iterations', str(args.iterations),
              '--memory-fraction', str(args.memory_fraction),
              '--reserved-memory-mb', str(args.reserved_memory_mb), '--seed', str(args.seed),
              '--keysets', str(args.keysets), '--warmup-seconds', str(args.warmup_seconds),
              '--same-process']
+    if not args.sweep_cooperative:
+        child.extend(['--batch-size', str(args.batch_size)])
     if args.security_profile:
         child.extend(['--security-profile', args.security_profile])
     for name in ('lwe_dimension', 'lwe_noise_stddev', 'ab_security_profile'):
@@ -836,9 +871,11 @@ def _child_command(args, degree, output=None):
             child.extend(['--' + name.replace('_', '-'), str(value)])
     if args.profile:
         child.append('--profile')
-    if args.ab_env or args.ab_security_profile:
+    if args.sweep_cooperative:
+        child.append('--sweep-cooperative')
+    elif args.ab_env or args.ab_security_profile:
         child.extend(['--batches', *map(str, args.batches)])
-    if args.ab_env:
+    if args.ab_env and not args.sweep_cooperative:
         child.extend(['--ab-env', args.ab_env,
                       '--ab-baseline-value', args.ab_baseline_value,
                       '--ab-candidate-value', args.ab_candidate_value])
@@ -854,6 +891,11 @@ def main(argv=None):
     pinned = ({NTT2048_FIELD_ENV: NTT2048_FIELD_GOLDILOCKS, 'VEYL_NVIDIA_FUSED_2048': '0',
                'VEYL_NVIDIA_FUSED_COOP_2048': '0', 'VEYL_NVIDIA_FUSED_GROUPED_2048': '0'}
               if args.ab_env in ('VEYL_NVIDIA_GROUPED_2048', 'VEYL_NVIDIA_COOP_2048') else {})
+    if args.sweep_cooperative:
+        from veyl_tfhe.nvidia import NvidiaRuntime
+        args.batches = _cooperative_batches(NvidiaRuntime.get_device_info().multiprocessors, args.gate)
+        pinned = {NTT2048_FIELD_ENV: NTT2048_FIELD_CRT28, 'VEYL_NVIDIA_FUSED_2048': '1',
+                  'VEYL_NVIDIA_FUSED_COOP_2048': '1', 'VEYL_NVIDIA_COOP_2048_MAX_BATCH': 'auto'}
     previous = {name: os.environ.get(name) for name in pinned}
     os.environ.update(pinned)
     try:
@@ -905,7 +947,7 @@ def _main(args):
                   if entry['acceptance']['maximum_ratio'] is not None]
         report['acceptance'] = {
             'passed': (all(check is True for check in checks)
-                       if (args.ab_security_profile or (
+                       if checks and (args.ab_security_profile or (
                            args.ab_env in ('VEYL_NVIDIA_GROUPED_2048', 'VEYL_NVIDIA_COOP_2048')
                            and args.ab_baseline_value == '0' and args.ab_candidate_value == '1'))
                        and args.gate == 'nand' and args.keysets >= 2

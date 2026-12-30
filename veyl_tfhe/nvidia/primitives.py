@@ -2867,6 +2867,29 @@ def _primitives_for_device(device_id: int):
     return NvidiaKernelPrimitives(device_id=device_id)
 
 
+@lru_cache(maxsize=1)
+def _linear_gate_kernels():
+    # CuPy handles broadcasting and strides. Unsigned operations wrap modulo 2**32.
+    operands = 'int32 x, int32 y, int32 p, int32 q'
+    terms = 'static_cast<unsigned>(p) * x + static_cast<unsigned>(q) * y'
+    mask = cupy.ElementwiseKernel(
+        operands, 'int32 out', f'out = static_cast<int>({terms});', 'veyl_gate_mask')
+    body = cupy.ElementwiseKernel(
+        operands + ', int32 phase, float32 vx, float32 vy', 'int32 out, float32 variance',
+        f'out = static_cast<int>({terms} + phase); variance = p * p * vx + q * q * vy;',
+        'veyl_gate_body')
+    return mask, body
+
+
+def pack_linear_gate(dest, left, right, phase, coefficients):
+    """Write a two-input gate into a disjoint slice of a bootstrap batch."""
+    mask, body = _linear_gate_kernels()
+    p, q = coefficients
+    mask(left.a, right.a, p, q, dest.a)
+    body(left.b, right.b, p, q, phase, left.current_variances, right.current_variances,
+         dest.b, dest.current_variances)
+
+
 @_with_requested_device
 def combine_mux_lwe_cuda(
         ext_a,
